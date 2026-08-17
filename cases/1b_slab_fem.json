@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "case_id": "1b_slab_fem",
+  "analysis_type": "waveguide_mode_2d",
+  "geometry": {
+    "kind": "symmetric_slab",
+    "half_width": {"value": 0.25, "unit": "um"}
+  },
+  "materials": {
+    "core_index": {"value": 2.0, "unit": "1"},
+    "cladding_index": {"value": 1.44, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": 1.55, "unit": "um"}
+  },
+  "boundary_conditions": {
+    "transverse": "decay_at_infinity"
+  },
+  "source": {
+    "polarization": {"value": "TE", "unit": "label"},
+    "gaussian_width": {"value": 0.4, "unit": "um"},
+    "lateral_offset": {"value": 0.0, "unit": "um"},
+    "relative_phase": {"value": 0.0, "unit": "rad"}
+  },
+  "solver": {
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 2,
+    "accepted_parameter_sha256": "5bf0cfbbdc4ed5ff57c221ce8cbf7c687df5ec72a050d9b21d42954075828a7a"
+  },
+  "outputs": {"fields": true, "plots": true, "mesh": false},
+  "acceptance": {
+    "power_error": {"operator": "lt", "limit": 1e-6},
+    "eigenpair_residual": {"operator": "lt", "limit": 1e-8},
+    "tracked_overlap": {"operator": "ge", "limit": 0.8},
+    "probability_closure_error": {"operator": "lt", "limit": 1e-3}
+  }
+}

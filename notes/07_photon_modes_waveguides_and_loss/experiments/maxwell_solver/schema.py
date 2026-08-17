@@ -58,6 +58,9 @@ _POSITIVE_GEOMETRY_TOKENS = (
     "gap",
 )
 _ACCEPTANCE_OPERATORS = frozenset({"lt", "le", "gt", "ge", "eq"})
+_NONNEGATIVE_QUANTITY_NAMES = frozenset(
+    {"corner_radius", "index_mismatch", "pml_thickness"}
+)
 
 
 def _finite_number(value: object) -> bool:
@@ -119,8 +122,21 @@ def _validate_positive_quantities(
         if isinstance(value, Mapping):
             if "value" in value and any(token in name.lower() for token in tokens):
                 candidate = value["value"]
-                if not _finite_number(candidate) or float(candidate) <= 0.0:
-                    raise CaseValidationError(f"{path}.value must be positive")
+                normalized_name = name.lower()
+                nonnegative = (
+                    normalized_name in _NONNEGATIVE_QUANTITY_NAMES
+                    or normalized_name.endswith("_mismatch")
+                )
+                invalid = (
+                    not _finite_number(candidate)
+                    or float(candidate) < 0.0
+                    or (float(candidate) == 0.0 and not nonnegative)
+                )
+                if invalid:
+                    requirement = "nonnegative" if nonnegative else "positive"
+                    raise CaseValidationError(
+                        f"{path}.value must be {requirement}"
+                    )
             _validate_positive_quantities(value, path, tokens)
 
 
@@ -210,4 +226,3 @@ def load_case(path: Path) -> MaxwellCase:
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise CaseValidationError(f"cannot load case JSON {path}: {error}") from error
     return validate_case(_mapping(data, "case"))
-

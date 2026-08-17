@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "case_id": "1c_rectangular",
+  "analysis_type": "waveguide_mode_2d",
+  "geometry": {
+    "kind": "rectangular_waveguide",
+    "width": {"value": 0.66, "unit": "um"},
+    "height": {"value": 0.3, "unit": "um"},
+    "corner_radius": {"value": 0.0, "unit": "um"}
+  },
+  "materials": {
+    "core_index": {"value": 2.0, "unit": "1"},
+    "upper_cladding_index": {"value": 1.44, "unit": "1"},
+    "lower_cladding_index": {"value": 1.44, "unit": "1"},
+    "substrate_index": {"value": 1.44, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": 1.55, "unit": "um"}
+  },
+  "boundary_conditions": {
+    "outer": "finite_cladding_dirichlet",
+    "longitudinal": "modal_ansatz"
+  },
+  "source": {
+    "waist_x": {"value": 0.45, "unit": "um"},
+    "waist_y": {"value": 0.3, "unit": "um"},
+    "offset_x": {"value": 0.0, "unit": "um"},
+    "offset_y": {"value": 0.0, "unit": "um"},
+    "jones_x": {"real": 1.0, "imag": 0.0},
+    "jones_y": {"real": 0.0, "imag": 0.0}
+  },
+  "solver": {
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 6,
+    "accepted_parameter_sha256": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10"
+  },
+  "outputs": {"fields": true, "plots": true, "mesh": true},
+  "acceptance": {
+    "mesh_neff_drift": {"operator": "lt", "limit": 1e-3},
+    "domain_neff_drift": {"operator": "lt", "limit": 1e-3},
+    "power_error": {"operator": "lt", "limit": 1e-6},
+    "eigenpair_residual": {"operator": "lt", "limit": 1e-8},
+    "tracked_overlap": {"operator": "ge", "limit": 0.8},
+    "probability_closure_error": {"operator": "lt", "limit": 1e-3}
+  }
+}

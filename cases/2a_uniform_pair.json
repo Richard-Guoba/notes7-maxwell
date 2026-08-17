@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "case_id": "2a_uniform_pair",
+  "analysis_type": "coupled_waveguide_mode_2d",
+  "geometry": {
+    "kind": "uniform_rectangular_pair",
+    "guide_a_experiment": {"value": "1C", "unit": "experiment-id"},
+    "guide_b_experiment": {"value": "1C", "unit": "experiment-id"},
+    "edge_gap": {"value": 0.3, "unit": "um"},
+    "lateral_offset": {"value": 0.0, "unit": "um"},
+    "vertical_offset": {"value": 0.0, "unit": "um"},
+    "width_mismatch": {"value": 0.0, "unit": "um"},
+    "height_mismatch": {"value": 0.0, "unit": "um"}
+  },
+  "materials": {
+    "guide_a_material_model": {"value": "SiN/SiO2", "unit": "label"},
+    "guide_b_material_model": {"value": "SiN/SiO2", "unit": "label"},
+    "index_mismatch": {"value": 0.0, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": 1.55, "unit": "um"}
+  },
+  "boundary_conditions": {
+    "outer": "finite_cladding_dirichlet",
+    "longitudinal": "coupled_modal_ansatz"
+  },
+  "source": {
+    "excited_guide": {"value": "A", "unit": "label"},
+    "guide_a_amplitude": {"real": 1.0, "imag": 0.0},
+    "guide_b_amplitude": {"real": 0.0, "imag": 0.0},
+    "relative_phase": {"value": 0.0, "unit": "rad"},
+    "polarization": {"value": "quasi-TE", "unit": "label"}
+  },
+  "solver": {
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 8,
+    "accepted_parameter_sha256": "553ac3f3edd16a5521bd444b361cca6ceed46878184f5bc730e010e437a48cff",
+    "accepted_guide_parameter_sha256": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10"
+  },
+  "outputs": {"fields": true, "plots": true, "mesh": true},
+  "acceptance": {
+    "mesh_neff_drift": {"operator": "lt", "limit": 1e-3},
+    "domain_neff_drift": {"operator": "lt", "limit": 1e-3},
+    "power_error": {"operator": "lt", "limit": 1e-6},
+    "eigenpair_residual": {"operator": "lt", "limit": 1e-8},
+    "tracked_overlap": {"operator": "ge", "limit": 0.8},
+    "probability_closure_error": {"operator": "lt", "limit": 1e-3},
+    "localized_gram_deviation": {"operator": "lt", "limit": 1e-3},
+    "two_state_basis_residual": {"operator": "lt", "limit": 1e-3},
+    "full_global_vs_reduced_discrepancy": {"operator": "lt", "limit": 1e-3}
+  }
+}

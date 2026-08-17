@@ -129,6 +129,18 @@ def test_nonphysical_material_index_is_rejected() -> None:
         _schema().validate_case(raw)
 
 
+def test_zero_mismatch_is_allowed_but_negative_mismatch_is_rejected() -> None:
+    raw = valid_case()
+    raw["geometry"]["width_mismatch"] = {"value": 0.0, "unit": "um"}
+    assert _schema().validate_case(raw).geometry["width_mismatch"]["value"] == 0.0
+
+    raw["geometry"]["width_mismatch"]["value"] = -0.01
+    with pytest.raises(
+        _schema().CaseValidationError, match="width_mismatch.value.*nonnegative"
+    ):
+        _schema().validate_case(raw)
+
+
 def test_unknown_top_level_key_is_rejected() -> None:
     raw = valid_case()
     raw["plot_only_physics"] = {"hidden_value": 3.0}
@@ -171,4 +183,3 @@ def test_load_case_rejects_json_nan(tmp_path: Path) -> None:
 
     with pytest.raises(_schema().CaseValidationError, match="non-standard JSON"):
         _schema().load_case(path)
-
