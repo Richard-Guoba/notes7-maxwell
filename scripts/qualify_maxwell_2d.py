@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from importlib import metadata
 import json
+import os
 from pathlib import Path
+import platform
 import sys
 import tempfile
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -93,6 +96,32 @@ _CASES = {
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _current_backend_versions(case_id: str) -> dict[str, str]:
+    """Resolve the active dependencies independently of cached evidence."""
+    import matplotlib
+    import scipy
+    import skfem
+
+    versions = {
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "scipy": scipy.__version__,
+        "scikit-fem": skfem.__version__,
+        "matplotlib": matplotlib.__version__,
+    }
+    if case_id != "1b_slab_fem":
+        versions.update(
+            femwell=metadata.version("femwell"),
+            gmsh=metadata.version("gmsh"),
+        )
+    return versions
+
+
+def _current_environment_lock_sha256() -> str:
+    """Return the active Linux environment lock identity."""
+    return _sha256(PROJECT_ROOT / "environments" / "requirements-linux-2d.lock")
 
 
 def qualification_status(profile: str, accepted: bool) -> str:
@@ -207,36 +236,41 @@ def _preserve_unaccepted(
 
 
 def _cached_accepted_record(
-    case_id: str, case: Any, output_root: Path
+    case_id: str,
+    case: Any,
+    output_root: Path,
+    *,
+    backend_versions: Mapping[str, str],
+    environment_lock_sha256: str,
 ) -> dict | None:
     """Return a manifest-verified accepted record for this exact case input."""
-    case_directory = output_root / case_id
-    if case_directory.is_symlink() or not case_directory.is_dir():
+    fingerprint = case_fingerprint(case, backend_versions)
+    candidate = find_cached_result(output_root, case_id, fingerprint)
+    if candidate is None:
         return None
-    for candidate in sorted(case_directory.iterdir(), key=lambda path: path.name):
-        if candidate.is_symlink() or not candidate.is_dir():
-            continue
-        result_path = candidate / "result.json"
-        regression_path = candidate / "regression.json"
-        try:
-            result = json.loads(result_path.read_text(encoding="utf-8"))
-            versions = result["backend"]["versions"]
-            fingerprint = case_fingerprint(case, versions)
-            if candidate.name != fingerprint:
-                continue
-            if find_cached_result(output_root, case_id, fingerprint) != candidate:
-                continue
-            record = json.loads(regression_path.read_text(encoding="utf-8"))
-        except (KeyError, OSError, TypeError, json.JSONDecodeError):
-            continue
-        if (
-            record.get("status") == "accepted"
-            and record.get("case_id") == case_id
-            and record.get("case_fingerprint") == fingerprint
-            and record.get("artifact_directory")
-            == (Path(case_id) / fingerprint).as_posix()
-        ):
-            return record
+    try:
+        result = json.loads((candidate / "result.json").read_text(encoding="utf-8"))
+        environment = json.loads(
+            (candidate / "environment.json").read_text(encoding="utf-8")
+        )
+        record = json.loads(
+            (candidate / "regression.json").read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError):
+        return None
+    if (
+        result.get("backend", {}).get("versions") != dict(backend_versions)
+        or environment.get("lock_sha256") != environment_lock_sha256
+    ):
+        return None
+    if (
+        record.get("status") == "accepted"
+        and record.get("case_id") == case_id
+        and record.get("case_fingerprint") == fingerprint
+        and record.get("artifact_directory")
+        == (Path(case_id) / fingerprint).as_posix()
+    ):
+        return record
     return None
 
 
@@ -244,8 +278,16 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
     """Solve, render, compare, and persist one case qualification record."""
     declaration = _CASES[case_id]
     case = load_case(declaration["case"])
+    backend_versions = _current_backend_versions(case_id)
+    environment_lock_sha256 = _current_environment_lock_sha256()
     if profile == "production":
-        cached = _cached_accepted_record(case_id, case, output_root)
+        cached = _cached_accepted_record(
+            case_id,
+            case,
+            output_root,
+            backend_versions=backend_versions,
+            environment_lock_sha256=environment_lock_sha256,
+        )
         if cached is not None:
             return cached
     output = Path(tempfile.mkdtemp(dir=output_root, prefix=f".{case_id}-"))
@@ -289,7 +331,9 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
         phase_aligned_error_tolerance=1.0,
     )
     rendered = render_2d(result, output) if declaration["render"] else ()
-    fingerprint = case_fingerprint(case, result.metadata["backend_versions"])
+    if result.metadata["backend_versions"] != backend_versions:
+        raise RuntimeError("driver backend versions differ from the active environment")
+    fingerprint = case_fingerprint(case, backend_versions)
     status = qualification_status(profile, comparison.accepted)
     relative_artifact_directory = (
         Path(case_id) / fingerprint
@@ -313,10 +357,8 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
             "fields": reference_fields.relative_to(PROJECT_ROOT).as_posix(),
             "fields_sha256": _sha256(reference_fields),
         },
-        "linux_environment_lock_sha256": _sha256(
-            PROJECT_ROOT / "environments" / "requirements-linux-2d.lock"
-        ),
-        "backend_versions": result.metadata["backend_versions"],
+        "linux_environment_lock_sha256": environment_lock_sha256,
+        "backend_versions": backend_versions,
         "metrics": comparison.metrics,
         "limits": comparison.limits,
         "decisions": comparison.decisions,
@@ -335,7 +377,7 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
             "case_fingerprint": fingerprint,
             "backend": {
                 "name": result.backend_name,
-                "versions": result.metadata["backend_versions"],
+                "versions": backend_versions,
             },
             "metrics": result.metrics,
         },
@@ -359,7 +401,7 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
             "environment": "maxwell-2d",
             "lock": "environments/requirements-linux-2d.lock",
             "lock_sha256": record["linux_environment_lock_sha256"],
-            "backend_versions": result.metadata["backend_versions"],
+            "backend_versions": backend_versions,
         },
         output / "environment.json",
     )
@@ -397,6 +439,51 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _summary_bytes(summary: Mapping[str, Any]) -> bytes:
+    return (
+        json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        + "\n"
+    ).encode("utf-8")
+
+
+def _write_once_summary(path: Path, summary: Mapping[str, Any]) -> bool:
+    """Atomically write a summary only when its destination is absent."""
+    encoded = _summary_bytes(summary)
+    if path.exists() or path.is_symlink():
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"summary path is not a regular file: {path}")
+        return path.read_bytes() == encoded
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.is_symlink() or not path.parent.is_dir():
+        raise ValueError(f"summary directory is invalid: {path.parent}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        temporary.write(encoded)
+        temporary_path = Path(temporary.name)
+    try:
+        os.link(temporary_path, path)
+    except FileExistsError:
+        return path.is_file() and not path.is_symlink() and path.read_bytes() == encoded
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return True
+
+
+def _publish_summary(
+    output_root: Path,
+    summary: Mapping[str, Any],
+    *,
+    full_production: bool,
+) -> Path:
+    """Preserve canonical acceptance summary; isolate every other invocation."""
+    canonical = output_root / "summary.json"
+    if full_production and _write_once_summary(canonical, summary):
+        return canonical
+    digest = hashlib.sha256(_summary_bytes(summary)).hexdigest()
+    invocation = output_root / "_summaries" / f"{digest}.json"
+    _write_once_summary(invocation, summary)
+    return invocation
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     output_root = validate_output_root(
@@ -424,8 +511,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             for record in records
         ],
     }
-    write_json_record(summary, output_root / "summary.json")
-    print(output_root / "summary.json")
+    summary_path = _publish_summary(
+        output_root,
+        summary,
+        full_production=(
+            arguments.profile == "production"
+            and tuple(case_ids) == tuple(_CASES)
+            and summary["status"] == "accepted"
+        ),
+    )
+    print(summary_path)
     return qualification_exit_code(summary["status"])
 
 

@@ -66,7 +66,10 @@ def test_test_profile_publishes_a_manifest_verified_smoke_result(tmp_path):
         ]
     ) == 0
 
-    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert not (tmp_path / "summary.json").exists()
+    summaries = sorted((tmp_path / "_summaries").glob("*.json"))
+    assert len(summaries) == 1
+    summary = json.loads(summaries[0].read_text(encoding="utf-8"))
     case_record = summary["cases"][0]
     destination = tmp_path / case_record["artifact_directory"]
     assert destination == (
@@ -111,7 +114,9 @@ def test_production_main_reuses_a_verified_cache_in_a_populated_root(
         str(tmp_path),
     ]
     assert qualify_maxwell_2d.main(arguments) == 0
-    first_summary = json.loads((tmp_path / "summary.json").read_text())
+    summaries = sorted((tmp_path / "_summaries").glob("*.json"))
+    assert len(summaries) == 1
+    first_summary = json.loads(summaries[0].read_text())
     first_case = first_summary["cases"][0]
     accepted = tmp_path / first_case["artifact_directory"]
     result_before = (accepted / "result.json").read_bytes()
@@ -128,9 +133,141 @@ def test_production_main_reuses_a_verified_cache_in_a_populated_root(
     )
 
     assert qualify_maxwell_2d.main(arguments) == 0
-    second_case = json.loads((tmp_path / "summary.json").read_text())["cases"][0]
+    assert sorted((tmp_path / "_summaries").glob("*.json")) == summaries
+    second_case = json.loads(summaries[0].read_text())["cases"][0]
     assert second_case == first_case
     assert (accepted / "result.json").read_bytes() == result_before
+
+
+def test_partial_production_run_preserves_canonical_summary_and_cache(
+    tmp_path, monkeypatch
+):
+    from experiments.maxwell_solver.artifacts.publication import find_cached_result
+    from scripts import qualify_maxwell_2d
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "validate_output_root",
+        lambda path, **kwargs: tmp_path,
+    )
+    canonical = tmp_path / "summary.json"
+    canonical_bytes = b'{"profile":"production","status":"accepted"}\n'
+    canonical.write_bytes(canonical_bytes)
+
+    assert qualify_maxwell_2d.main(
+        [
+            "--profile",
+            "production",
+            "--case",
+            "1b_slab_fem",
+            "--output-root",
+            str(tmp_path),
+        ]
+    ) == 0
+
+    assert canonical.read_bytes() == canonical_bytes
+    invocation = next((tmp_path / "_summaries").glob("*.json"))
+    case = json.loads(invocation.read_text())["cases"][0]
+    assert find_cached_result(
+        tmp_path, case["case_id"], case["case_fingerprint"]
+    ) == (tmp_path / case["artifact_directory"])
+
+
+def test_full_identical_production_run_does_not_write_existing_canonical_summary(
+    tmp_path, monkeypatch
+):
+    from scripts import qualify_maxwell_2d
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "validate_output_root",
+        lambda path, **kwargs: tmp_path,
+    )
+    records = [
+        {
+            "case_id": case_id,
+            "status": "accepted",
+            "case_fingerprint": f"{index:064x}",
+            "artifact_directory": f"{case_id}/{index:064x}",
+            "failures": [],
+        }
+        for index, case_id in enumerate(qualify_maxwell_2d._CASES, start=1)
+    ]
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "qualify_case",
+        lambda case_id, output_root, **kwargs: next(
+            record for record in records if record["case_id"] == case_id
+        ),
+    )
+    canonical = tmp_path / "summary.json"
+    canonical.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "profile": "production",
+                "status": "accepted",
+                "cases": records,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    canonical.chmod(0o444)
+    try:
+        assert qualify_maxwell_2d.main(
+            ["--profile", "production", "--output-root", str(tmp_path)]
+        ) == 0
+    finally:
+        canonical.chmod(0o644)
+
+
+def test_cache_rejects_candidate_when_current_versions_or_lock_change(
+    tmp_path, monkeypatch
+):
+    from scripts import qualify_maxwell_2d
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "validate_output_root",
+        lambda path, **kwargs: tmp_path,
+    )
+    arguments = [
+        "--profile",
+        "production",
+        "--case",
+        "1b_slab_fem",
+        "--output-root",
+        str(tmp_path),
+    ]
+    assert qualify_maxwell_2d.main(arguments) == 0
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "_current_backend_versions",
+        lambda case_id: {"python": "different"},
+        raising=False,
+    )
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "_current_environment_lock_sha256",
+        lambda: "different-lock",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "solve",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("stale cache must proceed to a fresh solve")
+        ),
+    )
+
+    with pytest.raises(AssertionError, match="stale cache"):
+        qualify_maxwell_2d.qualify_case(
+            "1b_slab_fem", tmp_path, profile="production"
+        )
 
 
 def test_unaccepted_qualification_never_occupies_the_accepted_path(
