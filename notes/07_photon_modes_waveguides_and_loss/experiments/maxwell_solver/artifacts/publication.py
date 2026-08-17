@@ -187,3 +187,20 @@ def find_cached_result(
     except (OSError, ValueError, PublicationError):
         return None
     return destination
+
+
+def find_cached_smoke(
+    root: Path, case_id: str, fingerprint: str
+) -> Path | None:
+    """Return an immutable smoke cache hit only after full hash verification."""
+    try:
+        case_id = _safe_component(case_id, "case_id")
+        fingerprint = _safe_component(fingerprint, "fingerprint")
+        root = root.resolve(strict=True)
+        destination = root / "_smoke" / case_id / fingerprint
+        if destination.is_symlink() or not destination.is_dir():
+            return None
+        _validate_staging(destination, fingerprint, status="smoke-test")
+    except (OSError, ValueError, PublicationError):
+        return None
+    return destination

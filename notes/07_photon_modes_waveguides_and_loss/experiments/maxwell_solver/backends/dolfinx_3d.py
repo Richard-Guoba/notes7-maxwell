@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
+import json
 import math
+from pathlib import Path
+import subprocess
+import sys
+import time
 from typing import Any, Mapping
 
 import basix.ufl
@@ -16,6 +22,7 @@ from slepc4py import SLEPc
 import ufl
 
 from ..model import MaxwellCase
+from ..schema import load_case
 from .cavity_mesh import CavityMesh, build_cavity_mesh
 from .cavity_reference import cavity_frequency
 
@@ -40,12 +47,45 @@ class CavityResult:
     residual: float
     dof_count: int
     field_energy: float
+    analytic_mode_overlap: float
+    component_energy_fractions: Mapping[str, float]
     phase_reference: complex
     phase_reference_global_dof: int
     mesh_metadata: Mapping[str, Any]
     solver_metadata: Mapping[str, Any]
     mesh: CavityMesh
     field: Any
+
+
+@dataclass(frozen=True)
+class CavityGateReport:
+    """Pure, serializable numerical decisions for one convergence study."""
+
+    accepted: bool
+    metrics: Mapping[str, Any]
+    decisions: Mapping[str, Mapping[str, Any]]
+    failures: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CavityConvergence:
+    """Three real serial levels and the real two-rank fine comparison."""
+
+    coarse: CavityResult
+    medium: CavityResult
+    fine: CavityResult
+    serial_mpi_relative_difference: float
+    serial_timings_seconds: Mapping[str, float]
+    mpi_wall_time_seconds: float
+    mpi_audit: Mapping[str, Any]
+    metrics: Mapping[str, Any]
+    decisions: Mapping[str, Mapping[str, Any]]
+    failures: tuple[str, ...]
+    accepted: bool
+
+    @property
+    def levels(self) -> tuple[CavityResult, CavityResult, CavityResult]:
+        return self.coarse, self.medium, self.fine
 
 
 def _function_space(built: CavityMesh) -> Any:
@@ -344,6 +384,56 @@ def _fix_distributed_phase(field: Any) -> tuple[int, complex]:
     return int(global_index), complex(reference_after)
 
 
+def _analytic_te101_metrics(
+    field: Any,
+    field_energy: float,
+    lengths_m: tuple[float, float, float],
+) -> tuple[float, dict[str, float]]:
+    """Return a distributed volume-overlap and Cartesian energy fractions."""
+    mesh = field.function_space.mesh
+    length_x, _, length_z = lengths_m
+    coordinate = ufl.SpatialCoordinate(mesh)
+    analytic = ufl.as_vector(
+        (
+            0.0,
+            ufl.sin(math.pi * coordinate[0] / length_x)
+            * ufl.sin(math.pi * coordinate[2] / length_z),
+            0.0,
+        )
+    )
+    local_product = fem.assemble_scalar(
+        fem.form(ufl.inner(field, analytic) * ufl.dx)
+    )
+    local_analytic_energy = fem.assemble_scalar(
+        fem.form(ufl.inner(analytic, analytic) * ufl.dx)
+    )
+    product = mesh.comm.allreduce(local_product, op=MPI.SUM)
+    analytic_energy = float(
+        mesh.comm.allreduce(local_analytic_energy, op=MPI.SUM).real
+    )
+    if (
+        not math.isfinite(field_energy)
+        or field_energy <= 0.0
+        or not math.isfinite(analytic_energy)
+        or analytic_energy <= 0.0
+    ):
+        raise RuntimeError("cannot audit TE101 overlap with nonpositive energy")
+    overlap = float(abs(product) / math.sqrt(field_energy * analytic_energy))
+
+    fractions: dict[str, float] = {}
+    for index, name in enumerate(("x", "y", "z")):
+        local = fem.assemble_scalar(
+            fem.form(ufl.inner(field[index], field[index]) * ufl.dx)
+        )
+        energy = float(mesh.comm.allreduce(local, op=MPI.SUM).real)
+        fractions[name] = energy / field_energy
+    if not math.isfinite(overlap) or not all(
+        math.isfinite(value) for value in fractions.values()
+    ):
+        raise RuntimeError("TE101 field audit produced nonfinite values")
+    return overlap, fractions
+
+
 def solve_case(
     case: MaxwellCase, mesh_level: str, communicator: Any
 ) -> CavityResult:
@@ -406,6 +496,9 @@ def solve_case(
             raise RuntimeError(
                 f"selected cavity eigenpair failed residual audit: {residual:.3e}"
             )
+        analytic_overlap, component_fractions = _analytic_te101_metrics(
+            field, final_energy, built.geometry.lengths_m
+        )
 
         eigenfrequency = (
             math.sqrt(eigenvalue.real) * _SPEED_OF_LIGHT_M_PER_S / (2.0 * math.pi)
@@ -453,6 +546,8 @@ def solve_case(
             residual=float(residual),
             dof_count=dof_count,
             field_energy=float(final_energy),
+            analytic_mode_overlap=analytic_overlap,
+            component_energy_fractions=component_fractions,
             phase_reference=phase_reference,
             phase_reference_global_dof=phase_global_dof,
             mesh_metadata=mesh_metadata,
@@ -473,3 +568,427 @@ def solve_case(
             free_is.destroy()
         mass.destroy()
         stiffness.destroy()
+
+
+def _finite_scalar(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        return None
+    converted = float(value)
+    return converted if math.isfinite(converted) else None
+
+
+def _evaluate_cavity_gates(metrics: Mapping[str, Any]) -> CavityGateReport:
+    """Evaluate every smoke gate without short-circuiting missing metrics."""
+    decisions: dict[str, dict[str, Any]] = {}
+    failures: list[str] = []
+
+    def scalar_gate(
+        name: str, operator: str, limit: float, predicate: Any
+    ) -> None:
+        observed = _finite_scalar(metrics.get(name))
+        passed = observed is not None and bool(predicate(observed))
+        decisions[name] = {
+            "observed": metrics.get(name),
+            "operator": operator,
+            "limit": limit,
+            "passed": passed,
+        }
+        if not passed:
+            failures.append(name)
+
+    scalar_gate(
+        "coarse_frequency_relative_error",
+        "finite_ge",
+        0.0,
+        lambda value: value >= 0.0,
+    )
+    scalar_gate(
+        "fine_frequency_relative_error", "lt", 0.02, lambda value: value < 0.02
+    )
+    scalar_gate(
+        "fine_algebraic_residual", "lt", 1e-8, lambda value: 0.0 <= value < 1e-8
+    )
+    scalar_gate(
+        "fine_b_energy",
+        "abs(value-1)_lt",
+        1e-10,
+        lambda value: value > 0.0 and abs(value - 1.0) < 1e-10,
+    )
+    scalar_gate(
+        "fine_te101_overlap", "gt", 0.95, lambda value: value > 0.95
+    )
+    scalar_gate(
+        "fine_global_dof_count",
+        "le",
+        float(_MAX_DOF_COUNT),
+        lambda value: value.is_integer() and 0 < value <= _MAX_DOF_COUNT,
+    )
+    scalar_gate(
+        "serial_mpi_relative_difference",
+        "lt",
+        1e-8,
+        lambda value: 0.0 <= value < 1e-8,
+    )
+
+    fine_error = _finite_scalar(metrics.get("fine_frequency_relative_error"))
+    coarse_error = _finite_scalar(metrics.get("coarse_frequency_relative_error"))
+    convergence_passed = (
+        fine_error is not None
+        and coarse_error is not None
+        and fine_error < coarse_error
+    )
+    decisions["fine_error_lower_than_coarse"] = {
+        "observed": {
+            "fine": metrics.get("fine_frequency_relative_error"),
+            "coarse": metrics.get("coarse_frequency_relative_error"),
+        },
+        "operator": "fine_lt_coarse",
+        "limit": None,
+        "passed": convergence_passed,
+    }
+    if not convergence_passed:
+        failures.append("fine_error_lower_than_coarse")
+
+    metadata_gates = {
+        "mpi_size": metrics.get("mpi_size") == 2,
+        "mpi_ranks": metrics.get("mpi_ranks") == [0, 1],
+        "mpi_rank_consistent": metrics.get("mpi_rank_consistent") is True,
+    }
+    expected = {"mpi_size": 2, "mpi_ranks": [0, 1], "mpi_rank_consistent": True}
+    for name, passed in metadata_gates.items():
+        decisions[name] = {
+            "observed": metrics.get(name),
+            "operator": "eq",
+            "limit": expected[name],
+            "passed": passed,
+        }
+        if not passed:
+            failures.append(name)
+
+    return CavityGateReport(
+        accepted=not failures,
+        metrics=dict(metrics),
+        decisions=decisions,
+        failures=tuple(failures),
+    )
+
+
+def _probe_result(result: CavityResult, rank: int) -> dict[str, Any]:
+    return {
+        "rank": rank,
+        "eigenfrequency_hz": result.eigenfrequency_hz,
+        "analytic_frequency_hz": result.analytic_frequency_hz,
+        "relative_error": result.relative_error,
+        "eigenvalue_real": result.eigenvalue.real,
+        "eigenvalue_imag": result.eigenvalue.imag,
+        "residual": result.residual,
+        "global_dof_count": result.dof_count,
+        "global_cell_count": result.mesh_metadata["global_cell_count"],
+        "constrained_dof_count": result.solver_metadata["constrained_dof_count"],
+        "field_energy": result.field_energy,
+        "analytic_mode_overlap": result.analytic_mode_overlap,
+        "component_energy_fractions": dict(result.component_energy_fractions),
+        "phase_reference_global_dof": result.phase_reference_global_dof,
+    }
+
+
+def _rank_records_consistent(records: list[Mapping[str, Any]]) -> bool:
+    if not records:
+        return False
+    reference = records[0]
+    exact_names = (
+        "global_dof_count",
+        "global_cell_count",
+        "constrained_dof_count",
+        "phase_reference_global_dof",
+    )
+    scalar_names = (
+        "eigenfrequency_hz",
+        "analytic_frequency_hz",
+        "relative_error",
+        "eigenvalue_real",
+        "eigenvalue_imag",
+        "residual",
+        "field_energy",
+        "analytic_mode_overlap",
+    )
+    for record in records[1:]:
+        if any(record.get(name) != reference.get(name) for name in exact_names):
+            return False
+        for name in scalar_names:
+            left = _finite_scalar(reference.get(name))
+            right = _finite_scalar(record.get(name))
+            if left is None or right is None or not math.isclose(
+                left, right, rel_tol=1e-12, abs_tol=1e-14
+            ):
+                return False
+        if record.get("component_energy_fractions") != reference.get(
+            "component_energy_fractions"
+        ):
+            return False
+    return True
+
+
+def _mpi_probe_record(
+    case: MaxwellCase,
+    mesh_level: str,
+    gathered: list[Mapping[str, Any]],
+    communicator: Any,
+) -> dict[str, Any]:
+    ranks = [int(record.get("rank", -1)) for record in gathered]
+    result = dict(gathered[0]) if gathered else {}
+    result.pop("rank", None)
+    return {
+        "schema_version": 1,
+        "probe": "maxwell-cavity-mpi",
+        "case_id": case.case_id,
+        "mesh_level": mesh_level,
+        "size": communicator.size,
+        "ranks": ranks,
+        "rank_consistent": ranks == list(range(communicator.size))
+        and _rank_records_consistent(gathered),
+        "result": result,
+        "mpi_library": MPI.Get_library_version().splitlines()[0],
+        "petsc_version": ".".join(str(part) for part in PETSc.Sys.getVersion()),
+        "slepc_version": ".".join(str(part) for part in SLEPc.Sys.getVersion()),
+    }
+
+
+def _validate_mpi_probe_record(
+    record: Mapping[str, Any], *, expected_size: int, mesh_level: str
+) -> dict[str, Any]:
+    """Validate an untrusted rank-zero subprocess record."""
+    try:
+        if record.get("schema_version") != 1:
+            raise ValueError("schema_version")
+        if record.get("probe") != "maxwell-cavity-mpi":
+            raise ValueError("probe name")
+        if record.get("mesh_level") != mesh_level:
+            raise ValueError("mesh level")
+        if record.get("size") != expected_size:
+            raise ValueError("rank count")
+        if record.get("ranks") != list(range(expected_size)):
+            raise ValueError("rank inventory")
+        if record.get("rank_consistent") is not True:
+            raise ValueError("rank consistency")
+        result = record.get("result")
+        if not isinstance(result, Mapping):
+            raise ValueError("result object")
+        required_scalars = (
+            "eigenfrequency_hz",
+            "analytic_frequency_hz",
+            "relative_error",
+            "eigenvalue_real",
+            "eigenvalue_imag",
+            "residual",
+            "global_dof_count",
+            "global_cell_count",
+            "constrained_dof_count",
+            "field_energy",
+            "analytic_mode_overlap",
+            "phase_reference_global_dof",
+        )
+        if any(_finite_scalar(result.get(name)) is None for name in required_scalars):
+            raise ValueError("nonfinite or missing scalar")
+        fractions = result.get("component_energy_fractions")
+        if not isinstance(fractions, Mapping) or set(fractions) != {"x", "y", "z"}:
+            raise ValueError("component energy fractions")
+        if any(_finite_scalar(fractions.get(name)) is None for name in fractions):
+            raise ValueError("nonfinite component energy fraction")
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ValueError(f"invalid MPI probe record: {error}") from error
+    return dict(record)
+
+
+def _write_rank_zero_probe(path: Path, record: Mapping[str, Any]) -> None:
+    """Create one strict JSON file atomically, never replacing any entry."""
+    import os
+    import tempfile
+
+    destination = Path(path).absolute()
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"refusing to overwrite MPI probe: {destination}")
+    parent = destination.parent
+    if parent.is_symlink() or not parent.is_dir():
+        raise ValueError(f"MPI probe parent must be a regular directory: {parent}")
+    encoded = (
+        json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        + "\n"
+    ).encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=parent, delete=False) as temporary:
+        temporary.write(encoded)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+        temporary_path = Path(temporary.name)
+    try:
+        os.link(temporary_path, destination)
+    except FileExistsError as error:
+        raise FileExistsError(
+            f"refusing to overwrite MPI probe: {destination}"
+        ) from error
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _locked_project_root() -> Path:
+    return Path(__file__).resolve().parents[5]
+
+
+def _locked_case_path() -> Path:
+    return _locked_project_root() / "cases" / "3d_pec_cavity_te101.json"
+
+
+def _mpi_command() -> tuple[list[str], list[str]]:
+    root = _locked_project_root()
+    python = root / ".environments" / "maxwell-3d" / "bin" / "python"
+    mpiexec = python.parent / "mpiexec"
+    if Path(sys.executable).resolve() != python.resolve():
+        raise RuntimeError(f"cavity convergence requires locked interpreter {python}")
+    actual = [
+        str(mpiexec),
+        "-n",
+        "2",
+        str(python),
+        "-m",
+        "experiments.maxwell_solver.backends.dolfinx_3d",
+        "--case",
+        "cases/3d_pec_cavity_te101.json",
+        "--mesh-level",
+        "fine",
+        "--json-output",
+        "-",
+    ]
+    portable = [
+        ".environments/maxwell-3d/bin/mpiexec",
+        "-n",
+        "2",
+        ".environments/maxwell-3d/bin/python",
+        *actual[4:],
+    ]
+    return actual, portable
+
+
+def _convergence_metrics(
+    coarse: CavityResult,
+    fine: CavityResult,
+    mpi_difference: float,
+    mpi_audit: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "coarse_frequency_relative_error": coarse.relative_error,
+        "fine_frequency_relative_error": fine.relative_error,
+        "fine_algebraic_residual": fine.residual,
+        "fine_b_energy": fine.field_energy,
+        "fine_te101_overlap": fine.analytic_mode_overlap,
+        "fine_global_dof_count": fine.dof_count,
+        "serial_mpi_relative_difference": mpi_difference,
+        "mpi_size": mpi_audit.get("size"),
+        "mpi_ranks": mpi_audit.get("ranks"),
+        "mpi_rank_consistent": mpi_audit.get("rank_consistent"),
+    }
+
+
+def converge_cavity(case: MaxwellCase) -> CavityConvergence:
+    """Run coarse/medium/fine serial solves and one real two-rank fine solve."""
+    locked = load_case(_locked_case_path())
+    if case.materialized_record() != locked.materialized_record():
+        raise ValueError("cavity convergence requires the materialized locked case")
+
+    serial_results: dict[str, CavityResult] = {}
+    serial_timings: dict[str, float] = {}
+    for mesh_level in ("coarse", "medium", "fine"):
+        started = time.perf_counter()
+        serial_results[mesh_level] = solve_case(case, mesh_level, MPI.COMM_SELF)
+        serial_timings[mesh_level] = time.perf_counter() - started
+    coarse = serial_results["coarse"]
+    medium = serial_results["medium"]
+    fine = serial_results["fine"]
+
+    actual_command, portable_command = _mpi_command()
+    mpi_started = time.perf_counter()
+    completed = subprocess.run(
+        actual_command,
+        cwd=_locked_project_root(),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    mpi_wall_time = time.perf_counter() - mpi_started
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "two-rank fine cavity solve failed "
+            f"(exit={completed.returncode}): {completed.stderr.strip()}"
+        )
+    try:
+        raw_record = json.loads(
+            completed.stdout,
+            parse_constant=lambda token: (_ for _ in ()).throw(
+                ValueError(f"non-standard JSON constant: {token}")
+            ),
+        )
+    except (json.JSONDecodeError, ValueError) as error:
+        raise RuntimeError(f"two-rank cavity output was not one JSON record: {error}") from error
+    if not isinstance(raw_record, Mapping):
+        raise RuntimeError("two-rank cavity output must be one JSON object")
+    mpi_audit = _validate_mpi_probe_record(
+        raw_record, expected_size=2, mesh_level="fine"
+    )
+    mpi_audit["command"] = portable_command
+    mpi_frequency = float(mpi_audit["result"]["eigenfrequency_hz"])
+    mpi_difference = abs(fine.eigenfrequency_hz - mpi_frequency) / abs(
+        fine.eigenfrequency_hz
+    )
+    metrics = _convergence_metrics(coarse, fine, mpi_difference, mpi_audit)
+    report = _evaluate_cavity_gates(metrics)
+    return CavityConvergence(
+        coarse=coarse,
+        medium=medium,
+        fine=fine,
+        serial_mpi_relative_difference=mpi_difference,
+        serial_timings_seconds=serial_timings,
+        mpi_wall_time_seconds=mpi_wall_time,
+        mpi_audit=mpi_audit,
+        metrics=report.metrics,
+        decisions=report.decisions,
+        failures=report.failures,
+        accepted=report.accepted,
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", required=True, type=Path)
+    parser.add_argument(
+        "--mesh-level", required=True, choices=("coarse", "medium", "fine")
+    )
+    parser.add_argument("--json-output", required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    communicator = MPI.COMM_WORLD
+    if arguments.json_output != "-":
+        output_path = Path(arguments.json_output)
+        if output_path.exists() or output_path.is_symlink():
+            raise FileExistsError(
+                f"refusing to overwrite MPI probe: {output_path.absolute()}"
+            )
+    case = load_case(arguments.case)
+    result = solve_case(case, arguments.mesh_level, communicator)
+    local = _probe_result(result, communicator.rank)
+    gathered = communicator.gather(local, root=0)
+    if communicator.rank == 0:
+        record = _mpi_probe_record(case, arguments.mesh_level, gathered, communicator)
+        _validate_mpi_probe_record(
+            record, expected_size=communicator.size, mesh_level=arguments.mesh_level
+        )
+        if arguments.json_output == "-":
+            print(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False))
+        else:
+            _write_rank_zero_probe(Path(arguments.json_output), record)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

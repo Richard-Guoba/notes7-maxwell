@@ -1,0 +1,23 @@
+{
+  "backend_versions": {
+    "dolfinx": "0.11.0",
+    "gmsh": "4.15.2",
+    "h5py": "3.16.0",
+    "matplotlib": "3.11.1",
+    "meshio": "5.3.5",
+    "mpi4py": "4.1.2",
+    "mpi_library": "MPICH Version:      5.0.1",
+    "numpy": "2.5.2",
+    "petsc": "3.25.4",
+    "pillow": "12.3.0",
+    "python": "3.12.13",
+    "pyvista": "0.48.4",
+    "scipy": "1.18.0",
+    "slepc": "3.25.1",
+    "vtk": "9.6.1"
+  },
+  "environment": "maxwell-3d",
+  "lock": "environments/maxwell-3d-explicit.lock.txt",
+  "lock_sha256": "67d889e805ad457655524c19cd57e8dc57f6275e3a8d6df560ccc075c9839b80",
+  "schema_version": 1
+}
