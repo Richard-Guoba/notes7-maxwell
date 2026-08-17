@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "notes7-maxwell"
+version = "0.1.0"
+description = "Reproducible analytic, 2D FEMWELL, and 3D DOLFINx Maxwell solver"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+notes7-maxwell = "experiments.maxwell_solver.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "notes/07_photon_modes_waveguides_and_loss"}
+
+[tool.setuptools.packages.find]
+where = ["notes/07_photon_modes_waveguides_and_loss"]
+include = ["experiments*"]
+

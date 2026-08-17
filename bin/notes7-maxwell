@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+notes7_launcher_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+notes7_project_root=$(CDPATH= cd -- "$notes7_launcher_dir/.." && pwd)
+notes7_python="$notes7_project_root/.environments/maxwell-2d/bin/python"
+notes7_notes_root="$notes7_project_root/notes/07_photon_modes_waveguides_and_loss"
+
+if [ ! -x "$notes7_python" ]; then
+    echo "notes7-maxwell: 2D environment Python is missing: $notes7_python" >&2
+    exit 127
+fi
+
+unset PYTHONHOME
+export PYTHONNOUSERSITE=1
+export PYTHONPATH="$notes7_notes_root"
+export MPLBACKEND=Agg
+
+exec "$notes7_python" -m experiments.maxwell_solver.cli "$@"
+
