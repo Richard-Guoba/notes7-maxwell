@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "case_id": "1b_slab_analytic",
+  "analysis_type": "analytic_mode",
+  "geometry": {
+    "kind": "symmetric_slab",
+    "half_width": {"value": 0.25, "unit": "um"}
+  },
+  "materials": {
+    "core_refractive_index": {"value": 2.0, "unit": "1"},
+    "cladding_refractive_index": {"value": 1.44, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum": {"value": 1.55, "unit": "um"}
+  },
+  "boundary_conditions": {
+    "transverse": "decay_at_infinity"
+  },
+  "source": {
+    "polarization": {"value": "TE", "unit": "label"},
+    "gaussian_width": {"value": 0.4, "unit": "um"},
+    "lateral_offset": {"value": 0.0, "unit": "um"},
+    "relative_phase": {"value": 0.0, "unit": "rad"},
+    "amplitude": {"real": 1.0, "imag": 0.0}
+  },
+  "solver": {
+    "backend": "scipy-analytic",
+    "profile": "production",
+    "target_modes": 1,
+    "root_tolerance": {"value": 1e-12, "unit": "1"},
+    "domain_half_width": {"value": 4.0, "unit": "um"},
+    "grid_spacing": {"value": 0.0025, "unit": "um"}
+  },
+  "outputs": {
+    "fields": true,
+    "plots": true
+  },
+  "acceptance": {
+    "root_residual": {"operator": "lt", "limit": 1e-12},
+    "normalization_error": {"operator": "lt", "limit": 1e-5},
+    "probability_closure_error": {"operator": "lt", "limit": 1e-12},
+    "V_target_error": {"operator": "lt", "limit": 1e-5},
+    "u_target_error": {"operator": "lt", "limit": 1e-5},
+    "w_target_error": {"operator": "lt", "limit": 1e-5},
+    "n_eff_target_error": {"operator": "lt", "limit": 1e-5},
+    "overlap_amplitude_target_error": {"operator": "lt", "limit": 1e-5},
+    "probability_target_error": {"operator": "lt", "limit": 1e-5}
+  }
+}

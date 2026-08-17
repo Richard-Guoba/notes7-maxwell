@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "case_id": "1a_circular_analytic",
+  "analysis_type": "analytic_mode",
+  "geometry": {
+    "kind": "circular_step_index",
+    "radius": {"value": 4.1, "unit": "um"}
+  },
+  "materials": {
+    "core_refractive_index": {"value": 1.45, "unit": "1"},
+    "cladding_refractive_index": {"value": 1.444, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum": {"value": 1.55, "unit": "um"}
+  },
+  "boundary_conditions": {
+    "radial": "decay_at_infinity"
+  },
+  "source": {
+    "polarization": {"value": "LP01", "unit": "label"},
+    "gaussian_width": {"value": 4.1, "unit": "um"},
+    "amplitude": {"real": 1.0, "imag": 0.0}
+  },
+  "solver": {
+    "backend": "scipy-analytic",
+    "profile": "production",
+    "target_modes": 1
+  },
+  "outputs": {
+    "fields": true,
+    "plots": true
+  },
+  "acceptance": {
+    "root_residual": {"operator": "lt", "limit": 1e-12},
+    "normalization_error": {"operator": "lt", "limit": 1e-6},
+    "source_normalization_error": {"operator": "lt", "limit": 1e-6},
+    "probability_closure_error": {"operator": "lt", "limit": 1e-12},
+    "overlap_amplitude": {"operator": "ge", "limit": 0.9}
+  }
+}
