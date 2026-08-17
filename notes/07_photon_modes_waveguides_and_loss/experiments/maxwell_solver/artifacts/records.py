@@ -2,26 +2,25 @@
 
 from __future__ import annotations
 
+import ast
+from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
-from typing import Any, Mapping
+import stat
+from typing import Any, Iterator, Mapping
+
+from .path_safety import OwnedDirectory
 
 
-CAVITY_GENERATOR_SOURCES = (
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/path_safety.py",
-    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+_CAVITY_GENERATOR_ENTRYPOINTS = (
     "scripts/qualify_maxwell_3d.py",
 )
+_NOTES_ROOT = Path("notes/07_photon_modes_waveguides_and_loss")
+_LOCAL_PACKAGE = "experiments"
 
 
 def json_ready(value: Any) -> Any:
@@ -59,12 +58,104 @@ def canonical_json_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
-def generator_source_identity(
-    project_root: Path,
-    relative_paths: tuple[str, ...] = CAVITY_GENERATOR_SOURCES,
-) -> dict[str, Any]:
-    """Hash the complete local source set that can generate cavity evidence."""
+def _local_module_source(root: Path, module: str) -> Path | None:
+    if module != _LOCAL_PACKAGE and not module.startswith(f"{_LOCAL_PACKAGE}."):
+        return None
+    relative = Path(*module.split("."))
+    notes_root = root / _NOTES_ROOT
+    module_file = notes_root / relative.with_suffix(".py")
+    package_file = notes_root / relative / "__init__.py"
+    if module_file.is_file():
+        return module_file
+    if package_file.is_file():
+        return package_file
+    return None
+
+
+def _module_context(root: Path, source: Path) -> tuple[str, str] | None:
+    package_root = root / _NOTES_ROOT / _LOCAL_PACKAGE
+    if not source.is_relative_to(package_root):
+        return None
+    relative = source.relative_to(root / _NOTES_ROOT).with_suffix("")
+    module = ".".join(relative.parts)
+    package = module if source.name == "__init__.py" else module.rpartition(".")[0]
+    return module, package
+
+
+def _relative_import(package: str, level: int, module: str | None) -> str:
+    parts = package.split(".")
+    keep = len(parts) - level + 1
+    if keep < 1:
+        raise ValueError(f"local relative import escapes package: {package}")
+    resolved = parts[:keep]
+    if module:
+        resolved.extend(module.split("."))
+    return ".".join(resolved)
+
+
+def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
+    """Discover the complete local import closure of the 3D qualifier."""
     root = Path(project_root).resolve(strict=True)
+    package_root = root / _NOTES_ROOT / _LOCAL_PACKAGE
+    discovered: set[Path] = set()
+    pending: list[Path] = []
+
+    def add(source: Path) -> None:
+        resolved = source.resolve(strict=True)
+        if resolved not in discovered:
+            discovered.add(resolved)
+            pending.append(resolved)
+
+    def add_initializers(source: Path) -> None:
+        if not source.is_relative_to(package_root):
+            return
+        current = source.parent
+        while current.is_relative_to(package_root.parent):
+            initializer = current / "__init__.py"
+            if initializer.is_file():
+                add(initializer)
+            if current == package_root:
+                break
+            current = current.parent
+
+    for relative in _CAVITY_GENERATOR_ENTRYPOINTS:
+        add(root / relative)
+    while pending:
+        source = pending.pop()
+        add_initializers(source)
+        context = _module_context(root, source)
+        package = context[1] if context is not None else ""
+        try:
+            tree = ast.parse(source.read_bytes(), filename=str(source))
+        except (OSError, SyntaxError) as error:
+            raise ValueError(f"cannot discover generator imports in {source}") from error
+        targets: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                targets.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    targets.append(_relative_import(package, node.level, node.module))
+                elif node.module:
+                    targets.append(node.module)
+        for target in targets:
+            imported = _local_module_source(root, target)
+            if imported is not None:
+                add(imported)
+
+    return tuple(
+        sorted(path.relative_to(root).as_posix() for path in discovered)
+    )
+
+
+def _scan_generator_source_identity(
+    project_root: Path,
+    relative_paths: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Perform one complete scan of the local cavity generator source set."""
+    root = Path(project_root).resolve(strict=True)
+    if relative_paths is None:
+        relative_paths = cavity_generator_sources(root)
     files: list[dict[str, str]] = []
     for relative in sorted(relative_paths):
         lexical = Path(relative)
@@ -88,6 +179,54 @@ def generator_source_identity(
         "aggregate_sha256": aggregate,
         "files": files,
     }
+
+
+def generator_source_identity(
+    project_root: Path,
+    relative_paths: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Return an identity only when two consecutive complete scans agree."""
+    first = _scan_generator_source_identity(project_root, relative_paths)
+    second = _scan_generator_source_identity(project_root, relative_paths)
+    if canonical_json_bytes(first) != canonical_json_bytes(second):
+        raise RuntimeError("generator source identity is unstable across double scan")
+    return first
+
+
+def verify_generator_source_identity(
+    project_root: Path,
+    expected: Mapping[str, Any],
+    *,
+    relative_paths: tuple[str, ...] | None = None,
+    phase: str,
+) -> None:
+    """Require the current stable source identity to equal an earlier snapshot."""
+    current = generator_source_identity(project_root, relative_paths)
+    if canonical_json_bytes(current) != canonical_json_bytes(expected):
+        raise RuntimeError(f"generator source changed {phase}")
+
+
+@contextmanager
+def verified_generator_snapshot(
+    project_root: Path,
+    expected: Mapping[str, Any],
+    *,
+    relative_paths: tuple[str, ...] | None = None,
+) -> Iterator[None]:
+    """Verify the same stable source snapshot immediately around guarded work."""
+    verify_generator_source_identity(
+        project_root,
+        expected,
+        relative_paths=relative_paths,
+        phase="before guarded work",
+    )
+    yield
+    verify_generator_source_identity(
+        project_root,
+        expected,
+        relative_paths=relative_paths,
+        phase="during guarded work",
+    )
 
 
 def case_fingerprint(
@@ -123,35 +262,80 @@ def write_json_record(value: Any, path: Path) -> None:
     path.write_text(encoded + "\n", encoding="utf-8")
 
 
+def _read_owned_file(directory: OwnedDirectory, name: str) -> bytes:
+    """Read one unchanged regular entry relative to a retained directory fd."""
+    metadata = os.stat(name, dir_fd=directory.fd, follow_symlinks=False)
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ValueError(f"artifact must be a regular file: {name}")
+    flags = os.O_RDONLY | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(name, flags, dir_fd=directory.fd)
+    try:
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or (opened.st_dev, opened.st_ino)
+            != (metadata.st_dev, metadata.st_ino)
+        ):
+            raise ValueError(f"artifact changed during manifest read: {name}")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+    finally:
+        os.close(descriptor)
+
+
+def _manifest_inventory(
+    run_dir: Path | OwnedDirectory,
+) -> tuple[tuple[str, bytes], ...]:
+    if isinstance(run_dir, OwnedDirectory):
+        if not stat.S_ISDIR(os.fstat(run_dir.fd).st_mode):
+            raise ValueError(f"run directory is invalid: {run_dir.path}")
+        return tuple(
+            (name, _read_owned_file(run_dir, name))
+            for name in sorted(os.listdir(run_dir.fd))
+            if name != "manifest.json"
+        )
+
+    directory = Path(run_dir)
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError(f"run directory is invalid: {directory}")
+    inventory: list[tuple[str, bytes]] = []
+    for path in sorted(directory.iterdir(), key=lambda item: item.name):
+        if path.name == "manifest.json":
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"artifact must be a regular file: {path.name}")
+        inventory.append((path.name, path.read_bytes()))
+    return tuple(inventory)
+
+
 def build_manifest(
-    run_dir: Path,
+    run_dir: Path | OwnedDirectory,
     fingerprint: str,
     *,
     descriptions: Mapping[str, Mapping[str, str]],
 ) -> dict[str, Any]:
     """Hash a flat run inventory and attach physical metadata."""
-    if not run_dir.is_dir() or run_dir.is_symlink():
-        raise ValueError(f"run directory is invalid: {run_dir}")
     artifacts: list[dict[str, Any]] = []
-    for path in sorted(run_dir.iterdir(), key=lambda item: item.name):
-        if path.name == "manifest.json":
-            continue
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"artifact must be a regular file: {path.name}")
-        description = descriptions.get(path.name)
+    for name, data in _manifest_inventory(run_dir):
+        description = descriptions.get(name)
         if description is None:
-            raise ValueError(f"missing artifact description: {path.name}")
+            raise ValueError(f"missing artifact description: {name}")
         physical_meaning = description.get("physical_meaning")
         units = description.get("units")
         if not physical_meaning or not units:
-            raise ValueError(f"incomplete artifact description: {path.name}")
-        data = path.read_bytes()
+            raise ValueError(f"incomplete artifact description: {name}")
         artifacts.append(
             {
-                "path": path.name,
+                "path": name,
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "size": len(data),
-                "format": path.suffix.lower().lstrip(".") or "binary",
+                "format": Path(name).suffix.lower().lstrip(".") or "binary",
                 "physical_meaning": physical_meaning,
                 "units": units,
                 "case_fingerprint": fingerprint,

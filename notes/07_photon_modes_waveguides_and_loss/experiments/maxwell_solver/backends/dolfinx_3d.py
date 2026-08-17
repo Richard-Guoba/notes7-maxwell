@@ -25,8 +25,13 @@ import ufl
 
 from ..model import MaxwellCase
 from ..schema import load_case
-from ..artifacts.path_safety import validate_new_native_file
-from ..artifacts.records import canonical_json_bytes, generator_source_identity
+from ..artifacts.path_safety import open_owned_directory
+from ..artifacts.records import (
+    canonical_json_bytes,
+    generator_source_identity,
+    verify_generator_source_identity,
+    verified_generator_snapshot,
+)
 from .cavity_mesh import CavityMesh, build_cavity_mesh
 from .cavity_reference import cavity_frequency
 
@@ -106,6 +111,17 @@ class CavityConvergence:
     @property
     def levels(self) -> tuple[CavityResult, CavityResult, CavityResult]:
         return self.coarse, self.medium, self.fine
+
+    @property
+    def generator_source_identity(self) -> dict[str, Any]:
+        return {
+            "algorithm": "sha256",
+            "aggregate_sha256": self.generator_source_sha256,
+            "files": [
+                {"path": path, "sha256": digest}
+                for path, digest in self.generator_source_files
+            ],
+        }
 
 
 def _function_space(built: CavityMesh) -> Any:
@@ -754,6 +770,7 @@ def _mpi_probe_record(
     mesh_level: str,
     gathered: list[Mapping[str, Any]],
     communicator: Any,
+    generator_identity: Mapping[str, Any],
 ) -> dict[str, Any]:
     ranks = [int(record.get("rank", -1)) for record in gathered]
     result = dict(gathered[0]) if gathered else {}
@@ -771,6 +788,9 @@ def _mpi_probe_record(
         "mpi_library": MPI.Get_library_version().splitlines()[0],
         "petsc_version": ".".join(str(part) for part in PETSc.Sys.getVersion()),
         "slepc_version": ".".join(str(part) for part in SLEPc.Sys.getVersion()),
+        "generator_source_identity": json.loads(
+            canonical_json_bytes(generator_identity)
+        ),
     }
 
 
@@ -783,6 +803,7 @@ def _validate_mpi_probe_record(
     mpi_library: str | None = None,
     petsc_version: str | None = None,
     slepc_version: str | None = None,
+    expected_generator_source_identity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate an untrusted rank-zero subprocess record."""
     try:
@@ -814,6 +835,19 @@ def _validate_mpi_probe_record(
                 raise ValueError(error_label)
             if expected is not None and observed != expected:
                 raise ValueError(error_label)
+        observed_source = record.get("generator_source_identity")
+        if (
+            not isinstance(observed_source, Mapping)
+            or observed_source.get("algorithm") != "sha256"
+            or not isinstance(observed_source.get("aggregate_sha256"), str)
+            or len(observed_source["aggregate_sha256"]) != 64
+            or not isinstance(observed_source.get("files"), list)
+        ):
+            raise ValueError("generator source identity")
+        if expected_generator_source_identity is not None and canonical_json_bytes(
+            observed_source
+        ) != canonical_json_bytes(expected_generator_source_identity):
+            raise ValueError("generator source identity")
         result = record.get("result")
         if not isinstance(result, Mapping):
             raise ValueError("result object")
@@ -843,44 +877,32 @@ def _validate_mpi_probe_record(
     return dict(record)
 
 
-def _write_rank_zero_probe(path: Path, record: Mapping[str, Any]) -> None:
+def _write_rank_zero_probe(
+    path: Path,
+    record: Mapping[str, Any],
+    *,
+    trusted_root: Path | None = None,
+) -> None:
     """Create one strict JSON file atomically, never replacing any entry."""
-    import os
-    import tempfile
-
-    destination, parent = validate_new_native_file(path, label="MPI probe")
+    destination = Path(path) if Path(path).is_absolute() else Path.cwd() / Path(path)
+    root = Path("/") if trusted_root is None else Path(trusted_root)
     encoded = (
         json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         + "\n"
     ).encode("utf-8")
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    parent_fd = os.open(parent, flags)
-    with tempfile.NamedTemporaryFile(dir=parent, delete=False) as temporary:
-        temporary.write(encoded)
-        temporary.flush()
-        os.fsync(temporary.fileno())
-        temporary_name = Path(temporary.name).name
-    try:
-        os.link(
-            temporary_name,
-            destination.name,
-            src_dir_fd=parent_fd,
-            dst_dir_fd=parent_fd,
-            follow_symlinks=False,
-        )
-        os.fsync(parent_fd)
-    except FileExistsError as error:
-        raise FileExistsError(
-            f"refusing to overwrite MPI probe: {destination}"
-        ) from error
-    finally:
+    with open_owned_directory(
+        destination.parent,
+        trusted_root=root,
+        label="MPI probe parent",
+    ) as parent:
+        if parent.exists(destination.name):
+            raise FileExistsError(f"refusing to overwrite MPI probe: {destination}")
         try:
-            os.unlink(temporary_name, dir_fd=parent_fd)
-        except FileNotFoundError:
-            pass
-        os.close(parent_fd)
+            parent.write_new_atomic(destination.name, encoded)
+        except FileExistsError as error:
+            raise FileExistsError(
+                f"refusing to overwrite MPI probe: {destination}"
+            ) from error
 
 
 def _locked_project_root() -> Path:
@@ -912,19 +934,111 @@ def _sanitized_mpi_environment() -> dict[str, str]:
     return environment
 
 
-def _terminate_process_group(process: subprocess.Popen[str]) -> tuple[str, str]:
+def _as_text(value: str | bytes | None) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
+
+
+def _close_process_pipes(process: subprocess.Popen[str]) -> None:
+    for stream in (process.stdout, process.stderr):
+        if stream is not None:
+            stream.close()
+
+
+def _cleanup_process_only(process: subprocess.Popen[str]) -> None:
+    """Boundedly reap one process without ever signalling a process group."""
+    if process.poll() is None:
+        process.terminate()
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        process.communicate(timeout=_MPI_TERMINATION_GRACE_SECONDS)
+        return
+    except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            process.kill()
+    try:
+        process.communicate(timeout=_MPI_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        _close_process_pipes(process)
+        process.wait(timeout=_MPI_TERMINATION_GRACE_SECONDS)
+
+
+def _process_group_exists(process_group: int) -> bool:
+    try:
+        os.killpg(process_group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_for_process_group_exit(process_group: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while _process_group_exists(process_group):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _signal_owned_process_group(process_group: int, requested: signal.Signals) -> None:
+    try:
+        os.killpg(process_group, requested)
     except ProcessLookupError:
         pass
+
+
+def _cleanup_owned_process_group(
+    process: subprocess.Popen[str], process_group: int
+) -> tuple[str, str]:
+    """TERM, verify, KILL if necessary, and boundedly reap one owned group."""
+    stdout = ""
+    stderr = ""
+    _signal_owned_process_group(process_group, signal.SIGTERM)
     try:
-        return process.communicate(timeout=_MPI_TERMINATION_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
+        stdout, stderr = process.communicate(
+            timeout=_MPI_TERMINATION_GRACE_SECONDS
+        )
+    except subprocess.TimeoutExpired as error:
+        stdout = _as_text(error.output)
+        stderr = _as_text(error.stderr)
+
+    if _process_group_exists(process_group):
+        _signal_owned_process_group(process_group, signal.SIGKILL)
+    if process.poll() is None:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        return process.communicate()
+            stdout, stderr = process.communicate(
+                timeout=_MPI_TERMINATION_GRACE_SECONDS
+            )
+        except subprocess.TimeoutExpired:
+            _close_process_pipes(process)
+            process.wait(timeout=_MPI_TERMINATION_GRACE_SECONDS)
+    if not _wait_for_process_group_exit(
+        process_group, _MPI_TERMINATION_GRACE_SECONDS
+    ):
+        raise RuntimeError(
+            f"owned MPI process group {process_group} did not exit after SIGKILL"
+        )
+    return _as_text(stdout), _as_text(stderr)
+
+
+def _confirm_owned_process_group(process: subprocess.Popen[str]) -> int | None:
+    """Return PID-as-PGID only for the new session created by this Popen."""
+    try:
+        process_group = os.getpgid(process.pid)
+        session = os.getsid(process.pid)
+    except ProcessLookupError:
+        if process.poll() is not None:
+            return None
+        _cleanup_process_only(process)
+        raise RuntimeError("could not confirm spawned subprocess ownership")
+    if process_group != process.pid or session != process.pid:
+        _cleanup_process_only(process)
+        raise RuntimeError(
+            "spawned subprocess does not own its session and process group"
+        )
+    return process_group
 
 
 def _run_mpi_subprocess(
@@ -934,6 +1048,8 @@ def _run_mpi_subprocess(
     timeout_seconds: float = _MPI_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
     """Run one isolated MPI process group with bounded exact-group cleanup."""
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0.0:
+        raise ValueError("MPI subprocess timeout must be finite and positive")
     process = subprocess.Popen(
         command,
         cwd=cwd,
@@ -943,15 +1059,32 @@ def _run_mpi_subprocess(
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
+    process_group = _confirm_owned_process_group(process)
     try:
         stdout, stderr = process.communicate(timeout=timeout_seconds)
-    except subprocess.TimeoutExpired as error:
-        stdout, stderr = _terminate_process_group(process)
-        raise RuntimeError(
-            "two-rank MPI subprocess timed out after "
-            f"{timeout_seconds:.3f}s (exit={process.returncode}); "
-            f"stderr={stderr.strip()}"
-        ) from error
+    except BaseException as error:
+        stdout = ""
+        stderr = ""
+        try:
+            if process_group is None:
+                _cleanup_process_only(process)
+                stdout, stderr = "", ""
+            else:
+                stdout, stderr = _cleanup_owned_process_group(
+                    process, process_group
+                )
+        except BaseException as cleanup_error:
+            error.add_note(f"owned subprocess cleanup failed: {cleanup_error}")
+        if isinstance(error, subprocess.TimeoutExpired):
+            raise RuntimeError(
+                "two-rank MPI subprocess timed out after "
+                f"{timeout_seconds:.3f}s (exit={process.returncode}); "
+                f"stderr={stderr.strip()}"
+            ) from error
+        raise
+    if process_group is not None and _process_group_exists(process_group):
+        _cleanup_owned_process_group(process, process_group)
+        raise RuntimeError("MPI launcher exited while its owned process group remained")
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
@@ -1005,12 +1138,27 @@ def _convergence_metrics(
     }
 
 
-def converge_cavity(case: MaxwellCase) -> CavityConvergence:
+def converge_cavity(
+    case: MaxwellCase,
+    *,
+    expected_generator_source_identity: Mapping[str, Any],
+) -> CavityConvergence:
     """Run coarse/medium/fine serial solves and one real two-rank fine solve."""
     _require_singleton_world("cavity convergence")
     locked = load_case(_locked_case_path())
     if case.materialized_record() != locked.materialized_record():
         raise ValueError("cavity convergence requires the materialized locked case")
+    source_identity = json.loads(
+        canonical_json_bytes(expected_generator_source_identity)
+    )
+    with verified_generator_snapshot(_locked_project_root(), source_identity):
+        return _converge_cavity_guarded(case, source_identity)
+
+
+def _converge_cavity_guarded(
+    case: MaxwellCase, source_identity: Mapping[str, Any]
+) -> CavityConvergence:
+    """Run the numerical work inside a verified source-snapshot boundary."""
 
     serial_results: dict[str, CavityResult] = {}
     serial_timings: dict[str, float] = {}
@@ -1054,6 +1202,7 @@ def converge_cavity(case: MaxwellCase) -> CavityConvergence:
         mpi_library=MPI.Get_library_version().splitlines()[0],
         petsc_version=".".join(str(part) for part in PETSc.Sys.getVersion()),
         slepc_version=".".join(str(part) for part in SLEPc.Sys.getVersion()),
+        expected_generator_source_identity=source_identity,
     )
     mpi_audit["command"] = portable_command
     mpi_audit["orchestration"] = {
@@ -1070,7 +1219,6 @@ def converge_cavity(case: MaxwellCase) -> CavityConvergence:
     )
     metrics = _convergence_metrics(coarse, fine, mpi_difference, mpi_audit)
     report = _evaluate_cavity_gates(metrics)
-    source_identity = generator_source_identity(_locked_project_root())
     return CavityConvergence(
         coarse=coarse,
         medium=medium,
@@ -1114,24 +1262,51 @@ def main(argv: list[str] | None = None) -> int:
                 f"refusing to overwrite MPI probe: {output_path.absolute()}"
             )
     case = load_case(arguments.case)
-    result = solve_case(case, arguments.mesh_level, communicator)
-    local = _probe_result(result, communicator.rank)
-    gathered = communicator.gather(local, root=0)
-    if communicator.rank == 0:
-        record = _mpi_probe_record(case, arguments.mesh_level, gathered, communicator)
-        _validate_mpi_probe_record(
-            record,
-            expected_size=communicator.size,
-            mesh_level=arguments.mesh_level,
-            case_id=case.case_id,
-            mpi_library=MPI.Get_library_version().splitlines()[0],
-            petsc_version=".".join(str(part) for part in PETSc.Sys.getVersion()),
-            slepc_version=".".join(str(part) for part in SLEPc.Sys.getVersion()),
+    source_identity = generator_source_identity(_locked_project_root())
+    with verified_generator_snapshot(_locked_project_root(), source_identity):
+        result = solve_case(case, arguments.mesh_level, communicator)
+        local = _probe_result(result, communicator.rank)
+        gathered = communicator.gather(local, root=0)
+        record = None
+        if communicator.rank == 0:
+            record = _mpi_probe_record(
+                case,
+                arguments.mesh_level,
+                gathered,
+                communicator,
+                source_identity,
+            )
+            _validate_mpi_probe_record(
+                record,
+                expected_size=communicator.size,
+                mesh_level=arguments.mesh_level,
+                case_id=case.case_id,
+                mpi_library=MPI.Get_library_version().splitlines()[0],
+                petsc_version=".".join(
+                    str(part) for part in PETSc.Sys.getVersion()
+                ),
+                slepc_version=".".join(
+                    str(part) for part in SLEPc.Sys.getVersion()
+                ),
+                expected_generator_source_identity=source_identity,
+            )
+        verify_generator_source_identity(
+            _locked_project_root(),
+            source_identity,
+            phase="before MPI probe output",
         )
-        if arguments.json_output == "-":
-            print(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False))
-        else:
-            _write_rank_zero_probe(Path(arguments.json_output), record)
+        if communicator.rank == 0:
+            if arguments.json_output == "-":
+                print(
+                    json.dumps(
+                        record,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        allow_nan=False,
+                    )
+                )
+            else:
+                _write_rank_zero_probe(Path(arguments.json_output), record)
     return 0
 
 

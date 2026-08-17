@@ -333,7 +333,12 @@ def test_export_refuses_overwrite_before_writing_anything(
     sentinel.write_bytes(b"keep")
 
     with pytest.raises(FileExistsError, match="overwrite"):
-        export_3d(fine_cavity_result, output, convergence=converged_cavity)
+        export_3d(
+            fine_cavity_result,
+            output,
+            convergence=converged_cavity,
+            trusted_root=tmp_path,
+        )
 
     assert list(output.iterdir()) == [sentinel]
     assert sentinel.read_bytes() == b"keep"
@@ -348,7 +353,7 @@ def test_export_refuses_linked_output_directory(
     linked.symlink_to(target, target_is_directory=True)
 
     with pytest.raises(ValueError, match="contains a link"):
-        export_3d(None, linked)
+        export_3d(None, linked, trusted_root=tmp_path)
 
     assert not list(target.iterdir())
 
@@ -363,7 +368,7 @@ def test_export_rejects_linked_ancestor_and_mnt_before_touching_result(
     linked.symlink_to(target, target_is_directory=True)
 
     with pytest.raises(ValueError, match="link"):
-        export_3d(None, linked / "output")
+        export_3d(None, linked / "output", trusted_root=tmp_path)
     with pytest.raises(ValueError, match="/mnt"):
         export_3d(None, Path("/mnt/task14-output"))
 
@@ -392,9 +397,50 @@ def test_nth_hard_link_failure_rolls_back_every_committed_artifact(
     monkeypatch.setattr(fields_3d.os, "link", fail_third_link)
 
     with pytest.raises(OSError, match="third hard-link"):
-        fields_3d._commit_inventory(staging, output)
+        fields_3d._commit_inventory(staging, output, trusted_root=tmp_path)
 
     assert not list(output.iterdir())
+
+
+def test_inventory_commit_cannot_escape_after_output_ancestor_swap(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    for name in fields_3d._INVENTORY:
+        (staging / name).write_bytes(name.encode("utf-8"))
+    safe = tmp_path / "safe"
+    output = safe / "output"
+    output.mkdir(parents=True)
+    escape = tmp_path / "escape"
+    (escape / "output").mkdir(parents=True)
+    displaced = tmp_path / "displaced"
+    real_open = path_safety.open_owned_directory
+    swapped = False
+
+    def swap_after_open(path, *args, **kwargs):
+        nonlocal swapped
+        owned = real_open(path, *args, **kwargs)
+        if Path(path) == output and not swapped:
+            swapped = True
+            safe.rename(displaced)
+            safe.symlink_to(escape, target_is_directory=True)
+        return owned
+
+    monkeypatch.setattr(fields_3d, "open_owned_directory", swap_after_open)
+
+    fields_3d._commit_inventory(
+        staging,
+        output,
+        trusted_root=tmp_path,
+    )
+
+    assert {path.name for path in (displaced / "output").iterdir()} == set(
+        fields_3d._INVENTORY
+    )
+    assert not list((escape / "output").iterdir())
 
 
 def test_renderer_failure_cleans_staging_and_leaves_no_partial_inventory(
@@ -411,7 +457,12 @@ def test_renderer_failure_cleans_staging_and_leaves_no_partial_inventory(
     monkeypatch.setattr(fields_3d, "_render_images", fail_after_one_image)
 
     with pytest.raises(RuntimeError, match="injected renderer failure"):
-        export_3d(fine_cavity_result, output, convergence=converged_cavity)
+        export_3d(
+            fine_cavity_result,
+            output,
+            convergence=converged_cavity,
+            trusted_root=tmp_path,
+        )
 
     assert not list(output.iterdir())
 
@@ -429,6 +480,11 @@ def test_portable_writer_failure_cleans_staging_and_leaves_no_partial_inventory(
     monkeypatch.setattr(fields_3d, "_write_portable_field", fail_portable_writer)
 
     with pytest.raises(RuntimeError, match="injected portable writer failure"):
-        export_3d(fine_cavity_result, output, convergence=converged_cavity)
+        export_3d(
+            fine_cavity_result,
+            output,
+            convergence=converged_cavity,
+            trusted_root=tmp_path,
+        )
 
     assert not list(output.iterdir())

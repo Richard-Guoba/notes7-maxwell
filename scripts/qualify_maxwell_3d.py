@@ -6,11 +6,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 from importlib import metadata
+import json
 import math
 from pathlib import Path
 import platform
 import sys
-import tempfile
 from typing import Any, Mapping, Sequence
 
 from mpi4py import MPI
@@ -30,10 +30,12 @@ from experiments.maxwell_solver.artifacts.records import (  # noqa: E402
     canonical_json_bytes,
     case_fingerprint,
     generator_source_identity,
+    verify_generator_source_identity,
     write_json_record,
 )
 from experiments.maxwell_solver.artifacts.path_safety import (  # noqa: E402
-    validate_native_directory,
+    OwnedDirectory,
+    open_owned_directory,
 )
 from experiments.maxwell_solver.backends.dolfinx_3d import (  # noqa: E402
     CavityConvergence,
@@ -68,19 +70,27 @@ def _package_version(name: str) -> str:
 
 def current_backend_versions() -> dict[str, str]:
     """Resolve every numerical and rendering dependency bound to evidence."""
+    import basix
     import dolfinx
     import matplotlib
     import meshio
     import numpy
+    import petsc4py
     from petsc4py import PETSc
     import pyvista
+    import slepc4py
     from slepc4py import SLEPc
+    import ufl
 
     return {
         "python": platform.python_version(),
+        "basix": basix.__version__,
         "dolfinx": dolfinx.__version__,
+        "ufl": ufl.__version__,
         "petsc": ".".join(str(part) for part in PETSc.Sys.getVersion()),
+        "petsc4py": petsc4py.__version__,
         "slepc": ".".join(str(part) for part in SLEPc.Sys.getVersion()),
+        "slepc4py": slepc4py.__version__,
         "mpi4py": _package_version("mpi4py"),
         "mpi_library": MPI.Get_library_version().splitlines()[0],
         "numpy": numpy.__version__,
@@ -100,16 +110,18 @@ def current_generator_source_identity() -> dict[str, Any]:
     return generator_source_identity(PROJECT_ROOT)
 
 
-def _validate_output_root(path: Path) -> Path:
+def _validate_output_root(
+    path: Path,
+    *,
+    trusted_root: Path = PROJECT_ROOT,
+) -> OwnedDirectory:
     output = Path(path) if Path(path).is_absolute() else Path.cwd() / Path(path)
-    if output.exists() or output.is_symlink():
-        return validate_native_directory(output, label="3D evidence output root")
-    parent = validate_native_directory(
-        output.parent, label="3D evidence output parent"
+    return open_owned_directory(
+        output,
+        trusted_root=trusted_root,
+        label="3D evidence output root",
+        create=True,
     )
-    output = parent / output.name
-    output.mkdir(exist_ok=False)
-    return validate_native_directory(output, label="3D evidence output root")
 
 
 def _level_record(result: CavityResult) -> dict[str, Any]:
@@ -187,12 +199,35 @@ def _solver_log(convergence: CavityConvergence, fingerprint: str) -> str:
 def publish_cavity_evidence(
     case: Any,
     convergence: CavityConvergence,
-    output_root: Path,
+    output_root: Path | OwnedDirectory,
+    *,
+    expected_generator_source_identity: Mapping[str, Any],
+    trusted_root: Path = PROJECT_ROOT,
 ) -> Path:
     """Render, hash, and atomically publish one immutable smoke record."""
-    output = _validate_output_root(output_root)
+    source_identity = json.loads(
+        canonical_json_bytes(expected_generator_source_identity)
+    )
+    verify_generator_source_identity(
+        PROJECT_ROOT, source_identity, phase="before publication work"
+    )
+    if isinstance(output_root, OwnedDirectory):
+        return _publish_cavity_evidence_owned(
+            case, convergence, output_root, source_identity
+        )
+    with _validate_output_root(output_root, trusted_root=trusted_root) as output:
+        return _publish_cavity_evidence_owned(
+            case, convergence, output, source_identity
+        )
+
+
+def _publish_cavity_evidence_owned(
+    case: Any,
+    convergence: CavityConvergence,
+    output: OwnedDirectory,
+    source_identity: Mapping[str, Any],
+) -> Path:
     versions = current_backend_versions()
-    source_identity = current_generator_source_identity()
     current_case_json = canonical_json_bytes(case.materialized_record()).decode(
         "utf-8"
     )
@@ -216,6 +251,7 @@ def publish_cavity_evidence(
         mpi_library=versions["mpi_library"],
         petsc_version=versions["petsc"],
         slepc_version=versions["slepc"],
+        expected_generator_source_identity=source_identity,
     )
     mpi_frequency = float(mpi_audit["result"]["eigenfrequency_hz"])
     recomputed_difference = abs(
@@ -257,18 +293,19 @@ def publish_cavity_evidence(
     )
     cached = find_cached_smoke(output, case.case_id, fingerprint)
     if cached is not None:
+        verify_generator_source_identity(
+            PROJECT_ROOT, source_identity, phase="before cache return"
+        )
         return cached
 
-    with tempfile.TemporaryDirectory(
-        dir=output, prefix=f".{case.case_id}-"
-    ) as temporary:
-        staging = Path(temporary)
+    with output.temporary(prefix=f"{case.case_id}-") as staging:
+        staging_path = staging.kernel_path
         rendered = export_3d(
             convergence.fine,
             staging,
             convergence=convergence,
         )
-        write_json_record(case.materialized_record(), staging / "input.json")
+        write_json_record(case.materialized_record(), staging_path / "input.json")
         write_json_record(
             {
                 "schema_version": 1,
@@ -289,7 +326,7 @@ def publish_cavity_evidence(
                     "not an accepted Notes 7 research result",
                 ],
             },
-            staging / "result.json",
+            staging_path / "result.json",
         )
         write_json_record(
             {
@@ -300,7 +337,7 @@ def publish_cavity_evidence(
                 "decisions": report.decisions,
                 "failures": report.failures,
             },
-            staging / "validation.json",
+            staging_path / "validation.json",
         )
         write_json_record(
             {
@@ -311,9 +348,9 @@ def publish_cavity_evidence(
                 "backend_versions": versions,
                 "generator_source_identity": source_identity,
             },
-            staging / "environment.json",
+            staging_path / "environment.json",
         )
-        (staging / "solver.log").write_text(
+        (staging_path / "solver.log").write_text(
             _solver_log(convergence, fingerprint), encoding="utf-8"
         )
         manifest = build_manifest(
@@ -321,7 +358,10 @@ def publish_cavity_evidence(
             fingerprint,
             descriptions=_artifact_descriptions(rendered),
         )
-        write_json_record(manifest, staging / "manifest.json")
+        write_json_record(manifest, staging_path / "manifest.json")
+        verify_generator_source_identity(
+            PROJECT_ROOT, source_identity, phase="before immutable publication"
+        )
         return publish_smoke(
             staging, output, case.case_id, fingerprint
         )
@@ -334,29 +374,45 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    trusted_root: Path = PROJECT_ROOT,
+) -> int:
     arguments = _parser().parse_args(argv)
     _require_singleton_world("3D cavity qualification")
     case = load_case(arguments.case)
-    output = _validate_output_root(arguments.output_root)
-    versions = current_backend_versions()
     source_identity = current_generator_source_identity()
-    fingerprint = case_fingerprint(
-        case,
-        versions,
-        environment_lock_sha256=_sha256(_LOCK),
-        generator_source_identity=source_identity,
-    )
-    cached = find_cached_smoke(output, case.case_id, fingerprint)
-    if cached is not None:
-        print(
-            cached.relative_to(PROJECT_ROOT)
-            if cached.is_relative_to(PROJECT_ROOT)
-            else cached
+    with _validate_output_root(
+        arguments.output_root, trusted_root=trusted_root
+    ) as output:
+        versions = current_backend_versions()
+        fingerprint = case_fingerprint(
+            case,
+            versions,
+            environment_lock_sha256=_sha256(_LOCK),
+            generator_source_identity=source_identity,
         )
-        return 0
-    convergence = converge_cavity(case)
-    destination = publish_cavity_evidence(case, convergence, output)
+        cached = find_cached_smoke(output, case.case_id, fingerprint)
+        if cached is not None:
+            verify_generator_source_identity(
+                PROJECT_ROOT, source_identity, phase="before cache return"
+            )
+            print(
+                cached.relative_to(PROJECT_ROOT)
+                if cached.is_relative_to(PROJECT_ROOT)
+                else cached
+            )
+            return 0
+        convergence = converge_cavity(
+            case, expected_generator_source_identity=source_identity
+        )
+        destination = publish_cavity_evidence(
+            case,
+            convergence,
+            output,
+            expected_generator_source_identity=source_identity,
+        )
     print(destination.relative_to(PROJECT_ROOT) if destination.is_relative_to(PROJECT_ROOT) else destination)
     return 0
 

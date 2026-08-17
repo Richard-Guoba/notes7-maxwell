@@ -1,0 +1,97 @@
+{
+  "backend_versions": {
+    "basix": "0.11.0",
+    "dolfinx": "0.11.0",
+    "gmsh": "4.15.2",
+    "h5py": "3.16.0",
+    "matplotlib": "3.11.1",
+    "meshio": "5.3.5",
+    "mpi4py": "4.1.2",
+    "mpi_library": "MPICH Version:      5.0.1",
+    "numpy": "2.5.2",
+    "petsc": "3.25.4",
+    "petsc4py": "3.25.4",
+    "pillow": "12.3.0",
+    "python": "3.12.13",
+    "pyvista": "0.48.4",
+    "scipy": "1.18.0",
+    "slepc": "3.25.1",
+    "slepc4py": "3.25.1",
+    "ufl": "2026.1.0",
+    "vtk": "9.6.1"
+  },
+  "environment": "maxwell-3d",
+  "generator_source_identity": {
+    "aggregate_sha256": "d0b62d12e3e1f7f517d6302600cb861375c1e1adf78428ce958deb7b6473fb32",
+    "algorithm": "sha256",
+    "files": [
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/__init__.py",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
+        "sha256": "966b65a26bf7d956111717c8f30cb6ba9bea8b8b644390a7cb8bca88c1957a70"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/__init__.py",
+        "sha256": "5fb793f2a78297c25e48df40b957e7eea55d48a5ef5a1e8f2795d776a8423edb"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/path_safety.py",
+        "sha256": "e73b1b4bc49a75d65acd0f8d07fa563e14f5960f596d69cf97828de8d8b81ef4"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
+        "sha256": "4a2a33ff975fe0650556be163f68227c376f67f7d33c3c10626652fef27494f8"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
+        "sha256": "164cd6ad947beaa9873eb4369e039d6d8aba505875ab61d9611ab843dc85791b"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/__init__.py",
+        "sha256": "adfd11e9a8bc6606495d30898aef8421780d61051afcb54e3e25c9feb7a7f30c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
+        "sha256": "af3cc001f2ce4e390188077c5d3622ddd1ce384f7b98c7a879fdb8fe809f2f8c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
+        "sha256": "19db16c11fc441b9a6d5b781c5682156eb5d5fa228c223c1f470135eded48564"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
+        "sha256": "181d40411a273f351eb6afd6857ebc9b5723fd204ac7431d4e9d3dd405be7ca8"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
+        "sha256": "d48eecc5977136cdd4991b86e4a575c384108b306faf5ada4cfa1880d5a7d7ec"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
+        "sha256": "8c3b647f8a2ba27d9f0d6cc1b4b04c14b549d3f927afc8d9218f90aceff86e75"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/__init__.py",
+        "sha256": "ae3e0ebb201cbc7d8f7e4e8c59a0e5907dcc8f688dfebada2750dc4231fd2fcc"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_2d.py",
+        "sha256": "aadebc99122e972d8794bf562c0009f68441e6d64509546039e43336df27c8ce"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+        "sha256": "fd024b171dbce67e32f1ecf91eab9616c43f6181b2227def8502012e4e6671a9"
+      },
+      {
+        "path": "scripts/qualify_maxwell_3d.py",
+        "sha256": "20cfe9e8e72cd809dc45fb3d058519918aa0283fda857d14a3f1391d6b897592"
+      }
+    ]
+  },
+  "lock": "environments/maxwell-3d-explicit.lock.txt",
+  "lock_sha256": "67d889e805ad457655524c19cd57e8dc57f6275e3a8d6df560ccc075c9839b80",
+  "schema_version": 1
+}

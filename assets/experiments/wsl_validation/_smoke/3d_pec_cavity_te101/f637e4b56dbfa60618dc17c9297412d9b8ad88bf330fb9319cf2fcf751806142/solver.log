@@ -1,0 +1,10 @@
+case_id=3d_pec_cavity_te101
+status=smoke-test
+research_experiment=false
+case_fingerprint=f637e4b56dbfa60618dc17c9297412d9b8ad88bf330fb9319cf2fcf751806142
+serial_command=.environments/maxwell-3d/bin/python -m scripts.qualify_maxwell_3d
+mpi_command=.environments/maxwell-3d/bin/mpiexec -n 2 .environments/maxwell-3d/bin/python -m experiments.maxwell_solver.backends.dolfinx_3d --case cases/3d_pec_cavity_te101.json --mesh-level fine --json-output -
+coarse_wall_seconds=0.401714100
+medium_wall_seconds=2.736749055
+fine_wall_seconds=15.118986162
+mpi_fine_wall_seconds=939.493061343

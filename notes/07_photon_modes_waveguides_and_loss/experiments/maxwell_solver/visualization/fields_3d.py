@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import errno
+from contextlib import ExitStack
 import json
 import math
 import os
 from pathlib import Path
 import stat
-import tempfile
 from typing import Any, Mapping
 import warnings
 
@@ -24,7 +24,7 @@ from PIL import Image
 import pyvista as pv
 
 from ..backends.dolfinx_3d import CavityConvergence, CavityResult
-from ..artifacts.path_safety import validate_native_directory
+from ..artifacts.path_safety import OwnedDirectory, open_owned_directory
 from .fields_2d import ArtifactRecord
 
 
@@ -619,70 +619,111 @@ def _render_images(
     }
 
 
-def _commit_inventory(staging: Path, output: Path) -> None:
-    staging = validate_native_directory(staging, label="3D staging directory")
-    output = validate_native_directory(output, label="3D output directory")
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    staging_fd = os.open(staging, flags)
-    output_fd = os.open(output, flags)
+_PROJECT_ROOT = Path(__file__).resolve().parents[5]
+
+
+def _commit_inventory(
+    staging: Path | OwnedDirectory,
+    output: Path | OwnedDirectory,
+    *,
+    trusted_root: Path | None = None,
+) -> None:
+    root = _PROJECT_ROOT if trusted_root is None else Path(trusted_root)
+    with ExitStack() as stack:
+        source = (
+            staging
+            if isinstance(staging, OwnedDirectory)
+            else stack.enter_context(
+                open_owned_directory(
+                    staging,
+                    trusted_root=root,
+                    label="3D staging directory",
+                )
+            )
+        )
+        destination = (
+            output
+            if isinstance(output, OwnedDirectory)
+            else stack.enter_context(
+                open_owned_directory(
+                    output,
+                    trusted_root=root,
+                    label="3D output directory",
+                )
+            )
+        )
+        _commit_inventory_owned(source, destination)
+
+
+def _commit_inventory_owned(
+    staging: OwnedDirectory, output: OwnedDirectory
+) -> None:
     created: list[str] = []
     try:
         for name in _INVENTORY:
-            metadata = os.stat(name, dir_fd=staging_fd, follow_symlinks=False)
+            metadata = staging.lstat(name)
             if not stat.S_ISREG(metadata.st_mode):
                 raise ValueError(f"staged 3D artifact is missing: {name}")
-            os.link(
-                name,
-                name,
-                src_dir_fd=staging_fd,
-                dst_dir_fd=output_fd,
-                follow_symlinks=False,
-            )
+            output.hardlink_from(staging, name)
             created.append(name)
     except BaseException:
         for name in reversed(created):
             try:
-                os.unlink(name, dir_fd=output_fd)
+                output.unlink(name)
             except FileNotFoundError:
                 pass
         raise
-    finally:
-        os.close(output_fd)
-        os.close(staging_fd)
 
 
 def export_3d(
     result: CavityResult,
-    output_dir: Path,
+    output_dir: Path | OwnedDirectory,
     *,
     convergence: CavityConvergence | None = None,
+    trusted_root: Path | None = None,
 ) -> tuple[ArtifactRecord, ...]:
     """Export complete 3D evidence without partial writes or overwrites."""
-    output = validate_native_directory(output_dir, label="3D output directory")
-    for name in _INVENTORY:
-        destination = output / name
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(
-                errno.EEXIST, "refusing to overwrite 3D artifact", str(destination)
+    root = _PROJECT_ROOT if trusted_root is None else Path(trusted_root)
+    with ExitStack() as stack:
+        output = (
+            output_dir
+            if isinstance(output_dir, OwnedDirectory)
+            else stack.enter_context(
+                open_owned_directory(
+                    output_dir,
+                    trusted_root=root,
+                    label="3D output directory",
+                )
             )
-
-    converted = to_discontinuous_field(result)
-    visualization = _discontinuous_arrays(converted)
-    with tempfile.TemporaryDirectory(dir=output, prefix=".export-3d-") as temporary:
-        staging = Path(temporary)
-        points, cells, values = visualization
-        _write_portable_field(staging / "fields.xdmf", points, cells, values)
-        validate_portable_export(staging / "fields.xdmf")
-        metadata = _render_images(result, staging, visualization, convergence)
-        (staging / "field_metadata.json").write_text(
-            json.dumps(metadata, indent=2, sort_keys=True, allow_nan=False) + "\n",
-            encoding="utf-8",
         )
-        _commit_inventory(staging, output)
+        for name in _INVENTORY:
+            if output.exists(name):
+                raise FileExistsError(
+                    errno.EEXIST,
+                    "refusing to overwrite 3D artifact",
+                    str(output.path / name),
+                )
 
-    return tuple(
-        ArtifactRecord(output / name, physical_meaning, units)
-        for name, (physical_meaning, units) in _INVENTORY.items()
-    )
+        converted = to_discontinuous_field(result)
+        visualization = _discontinuous_arrays(converted)
+        with output.temporary(prefix="export-3d-") as staging:
+            staging_path = staging.kernel_path
+            points, cells, values = visualization
+            _write_portable_field(
+                staging_path / "fields.xdmf", points, cells, values
+            )
+            validate_portable_export(staging_path / "fields.xdmf")
+            metadata = _render_images(
+                result, staging_path, visualization, convergence
+            )
+            (staging_path / "field_metadata.json").write_text(
+                json.dumps(metadata, indent=2, sort_keys=True, allow_nan=False)
+                + "\n",
+                encoding="utf-8",
+            )
+            _commit_inventory_owned(staging, output)
+
+        return tuple(
+            ArtifactRecord(output.path / name, physical_meaning, units)
+            for name, (physical_meaning, units) in _INVENTORY.items()
+        )

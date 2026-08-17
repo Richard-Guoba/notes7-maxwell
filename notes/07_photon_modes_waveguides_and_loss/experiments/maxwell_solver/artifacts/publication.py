@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any
+
+from .path_safety import OwnedDirectory, open_owned_directory
 
 
 _SAFE_COMPONENT = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -95,11 +99,27 @@ def _verify_manifest(directory: Path, fingerprint: str) -> None:
         )
 
 
-def _validate_staging(staging: Path, fingerprint: str, *, status: str) -> None:
-    if staging.is_symlink() or not staging.is_dir():
-        raise PublicationError(f"staging directory is invalid: {staging}")
-    _flat_regular_files(staging)
-    result_path = staging / "result.json"
+def _owned_path(directory: Path | OwnedDirectory) -> Path:
+    return (
+        directory.kernel_path
+        if isinstance(directory, OwnedDirectory)
+        else Path(directory)
+    )
+
+
+def _validate_staging(
+    staging: Path | OwnedDirectory, fingerprint: str, *, status: str
+) -> None:
+    staging_path = _owned_path(staging)
+    invalid = (
+        not stat.S_ISDIR(os.fstat(staging.fd).st_mode)
+        if isinstance(staging, OwnedDirectory)
+        else staging_path.is_symlink() or not staging_path.is_dir()
+    )
+    if invalid:
+        raise PublicationError(f"staging directory is invalid: {staging_path}")
+    _flat_regular_files(staging_path)
+    result_path = staging_path / "result.json"
     if not result_path.is_file() or result_path.is_symlink():
         raise PublicationError("result.json is missing or invalid")
     result = _strict_json(result_path)
@@ -109,98 +129,132 @@ def _validate_staging(staging: Path, fingerprint: str, *, status: str) -> None:
         raise PublicationError(
             f"result status is not publishable as {status}: {result.get('status')}"
         )
-    _verify_manifest(staging, fingerprint)
+    _verify_manifest(staging_path, fingerprint)
+
+
+def _open_for_operation(
+    value: Path | OwnedDirectory,
+    *,
+    label: str,
+    stack: ExitStack,
+) -> OwnedDirectory:
+    if isinstance(value, OwnedDirectory):
+        return value
+    path = Path(value) if Path(value).is_absolute() else Path.cwd() / Path(value)
+    return stack.enter_context(
+        open_owned_directory(
+            path,
+            trusted_root=path.parent,
+            label=label,
+        )
+    )
+
+
+def _actual_path(directory: OwnedDirectory) -> Path:
+    return directory.kernel_path.resolve(strict=True)
 
 
 def publish_accepted(
-    staging: Path,
-    root: Path,
+    staging: Path | OwnedDirectory,
+    root: Path | OwnedDirectory,
     case_id: str,
     fingerprint: str,
 ) -> Path:
     """Atomically promote a verified staging directory without replacement."""
     case_id = _safe_component(case_id, "case_id")
     fingerprint = _safe_component(fingerprint, "fingerprint")
-    if root.is_symlink() or not root.is_dir():
-        raise PublicationError(f"publication root is invalid: {root}")
-    _validate_staging(staging, fingerprint, status="accepted")
-
-    root = root.resolve(strict=True)
-    case_directory = root / case_id
-    case_directory.mkdir(exist_ok=True)
-    if case_directory.is_symlink() or case_directory.resolve().parent != root:
-        raise PublicationError("case publication directory escaped the root")
-    destination = case_directory / fingerprint
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"accepted destination already exists: {destination}")
-    if os.stat(staging).st_dev != os.stat(case_directory).st_dev:
-        raise PublicationError("staging and publication root are on different filesystems")
-
-    os.replace(staging, destination)
-    return destination
+    with ExitStack() as stack:
+        owned_staging = _open_for_operation(
+            staging, label="accepted staging", stack=stack
+        )
+        owned_root = _open_for_operation(
+            root, label="accepted publication root", stack=stack
+        )
+        _validate_staging(owned_staging, fingerprint, status="accepted")
+        with owned_root.child(case_id, create=True) as case_directory:
+            if case_directory.exists(fingerprint):
+                raise FileExistsError(
+                    "accepted destination already exists: "
+                    f"{_actual_path(case_directory) / fingerprint}"
+                )
+            if os.fstat(owned_staging.fd).st_dev != os.fstat(case_directory.fd).st_dev:
+                raise PublicationError(
+                    "staging and publication root are on different filesystems"
+                )
+            owned_staging.rename_to(case_directory, fingerprint)
+            return _actual_path(case_directory) / fingerprint
 
 
 def publish_smoke(
-    staging: Path,
-    root: Path,
+    staging: Path | OwnedDirectory,
+    root: Path | OwnedDirectory,
     case_id: str,
     fingerprint: str,
 ) -> Path:
     """Atomically publish smoke-only evidence outside the accepted cache."""
     case_id = _safe_component(case_id, "case_id")
     fingerprint = _safe_component(fingerprint, "fingerprint")
-    if root.is_symlink() or not root.is_dir():
-        raise PublicationError(f"publication root is invalid: {root}")
-    _validate_staging(staging, fingerprint, status="smoke-test")
-
-    root = root.resolve(strict=True)
-    smoke_root = root / "_smoke"
-    smoke_root.mkdir(exist_ok=True)
-    if smoke_root.is_symlink() or smoke_root.resolve().parent != root:
-        raise PublicationError("smoke publication directory escaped the root")
-    case_directory = smoke_root / case_id
-    case_directory.mkdir(exist_ok=True)
-    if case_directory.is_symlink() or case_directory.resolve().parent != smoke_root:
-        raise PublicationError("smoke case directory escaped the root")
-    destination = case_directory / fingerprint
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"smoke destination already exists or is unsafe: {destination}")
-    if os.stat(staging).st_dev != os.stat(case_directory).st_dev:
-        raise PublicationError("staging and publication root are on different filesystems")
-
-    os.replace(staging, destination)
-    return destination
+    with ExitStack() as stack:
+        owned_staging = _open_for_operation(
+            staging, label="smoke staging", stack=stack
+        )
+        owned_root = _open_for_operation(
+            root, label="smoke publication root", stack=stack
+        )
+        _validate_staging(owned_staging, fingerprint, status="smoke-test")
+        with owned_root.child("_smoke", create=True) as smoke_root:
+            with smoke_root.child(case_id, create=True) as case_directory:
+                if case_directory.exists(fingerprint):
+                    raise FileExistsError(
+                        "smoke destination already exists or is unsafe: "
+                        f"{_actual_path(case_directory) / fingerprint}"
+                    )
+                if os.fstat(owned_staging.fd).st_dev != os.fstat(
+                    case_directory.fd
+                ).st_dev:
+                    raise PublicationError(
+                        "staging and publication root are on different filesystems"
+                    )
+                owned_staging.rename_to(case_directory, fingerprint)
+                return _actual_path(case_directory) / fingerprint
 
 
 def find_cached_result(
-    root: Path, case_id: str, fingerprint: str
+    root: Path | OwnedDirectory, case_id: str, fingerprint: str
 ) -> Path | None:
     """Return a cache hit only when status, inventory, and hashes all verify."""
     try:
         case_id = _safe_component(case_id, "case_id")
         fingerprint = _safe_component(fingerprint, "fingerprint")
-        root = root.resolve(strict=True)
-        destination = root / case_id / fingerprint
-        if destination.is_symlink() or not destination.is_dir():
-            return None
-        _validate_staging(destination, fingerprint, status="accepted")
+        with ExitStack() as stack:
+            owned_root = _open_for_operation(
+                root, label="accepted cache root", stack=stack
+            )
+            case_directory = stack.enter_context(owned_root.child(case_id))
+            destination = stack.enter_context(case_directory.child(fingerprint))
+            _validate_staging(destination, fingerprint, status="accepted")
+            actual = _actual_path(destination)
     except (OSError, ValueError, PublicationError):
         return None
-    return destination
+    return actual
 
 
 def find_cached_smoke(
-    root: Path, case_id: str, fingerprint: str
+    root: Path | OwnedDirectory, case_id: str, fingerprint: str
 ) -> Path | None:
     """Return an immutable smoke cache hit only after full hash verification."""
     try:
         case_id = _safe_component(case_id, "case_id")
         fingerprint = _safe_component(fingerprint, "fingerprint")
-        root = root.resolve(strict=True)
-        destination = root / "_smoke" / case_id / fingerprint
-        if destination.is_symlink() or not destination.is_dir():
-            return None
-        _validate_staging(destination, fingerprint, status="smoke-test")
+        with ExitStack() as stack:
+            owned_root = _open_for_operation(
+                root, label="smoke cache root", stack=stack
+            )
+            smoke_root = stack.enter_context(owned_root.child("_smoke"))
+            case_directory = stack.enter_context(smoke_root.child(case_id))
+            destination = stack.enter_context(case_directory.child(fingerprint))
+            _validate_staging(destination, fingerprint, status="smoke-test")
+            actual = _actual_path(destination)
     except (OSError, ValueError, PublicationError):
         return None
-    return destination
+    return actual
