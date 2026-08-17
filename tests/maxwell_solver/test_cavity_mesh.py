@@ -7,8 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 
+import basix.ufl
 import numpy as np
 import pytest
+from dolfinx import fem
 from dolfinx import mesh as dmesh
 from mpi4py import MPI
 
@@ -24,6 +26,14 @@ pytestmark = pytest.mark.maxwell_3d
 @pytest.fixture(scope="module")
 def cavity_case():
     return load_case(PROJECT_ROOT / "cases" / "3d_pec_cavity_te101.json")
+
+
+@pytest.fixture(scope="module")
+def cavity_meshes(cavity_case):
+    return {
+        level: build_cavity_mesh(cavity_case, level, MPI.COMM_SELF)
+        for level in ("coarse", "medium", "fine")
+    }
 
 
 def _facet_centres(built):
@@ -62,16 +72,48 @@ def test_all_six_geometric_faces_are_present_and_pec(cavity_case) -> None:
         assert set(built.facet_tags.values[np.isin(facets, face_facets)]) == {1}
 
 
-def test_mesh_levels_refine_and_can_be_built_repeatedly(cavity_case) -> None:
-    first = {
-        level: build_cavity_mesh(cavity_case, level, MPI.COMM_SELF)
-        for level in ("coarse", "medium", "fine")
-    }
+def test_mesh_levels_refine_and_can_be_built_repeatedly(
+    cavity_case, cavity_meshes
+) -> None:
     second = build_cavity_mesh(cavity_case, "coarse", MPI.COMM_SELF)
 
-    assert first["coarse"].global_cell_count < first["medium"].global_cell_count
-    assert first["medium"].global_cell_count < first["fine"].global_cell_count
-    assert second.global_cell_count == first["coarse"].global_cell_count
+    assert (
+        cavity_meshes["coarse"].global_cell_count
+        < cavity_meshes["medium"].global_cell_count
+    )
+    assert (
+        cavity_meshes["medium"].global_cell_count
+        < cavity_meshes["fine"].global_cell_count
+    )
+    assert (
+        second.global_cell_count == cavity_meshes["coarse"].global_cell_count
+    )
+
+
+def test_mesh_levels_have_locked_cells_facets_and_actual_dofs(
+    cavity_meshes,
+) -> None:
+    expected = {
+        "coarse": (3_712, 1_346, 5_351),
+        "medium": (26_992, 5_048, 35_158),
+        "fine": (122_222, 14_028, 152_366),
+    }
+    for level, built in cavity_meshes.items():
+        element = basix.ufl.element(
+            "N1curl",
+            built.mesh.basix_cell(),
+            1,
+            dtype=built.mesh.geometry.x.dtype,
+        )
+        space = fem.functionspace(built.mesh, element)
+        dof_count = (
+            space.dofmap.index_map.size_global * space.dofmap.index_map_bs
+        )
+        assert (
+            built.global_cell_count,
+            len(built.facet_tags.indices),
+            dof_count,
+        ) == expected[level]
 
 
 def _changed_case(cavity_case, change):
@@ -135,7 +177,7 @@ class _FakeGmsh:
         self.cleanup_error = cleanup_error
         self.initialized = False
         self.terminal = 7.0
-        self.lengths = (0.03, 0.02, 0.01)
+        self.lengths = (0.03, 0.019, 0.01)
         self.model = SimpleNamespace(
             add=self._add,
             remove=self._remove,

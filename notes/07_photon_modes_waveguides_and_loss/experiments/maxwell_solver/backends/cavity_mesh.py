@@ -15,7 +15,7 @@ _FACE_NAMES = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
 _PEC_TAG = 1
 _VOLUME_TAG = 1
 _LENGTH_UNITS = frozenset({"m", "mm", "um", "nm"})
-_LOCKED_LENGTHS_M = (0.030, 0.020, 0.010)
+_LOCKED_LENGTHS_M = (0.030, 0.019, 0.010)
 _LOCKED_TARGET_MODE = {"family": "TE", "indices": [1, 0, 1]}
 
 
@@ -74,7 +74,7 @@ def _parameters(case: MaxwellCase, level: str) -> tuple[CavityGeometry, float]:
         not math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-15)
         for actual, expected in zip(lengths, _LOCKED_LENGTHS_M, strict=True)
     ):
-        raise ValueError("cavity mesh requires the locked dimensions 30/20/10 mm")
+        raise ValueError("cavity mesh requires the locked dimensions 30/19/10 mm")
     if case.materials.get("medium") != "vacuum":
         raise ValueError("cavity mesh requires a vacuum medium")
     for name in ("relative_permittivity", "relative_permeability"):

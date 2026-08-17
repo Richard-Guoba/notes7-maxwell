@@ -16,13 +16,15 @@ import pytest
 import ufl
 
 from experiments.maxwell_solver.backends.cavity_mesh import build_cavity_mesh
-from experiments.maxwell_solver.backends.dolfinx_3d import solve_case
+from experiments.maxwell_solver.backends import dolfinx_3d as dolfinx_backend
 from experiments.maxwell_solver.schema import load_case, validate_case
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.maxwell_3d
+
+solve_case = dolfinx_backend.solve_case
 
 
 @pytest.fixture(scope="module")
@@ -121,6 +123,44 @@ def _global_phase_reference(result) -> tuple[int, complex]:
     return int(global_index), complex(value)
 
 
+def _analytic_te101_overlap(result) -> float:
+    mesh = result.mesh.mesh
+    length_x, _, length_z = result.mesh.geometry.lengths_m
+    coordinate = ufl.SpatialCoordinate(mesh)
+    reference = ufl.as_vector(
+        (
+            0.0,
+            ufl.sin(math.pi * coordinate[0] / length_x)
+            * ufl.sin(math.pi * coordinate[2] / length_z),
+            0.0,
+        )
+    )
+    local_product = fem.assemble_scalar(
+        fem.form(ufl.inner(result.field, reference) * ufl.dx)
+    )
+    local_reference_energy = fem.assemble_scalar(
+        fem.form(ufl.inner(reference, reference) * ufl.dx)
+    )
+    product = mesh.comm.allreduce(local_product, op=MPI.SUM)
+    reference_energy = mesh.comm.allreduce(
+        local_reference_energy, op=MPI.SUM
+    ).real
+    return float(abs(product) / math.sqrt(result.field_energy * reference_energy))
+
+
+def _candidate_record(**changes):
+    arguments = {
+        "index": 0,
+        "eigenvalue": 100.0 + 0.0j,
+        "b_energy": 1.0,
+        "residual": 1e-12,
+        "slepc_error": 1e-13,
+        "target": 100.0,
+    }
+    arguments.update(changes)
+    return dolfinx_backend._candidate_record(**arguments)
+
+
 def test_cavity_coarse_mode_is_finite_and_physical(coarse_result) -> None:
     assert np.isfinite(coarse_result.eigenfrequency_hz)
     assert coarse_result.eigenfrequency_hz > 0.0
@@ -129,7 +169,7 @@ def test_cavity_coarse_mode_is_finite_and_physical(coarse_result) -> None:
     assert abs(coarse_result.eigenvalue.imag) < 1e-10 * coarse_result.eigenvalue.real
     assert coarse_result.field_energy > 0.0
     assert coarse_result.residual < 1e-8
-    assert coarse_result.dof_count < 250_000
+    assert coarse_result.dof_count <= 250_000
 
 
 def test_medium_targets_te101_more_accurately(coarse_result, medium_result) -> None:
@@ -145,6 +185,15 @@ def test_medium_targets_te101_more_accurately(coarse_result, medium_result) -> N
     assert selected["target_distance"] == pytest.approx(
         min(candidate["target_distance"] for candidate in accepted)
     )
+
+
+@pytest.mark.parametrize("fixture_name", ["coarse_result", "medium_result"])
+def test_selected_mode_matches_distributed_analytic_te101_field(
+    fixture_name, request
+) -> None:
+    result = request.getfixturevalue(fixture_name)
+
+    assert _analytic_te101_overlap(result) > 0.95
 
 
 def test_returned_field_has_unit_distributed_b_energy(coarse_result) -> None:
@@ -209,8 +258,66 @@ def test_actual_fine_n1curl_dof_count_stays_below_cap(cavity_case) -> None:
     space = fem.functionspace(built.mesh, element)
     actual_global_dofs = space.dofmap.index_map.size_global * space.dofmap.index_map_bs
 
-    assert actual_global_dofs == 160_756
-    assert actual_global_dofs < 250_000
+    assert actual_global_dofs == 152_366
+    assert actual_global_dofs <= 250_000
+
+
+@pytest.mark.parametrize(
+    ("eigenvalue", "reason"),
+    [
+        (0.0 + 0.0j, "null_or_gradient"),
+        (-1.0 + 0.0j, "null_or_gradient"),
+        (complex(np.nan, 0.0), "nonfinite_eigenvalue"),
+        (100.0 + 1e-4j, "nonhermitian_eigenvalue"),
+    ],
+)
+def test_candidate_filter_rejects_nonphysical_eigenvalues(
+    eigenvalue, reason
+) -> None:
+    record = _candidate_record(eigenvalue=eigenvalue)
+
+    assert not record["accepted"]
+    assert reason in record["rejection_reasons"]
+
+
+@pytest.mark.parametrize("energy", [0.0, -1.0])
+def test_candidate_filter_rejects_nonpositive_energy(energy) -> None:
+    record = _candidate_record(b_energy=energy)
+
+    assert not record["accepted"]
+    assert "nonpositive_b_energy" in record["rejection_reasons"]
+
+
+def test_candidate_filter_rejects_residual_at_limit() -> None:
+    record = _candidate_record(residual=1e-8)
+
+    assert not record["accepted"]
+    assert "algebraic_residual" in record["rejection_reasons"]
+
+
+def test_no_accepted_candidate_fails_explicitly() -> None:
+    rejected = _candidate_record(eigenvalue=0.0 + 0.0j)
+
+    with pytest.raises(RuntimeError, match="physical cavity candidate"):
+        dolfinx_backend._nearest_physical_candidate([rejected])
+
+
+@pytest.mark.parametrize(
+    ("reason", "count", "message"),
+    [(-1, 3, "did not converge"), (1, 0, "returned no eigenpairs")],
+)
+def test_nonconvergence_and_zero_convergence_fail_explicitly(
+    reason, count, message
+) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        dolfinx_backend._require_converged(reason, count)
+
+
+def test_dof_cap_is_inclusive() -> None:
+    dolfinx_backend._enforce_dof_cap(250_000)
+
+    with pytest.raises(RuntimeError, match="250001"):
+        dolfinx_backend._enforce_dof_cap(250_001)
 
 
 def test_unsupported_case_and_mesh_level_fail_explicitly(cavity_case) -> None:

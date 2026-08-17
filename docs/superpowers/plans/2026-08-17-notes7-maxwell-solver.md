@@ -747,7 +747,7 @@ Run: git commit -m "build: lock complex DOLFINx Maxwell environment"
 
 ~~~python
 def test_non_cubic_te101_frequency():
-    lengths = (0.030, 0.020, 0.010)
+    lengths = (0.030, 0.019, 0.010)
     expected = 0.5 * scipy.constants.c * np.sqrt((1 / 0.030) ** 2 + (1 / 0.010) ** 2)
     assert cavity_frequency(lengths, (1, 0, 1)) == pytest.approx(expected)
 
@@ -764,7 +764,7 @@ Expected: FAIL because cavity modules are absent.
 
 - [ ] **Step 3: Implement non-degenerate cavity and three mesh levels**
 
-The locked case uses vacuum, dimensions 30 mm by 20 mm by 10 mm, PEC on all six faces, target TE101, first-kind Nedelec order 1, and coarse/medium/fine characteristic sizes selected so the fine system remains below 250,000 global degrees of freedom. Gmsh generates tetrahedra on rank zero and DOLFINx distributes the mesh.
+The locked case uses vacuum, spectrally isolated dimensions 30 mm by 19 mm by 10 mm, PEC on all six faces, target TE101, first-kind Nedelec order 1, and coarse/medium/fine characteristic sizes selected so the fine system remains at or below 250,000 global degrees of freedom. Gmsh generates tetrahedra on rank zero and DOLFINx distributes the mesh. A low-order analytic TE/TM spectrum check must prove that TE101 is unique with a relative gap above 4% to every enumerated competing mode.
 
 - [ ] **Step 4: Run reference and mesh tests**
 
@@ -794,7 +794,7 @@ def test_cavity_coarse_mode_is_finite(cavity_case):
     assert np.isfinite(result.eigenfrequency_hz)
     assert result.field_energy > 0.0
     assert result.residual < 1e-8
-    assert result.dof_count < 250_000
+    assert result.dof_count <= 250_000
 
 def test_target_is_nearest_te101(cavity_case):
     result = solve_case(cavity_case, "medium", MPI.COMM_SELF)
@@ -808,7 +808,7 @@ Expected: FAIL because dolfinx_3d.py is absent.
 
 - [ ] **Step 3: Assemble and solve the complex generalized eigenproblem**
 
-Use first-kind Nedelec H(curl) order 1. Assemble A(u,v)=integral curl(u) dot curl(conj(v)) dx and B(u,v)=integral u dot conj(v) dx, apply zero tangential electric-field degrees of freedom on all PEC facets, configure SLEPc EPS as generalized Hermitian with shift-and-invert targeted at (2*pi*f_TE101/c)^2, request a small cluster, reject null/gradient modes, select the closest physical eigenfrequency, normalize by B-energy, phase-fix against the largest deterministic degree of freedom, and compute the distributed algebraic residual.
+Use first-kind Nedelec H(curl) order 1. Assemble A(u,v)=integral curl(u) dot curl(conj(v)) dx and B(u,v)=integral u dot conj(v) dx, apply zero tangential electric-field degrees of freedom on all PEC facets, configure SLEPc EPS as generalized Hermitian with shift-and-invert targeted at (2*pi*f_TE101/c)^2, request a small cluster, reject null/gradient modes, select the closest physical eigenfrequency, normalize by B-energy, phase-fix against the largest deterministic degree of freedom, and compute the distributed algebraic residual. At coarse and medium levels, require high normalized distributed mass overlap with the analytic TE101 field E=(0, sin(pi*x/Lx)*sin(pi*z/Lz), 0), so scalar frequency agreement cannot hide mode switching or mixing.
 
 - [ ] **Step 4: Run serial coarse/medium tests**
 

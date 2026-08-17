@@ -5,7 +5,7 @@
   "geometry": {
     "kind": "rectangular_pec_cavity",
     "length_x": {"value": 30.0, "unit": "mm"},
-    "length_y": {"value": 20.0, "unit": "mm"},
+    "length_y": {"value": 19.0, "unit": "mm"},
     "length_z": {"value": 10.0, "unit": "mm"}
   },
   "materials": {

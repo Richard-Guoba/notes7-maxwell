@@ -228,6 +228,37 @@ def _candidate_record(
     }
 
 
+def _nearest_physical_candidate(
+    records: list[dict[str, Any]],
+) -> dict[str, Any]:
+    accepted = [record for record in records if record["accepted"]]
+    if not accepted:
+        raise RuntimeError(
+            "SLEPc converged without a finite positive physical cavity candidate"
+        )
+    return min(
+        accepted,
+        key=lambda record: (record["target_distance"], record["index"]),
+    )
+
+
+def _require_converged(converged_reason: int, converged_count: int) -> None:
+    if converged_reason <= 0:
+        raise RuntimeError(
+            "SLEPc cavity eigensolve did not converge "
+            f"(reason={converged_reason}, converged={converged_count})"
+        )
+    if converged_count < 1:
+        raise RuntimeError("SLEPc cavity eigensolve returned no eigenpairs")
+
+
+def _enforce_dof_cap(dof_count: int) -> None:
+    if dof_count > _MAX_DOF_COUNT:
+        raise RuntimeError(
+            f"cavity space has {dof_count} DOFs, exceeding the {_MAX_DOF_COUNT} cap"
+        )
+
+
 def _select_candidate(
     solver: SLEPc.EPS,
     stiffness: PETSc.Mat,
@@ -235,9 +266,7 @@ def _select_candidate(
     target: float,
 ) -> tuple[complex, PETSc.Vec, list[dict[str, Any]], dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    selected_vector: PETSc.Vec | None = None
-    selected_value: complex | None = None
-    selected_record: dict[str, Any] | None = None
+    accepted_vectors: dict[int, tuple[complex, PETSc.Vec]] = {}
     try:
         for index in range(solver.getConverged()):
             vector = stiffness.createVecRight()
@@ -254,28 +283,18 @@ def _select_candidate(
                     index, eigenvalue, b_energy, residual, slepc_error, target
                 )
                 records.append(record)
-                if record["accepted"] and (
-                    selected_record is None
-                    or record["target_distance"]
-                    < selected_record["target_distance"]
-                ):
-                    if selected_vector is not None:
-                        selected_vector.destroy()
-                    selected_vector = vector.copy()
-                    selected_value = eigenvalue
-                    selected_record = record
+                if record["accepted"]:
+                    accepted_vectors[index] = (eigenvalue, vector.copy())
             finally:
                 vector.destroy()
-    except BaseException:
-        if selected_vector is not None:
-            selected_vector.destroy()
-        raise
-
-    if selected_vector is None or selected_value is None or selected_record is None:
-        raise RuntimeError(
-            "SLEPc converged without a finite positive physical cavity candidate"
+        selected_record = _nearest_physical_candidate(records)
+        selected_value, selected_vector = accepted_vectors.pop(
+            selected_record["index"]
         )
-    return selected_value, selected_vector, records, selected_record
+        return selected_value, selected_vector, records, selected_record
+    finally:
+        for _, vector in accepted_vectors.values():
+            vector.destroy()
 
 
 def _scatter_to_field(
@@ -337,10 +356,7 @@ def solve_case(
     dof_count = int(
         space.dofmap.index_map.size_global * space.dofmap.index_map_bs
     )
-    if dof_count >= _MAX_DOF_COUNT:
-        raise RuntimeError(
-            f"cavity space has {dof_count} DOFs, exceeding the {_MAX_DOF_COUNT} cap"
-        )
+    _enforce_dof_cap(dof_count)
 
     target_mode = case.solver["target_mode"]
     analytic_frequency = cavity_frequency(
@@ -367,13 +383,7 @@ def solve_case(
 
         converged_reason = int(solver.getConvergedReason())
         converged_count = int(solver.getConverged())
-        if converged_reason <= 0:
-            raise RuntimeError(
-                "SLEPc cavity eigensolve did not converge "
-                f"(reason={converged_reason}, converged={converged_count})"
-            )
-        if converged_count < 1:
-            raise RuntimeError("SLEPc cavity eigensolve returned no eigenpairs")
+        _require_converged(converged_reason, converged_count)
 
         eigenvalue, selected_vector, candidates, selected = _select_candidate(
             solver, free_stiffness, free_mass, target
