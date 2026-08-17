@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Guided evanescent tail versus orthogonal radiation-mode occupation</title>
+  <desc id="desc">Two matched waveguide cases show that an evanescent cladding tail is part of a single guided eigenmode. Only the second case adds a distinct orthogonal radiation mode with its own coefficient.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#17263a"/></marker>
+    <linearGradient id="tail" x1="0" x2="1"><stop stop-color="#2697bd" stop-opacity=".62"/><stop offset="1" stop-color="#e8eef3" stop-opacity=".22"/></linearGradient>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #17263a; }
+      .title { font-size: 27px; font-weight: 700; }
+      .case { font-size: 19px; font-weight: 700; }
+      .label { font-size: 16px; font-weight: 700; }
+      .body { font-size: 15px; }
+      .small { font-size: 13px; fill: #4f6278; }
+      .math { font-family: Georgia, 'Times New Roman', serif; font-size: 16px; font-style: italic; }
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="41" text-anchor="middle" class="title">A guided tail is not radiation-mode occupation</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="68" text-anchor="middle" class="body" fill="#4f6278">Arrows label modal relationships, not photon paths; the cladding tail is bound while radiation is a separate mode.</text>
+
+  <rect x="48" y="96" width="522" height="410" rx="16" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="135" text-anchor="middle" class="case">CASE A — one guided mode occupied</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="160" text-anchor="middle" class="body" fill="#4f6278">one bound eigenmode; one coefficient</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="204" text-anchor="middle" class="label">guided mode: core lobe + evanescent tail</text>
+  <line x1="309" y1="213" x2="309" y2="249" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="99" y="263" class="small">neutral cladding</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="263" text-anchor="middle" class="small">neutral core</text>
+  <rect x="78" y="274" width="462" height="116" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <rect x="210" y="293" width="198" height="78" rx="7" fill="#e8eef3" stroke="#4f6278" stroke-width="2"/>
+  <path d="M105 332 C142 282 177 278 210 304 L210 360 C177 386 142 382 105 332 Z" fill="url(#tail)"/>
+  <path d="M408 304 C441 278 476 282 513 332 C476 382 441 386 408 360 Z" fill="url(#tail)"/>
+  <path d="M225 332 C247 288 371 288 393 332 C371 376 247 376 225 332 Z" fill="#2697bd" fill-opacity=".82"/>
+  <path d="M105 332 C180 254 438 254 513 332 C438 410 180 410 105 332" fill="none" stroke="#2697bd" stroke-width="3"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="428" text-anchor="middle" class="label">one coefficient for the bound profile</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="455" text-anchor="middle" class="body" fill="#4f6278">the tail is not a separately occupied radiation mode</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="309" y="480" text-anchor="middle" class="small">no radiation branch is present in Case A</text>
+
+  <rect x="630" y="96" width="522" height="410" rx="16" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="135" text-anchor="middle" class="case">CASE B — guided + radiation modes occupied</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="160" text-anchor="middle" class="body" fill="#4f6278">the same bound profile plus one orthogonal radiation mode</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="204" text-anchor="middle" class="label">guided mode: core lobe + evanescent tail</text>
+  <line x1="891" y1="213" x2="891" y2="249" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="681" y="263" class="small">neutral cladding</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="263" text-anchor="middle" class="small">neutral core</text>
+  <rect x="660" y="274" width="462" height="116" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <rect x="792" y="293" width="198" height="78" rx="7" fill="#e8eef3" stroke="#4f6278" stroke-width="2"/>
+  <path d="M687 332 C724 282 759 278 792 304 L792 360 C759 386 724 382 687 332 Z" fill="url(#tail)"/>
+  <path d="M990 304 C1023 278 1058 282 1095 332 C1058 382 1023 386 990 360 Z" fill="url(#tail)"/>
+  <path d="M807 332 C829 288 953 288 975 332 C953 376 829 376 807 332 Z" fill="#2697bd" fill-opacity=".82"/>
+  <path d="M687 332 C762 254 1020 254 1095 332 C1020 410 762 410 687 332" fill="none" stroke="#2697bd" stroke-width="3"/>
+  <path d="M982 287 C1030 274 1073 261 1112 249" fill="none" stroke="#17263a" stroke-width="3.5" stroke-dasharray="9 6" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1042" y="237" text-anchor="middle" class="label">orthogonal radiation mode</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="428" text-anchor="middle" class="label">separate guided and radiation coefficients</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="455" text-anchor="middle" class="body" fill="#4f6278">the radiation coefficient describes a different orthogonal mode</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="891" y="480" text-anchor="middle" class="small">the guided tail remains part of the one bound profile</text>
+
+  <rect x="48" y="536" width="1104" height="76" rx="12" fill="#ffffff" stroke="#b9c8d6"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="560" text-anchor="middle" class="body" font-weight="700">A guided tail belongs to one mode; radiation occupation uses a different orthogonal mode.</text>
+  <rect x="82" y="580" width="22" height="14" rx="3" fill="#2697bd"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="113" y="592" class="small">guided intensity</text>
+  <rect x="319" y="580" width="22" height="14" rx="3" fill="#e8eef3" stroke="#2697bd"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="350" y="592" class="small">evanescent tail</text>
+  <line x1="568" y1="587" x2="606" y2="587" stroke="#17263a" stroke-width="3" stroke-dasharray="8 5" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="618" y="592" class="small">radiation branch</text>
+  <rect x="869" y="580" width="22" height="14" rx="3" fill="#e8eef3" stroke="#4f6278"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="900" y="592" class="small">material geometry</text>
+</svg>

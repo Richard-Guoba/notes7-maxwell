@@ -1,0 +1,400 @@
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\snapshots\task-11-fix-1-before\final-verification.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\final-verification.md', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\final-verification.md" "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\final-verification.md"
+index ea0a8ea..0eb07c0 100644
+--- "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\final-verification.md"
++++ "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\final-verification.md"
+@@ -1,16 +1,19 @@
+ # Task 11 final verification
+ 
+-Status: **PASS — Task 11 verification complete**. Every scientific,
+-preservation, artifact, smoke, visual, and post-report focused check below
+-passed without a production rerun or a source/test/artifact edit.
++Status: **Task 11 Fix Round 1 controller verification passed; original Task 11
++re-review and the controller's final full canonical run remain pending.**
+ 
+-This is a read-only verification of the approved implementation plan and the
+-[Task 10 publication report](task-10-report.md). No production command was
+-rerun, and no source, test, baseline, README, note, accepted result, mesh, NPZ,
+-or PNG was edited. The only permitted new numerical outputs are the fresh
+-environment smoke report and its mesh.
++The original read-only Task 11 verification exposed two Important publication
++defects and one Minor historical-status defect during independent review. The
++approved owner fixes regenerated only 1C, 1D, and 2A, with independent review
++approval for the final 2A amplitude-norm/order correction. This report now
++records the current accepted artifacts, fresh independent recomputations, and
++post-fix visual evidence. No production command was run by the Task 11
++integration step; the owner reports contain the exact transactional production
++records. Root `notes.md`, 1A, frozen baselines, and accepted scalar science
++remain protected.
+ 
+-## 1. Fresh complete suite
++## 1. Complete-suite status
+ 
+ Command, run from `D:\Desktop\summer research` in a new process:
+ 
+@@ -34,9 +37,12 @@ TASK11_CANONICAL_DURATION_S=287.573
+ TASK11_CANONICAL_EXIT_CODE=0
+ ```
+ 
+-This was unfiltered discovery. It includes the real FEM/FEMWELL experiment
+-tests and the accepted-artifact mutation probes; no cached or prior result is
+-being substituted for this run.
++This was the fresh unfiltered discovery that established the original Task 11
++checkpoint. The subsequent reviewed 1C/1D/2A source, test, publication, and
++shared-contract fixes intentionally invalidate it as a final post-fix result.
++Per the Fix Round 1 routing instruction, no integration agent ran another full
++canonical suite. The controller will run final unfiltered discovery only after
++the original Task 11 reviewer approves this exact fix package.
+ 
+ ## 2. Fresh environment smoke
+ 
+@@ -105,19 +111,19 @@ to the four accepted experiment documentation sections.
+ 
+ ### Boundary and residue audit
+ 
+-`rg --files notes\07_photon_modes_waveguides_and_loss -g
+-'!experiments/environment/.venv/**'` enumerated 360 pre-report files. It found
+-37 implementation/test Python files in the relevant common and experiment
+-trees, 47 pre-existing SDD reports/briefs/review packages, and exactly 35
+-material generated artifacts. Every enumerated path was beneath Notes 7.
+-This report is the single subsequent non-smoke file permitted by Task 11.
++Fresh `rg --files . -g '!experiments/environment/.venv/**'` from Notes 7
++enumerated 399 current files after the approved Fix Round 1 snapshots, owner
++reports, and review packages. Every enumerated path remained beneath Notes 7,
++and exactly 35 material generated artifacts remained confined to the four
++accepted asset directories. The additional SDD evidence is the explicit
++review trail for the routed defects, not a research result.
+ 
+ Fresh recursive checks found:
+ 
+ ```text
+ paths resolving outside Notes 7       0
+ reparse points/junction escapes       0
+-.work-/.staging-/.backup-/task10-*    0
++.work-/.staging-/.backup-/task10/11   0
+ test-temp/task-fixture residue        0
+ PNG/NPZ/MSH/result JSON in sources    0
+ ```
+@@ -128,10 +134,10 @@ environment smoke meshes under `experiments/environment/logs`.
+ 
+ ## 4. Exact accepted artifact inventories
+ 
+-Fresh SHA-256 and byte sizes matched all 35 Task 10 publication records
+-exactly (`EXPECTED_RECORD_COUNT=35`, `ACTUAL_GENERATED_COUNT=35`,
+-`TASK10_HASH_SIZE_STATUS=PASS`). Including the pre-existing asset README, the
+-four directories contain exactly 9/10/10/10 files and no subdirectories.
++Fresh SHA-256 and byte sizes match the current shared accepted contract for all
++35 generated artifacts. Including each asset README, the four directories
++contain exactly 9/10/10/10 files and no subdirectories. The historical Task 10
++table is explicitly superseded for regenerated 1C/1D/2A by this record.
+ 
+ ### Experiment 1B — 9 files
+ 
+@@ -150,46 +156,46 @@ README.md                    178  C26B2E1BC607020AF79FF31547A3DBD3E80B6E2655E4D2
+ ### Experiment 1C — 10 files
+ 
+ ```text
+-1c_convergence.png         47,442  B41F9D743DFCF42A77B1678ACFF10E38D1AA52C90EAE8449408D3AB76AB56A9D
+-1c_fields.npz           1,062,882  30535A265C31EE3855B71F3FB1CEE4E99AE891E4847F28E5C4623F52D9FD3FB2
++1c_convergence.png         65,432  4DC7EFA97BA527D64E80C54113F8794324A73BA10FA842ADA21CE5A61AA7FFC2
++1c_fields.npz           1,062,882  6A7DEF0C45A50F3E17ED304BD7F6599174274760DB12E8376D36C439159E7645
+ 1c_geometry.png            33,148  ED007A4B49765E229A3B24D3D00E9D433B91098FA8A766C0F6F526C7A3877832
+-1c_intensity_poynting.png  40,305  8BB2763E01F1CB474B49A6F42C08665ABC0C5BE6D9A9321E5E8ECCAC9A1C2B20
++1c_intensity_poynting.png  51,606  67766253825589D0F21EA100C5A5699D6368DB0F9745DFAA6620199CD4A0733B
+ 1c_mesh.msh               325,965  EDAAD5198B2846413D36C0ADC202B1DB3F58EF8EAA895838BDEF2B024C511012
+-1c_mode_components.png     82,333  3AF5EBAA0EF6EC5F6C2B3526A1CC5980391B749477E59E3712AD07F47C83D181
++1c_mode_components.png    192,744  C97046A9F92A393316BFF819A84872820948BF51F72D0FC5C61FAEEDC489A5DA
+ 1c_parameter_sweeps.png   102,639  B8C301743DFEF650B0454046C1CE19552DC34C5D746C7B37BC284A5429A4B447
+-1c_photon_projection.png   54,454  AB17CC44635D9B6C37F27F5BA0B1146B571A04456C3DA41CD6F3D36701AA5966
+-1c_results.json            27,923  F12113DB550277187B0F104DC851FF3B589D9D44BFEF013112DE2B8ADB529F3E
++1c_photon_projection.png   55,968  B2213F49EC968C917CDC142C2F10037BFC45F590A6C1B4466172EAB26633D373
++1c_results.json            28,385  EB52046D74956C1B11A83C2524B857FFD4A3F0306F65437D166147F3380BFD11
+ README.md                     178  8ACDA343FEE452488351AE27BB3231442217939C81E7A03E86F426C90306DD2A
+ ```
+ 
+ ### Experiment 1D — 10 files
+ 
+ ```text
+-1d_convergence.png              48,826  DD12DEB4C544442A59814E19FE14A8875146505AEE40C6376CD6CDA23F886B75
++1d_convergence.png              67,258  EA6BFD1B35F6F5E3A628518FED323AB3C05D99255D02B55719FC82FC83931FD9
+ 1d_corner_parameter_sweeps.png  90,058  5C365D7B497AF429069A96D4EA4236EFF2D91170E354909F87E9EACC4086FF43
+-1d_fields.npz                1,276,358  9E5FB1E6841A606018CEAD8BF7A340813C42B333ADB69CDC30D273AE37AFBD74
++1d_fields.npz                1,276,358  75A1D5EA72F67B1371AF98D78D2F5570F0CB4CA037EA687D503173C2785455B8
+ 1d_geometry.png                 33,545  58EE65BDA5C8651E8E958286A5D6D284BD599C36D41259D78917CF0C48E3A2EA
+ 1d_intensity_poynting.png       51,467  FBC73C589EAD63A7E210465B852108720E8D9304B87E2D206692012863A6C8B2
+ 1d_mesh.msh                    180,483  11B2000F09C4A78C07E427B768D9E0A9CC60A9D834291695F90B2430D7946A4E
+-1d_mode_components.png         107,456  EF25328795A1C91A30A7A91F501BC89E2D534303D4C6699A83C1ACD933F57BE9
+-1d_photon_projection.png        52,413  3AC6F4DAF7C590B552FE073000079F25048593CFC33C874604F3220682DA7D7D
+-1d_results.json                 43,771  913B4713C86AD5C0E711D3D520E1FE41B2271C8185A087D8C671A0AE60430072
++1d_mode_components.png         143,805  88A46CB0D5584178477025D8B2427BC2107F852D165A1971D51DFB2B434A5539
++1d_photon_projection.png        52,719  9235DB123D4E050741F3CA5DC1EA0F2E4D38973264AC4B80373D737CCEB6FCCF
++1d_results.json                 44,393  F0B9F0F6B6B54A87DFFF1002929CBAD1BFEAAC48E6140421852EF7B0C11E2C01
+ README.md                          178  CCA356A8604E3B6FABD49368EE2965475FDD0D9972E6411484E7D5B0AB956210
+ ```
+ 
+ ### Experiment 2A — 10 files
+ 
+ ```text
+-2a_convergence.png              61,317  BAFF34982E0FFD22BD174B742B086265AF4F0C7061942C95E2B0CAA4F7851359
+-2a_fields.npz                2,573,678  6C166B4F217A4AB588AF79B8CB061F75ADE8BC109289882A3D44C8FC768CF2B1
++2a_convergence.png             110,926  A2293C876C4D0A23AF414E498C6D1198E2768C5DE521A2231DE5FC5C360FEB19
++2a_fields.npz                2,573,678  5BE52B222F62DB9302BB52DF9F43155D6761438C65D1FE8C25927F2B901D4774
+ 2a_gap_wavelength_sweeps.png    64,410  92230D2306EB1DFD9D93605E4A05A79D0F0E478E4CCDF6425A9307D131FD196C
+ 2a_geometry.png                 31,002  153D0913384A363687EC8DE67D1D73B7C7D092FC16843DEC33670A96E5902EF7
+-2a_global_supermodes.png       115,504  BAAC39FFE8FF27EEAC7E916BA96A27E9DC8EBCE55325AB0DA92ABF2AB0AF7989
+-2a_localized_basis.png         123,152  3904AC05657EF394780121F2EF60F5AF2FEC587BCAA0FA18B4FD0EC079D94866
++2a_global_supermodes.png       195,612  B927350592054AEFD43C48902227C00FD2835598BDA67E84535E8A06C14B431B
++2a_localized_basis.png         197,613  1028A94181CD98818384F4940ABD98849E14641D526B10F43E14433D4C5CC328
+ 2a_mesh.msh                    274,460  FA1B1608F79EDDB4FC65165B8816FB783D2EE4616776506BB540043BE6EF8699
+-2a_results.json                131,934  E0C169E6EFBC79BBC8BEEFB735400CC32E6A4CDA1810728ABAEECD2C7D76CEEC
++2a_results.json                132,159  B29865A25FC90C1440C2EC96C34C5F09F8D0CEE53588D3053BB5CE2705B29F66
+ 2a_transfer.png                 53,359  08A05D84922102922ECF5262D98C47D5B938AF344B53C552C6B959A765E0E109
+-README.md                          178  E7A3E4D1C64F03E203D438047B27717AA8FD8FA5171C01088B2171E0BDF10AF7
++README.md                          625  75493C8B52149E2E6A3F8F9D5C1675508E84A9B015551B8BAB09D92ADC78E9ED
+ ```
+ 
+ ## 5. Accepted scientific decision table
+@@ -204,15 +210,24 @@ mesh drift `<1e-3`, final nominal-to-1.25-domain drift `<1e-3`, order drift
+ `<1e-3`. The specialized 2A Gram, two-state, and full/reduced gates are each
+ `<1e-3`.
+ 
++The corrected 1C NPZ publishes modal electric fields in `V/m`, modal magnetic
++fields in `A/m`, electric intensity in `(V/m)^2`, and signed longitudinal
++Poynting density in `W/um^2`. Independent array recomputation requires
++`|E|^2=|Ex|^2+|Ey|^2+|Ez|^2` and
++`S_z=0.5 Re(Ex Hy* - Ey Hx*) × 1e-12 W/um^2`; both identities match the
++serialized arrays at numerical precision. The 2A full/reduced quantity is
++`max_z ||a_full-a_reduced||_2`, a dimensionless amplitude-state norm, not a
++channel-power difference.
++
+ Every value marked “recomputed” was recalculated independently from the
+ accepted JSON/NPZ/MSH rather than copied from a stored `passed` flag.
+ 
+ | Experiment | Accepted discretization | Accepted mode `n_eff` | Max power error / FEM residual | Recomputed mesh / domain / order drift | Recomputed minimum tracking | Recomputed closure error |
+ | --- | --- | --- | --- | --- | --- | --- |
+ | 1B | analytic primary; independent 1D grid `0.0025 um`, half-domain `4 um`; no 2D mesh/order | TE0 `1.7979471001124276`; TM0 `1.7125472807422166` | `0` / `1.3136292933658674e-12` | `5.2310084592832595e-6` / `1.7985612998927536e-14` / n/a | `0.9980779449759468` | `0` |
+-| 1C | mesh scale `0.75`, domain `1.00`, order 1; **6,672** triangles; `core/cladding/interface` groups | principal TE `1.5129597347474177`; retained TM `1.4744575845746204` | `4.440892098500626e-16` / `2.31639263550543e-13` | `4.3791461938447185e-5` / `2.358865684826128e-5` / `8.312615643624177e-5` | `0.9938062687575109` | `0` |
+-| 1D | mesh scale `0.75`, domain `1.00`, order 1; **4,628** triangles; `core/cladding/interface` groups | principal TE `1.5055011144291677`; retained TM `1.4885914803534228` | `4.440892098500626e-16` / `2.5808080552540847e-13` | `2.070075058349108e-4` / `3.909110936795024e-5` / `4.379441249200422e-4` | `0.9849167982351068` | `0` |
+-| 2A | mesh scale `0.75`, domain `1.00`, order 1; **7,078** triangles; named `core_a/core_b/cladding/interfaces` | even `1.4763795150556487`; odd `1.5429124100224565` | `4.440892098500626e-16` / `1.7083015437413088e-13` | `2.646480995671663e-4` / `1.978415052967808e-4` / `5.884361415686712e-4` | `0.91679392244691` | `0` |
++| 1C | mesh scale `0.75`, domain `1.00`, order 1; **6,672** triangles; `core/cladding/interface` groups | principal TE `1.5129597347474173`; retained TM `1.4744575845746200` | `4.440892098500626e-16` / `2.2887788115794755e-13` | `4.379146193911332e-5` / `2.3588656848927414e-5` / `8.312615643646382e-5` | `0.9938062687575107` | `0` |
++| 1D | mesh scale `0.75`, domain `1.00`, order 1; **4,628** triangles; `core/cladding/interface` groups | principal TE `1.5055011144291677`; retained TM `1.4885914803534228` | `4.440892098500626e-16` / `2.48550494894771e-13` | `2.0700750583468874e-4` / `3.909110936861637e-5` / `4.3794412491870993e-4` | `0.9849167982351072` | `0` |
++| 2A | mesh scale `0.75`, domain `1.00`, order 1; **7,078** triangles; named `core_a/core_b/cladding/interfaces` | even `1.4763795150556496`; odd `1.542912410022457` | `4.440892098500626e-16` / `1.7836963127838194e-13` | `2.6464809956738833e-4` / `1.9784150529789102e-4` / max(even, odd) `5.884361415675610e-4` | `0.9167939224469102` | `0` |
+ 
+ ### 1B analytic and source cross-check
+ 
+@@ -228,13 +243,22 @@ to one exactly. This unrepresented term is not called physical loss.
+ 
+ ### 1C and 1D projections
+ 
+-For 1C, the principal coefficient is `0.9649105305820311+0j`, guided
+-probability is `0.9310523322653209`, and unrepresented probability is
+-`0.06894766773467909`. For 1D they are `0.9398660717859384+0j`,
+-`0.8833489798980676`, and `0.1166510201019324`. In both cases an independent
++For 1C, the principal coefficient is `0.9649105305820316+0j`, guided
++probability is `0.9310523322653218`, and unrepresented probability is
++`0.0689476677346782`. For 1D they are approximately
++`0.9398660717859382+0j`, `0.8833489798980672`, and
++`0.11665102010193285`. In both cases an independent
+ sum of all exported retained complex coefficient magnitudes squared equals
+ the stored guided probability, and all baseline/sweep ledgers close to one.
+ 
++For the corrected 1C field publication, `max|source_Ex|` is
++`3.512426254272831e7 V/m`, `max|principal_Ex|` is
++`3.403810562336948e7 V/m`, `max|principal_Hx|` is
++`1.06518558117465e4 A/m`, and `max |E|^2` is
++`1.1585926537613525e15 (V/m)^2`. The signed Poynting array is finite from
++`6.251813373949272e-7` through `2.854768692523508 W/um^2`. This independently
++rules out the former mixed raw-FEM/SI scale.
++
+ ### 1D corner evidence
+ 
+ The corner-radius grid is `[0, 0.02, 0.05] um`. Independent NPZ/JSON equality
+@@ -248,54 +272,58 @@ sharp-corner field.
+ Independent NPZ recomputation gives:
+ 
+ ```text
+-||G_global - I||_F                         1.0829476385133901e-6
+-||G_localized - I||_F                      4.978143622278105e-16
+-stored FEM two-state basis residual        1.72060903636825e-8
+-max |full global - reduced| from NPZ       7.657598954153039e-7
+-conservative JSON full/reduced bound       7.857993049551866e-7
++||G_global - I||_F                         1.0829476288325589e-6
++||G_localized - I||_F                      6.652287734029534e-16
++stored FEM two-state basis residual        1.7206090227547293e-8
++max_z ||a_full-a_reduced||_2 from NPZ      7.857992953018227e-7
++max channel-power difference (not plotted) 1.5315203569787883e-6
+ ```
+ 
+ The two-state residual depends on the full FEM operator, which is not exported
+ to NPZ; its stored value is therefore reported as FEM evidence rather than
+ pretended to be independently reconstructed. The Gram and evolution
+ discrepancies were independently reconstructed from exported arrays and are
+-well below `1e-3`.
++well below `1e-3`. The amplitude norm and channel-power difference are
++deliberately distinguished; only the former is stored, gated, and plotted.
+ 
+ The exported localized propagation matrix is
+ 
+ ```text
+-[[6.119603439269914,  0.13485113164506213],
+- [0.13485113164506213, 6.1196034392699135 ]] rad/um.
++[[6.119603439269913,  0.13485113164506068],
++ [0.13485113164506068, 6.119603439269913 ]] rad/um.
+ ```
+ 
+-Thus `beta_A=6.119603439269914 rad/um`,
+-`beta_B=6.1196034392699135 rad/um`, signed
+-`kappa=+0.13485113164506213 rad/um`,
+-`delta=4.440892098500626e-16 rad/um`, and
+-`Omega=0.13485113164506213 rad/um`. Directly applying the exported transform
+-to the global betas independently produces positive off-diagonal coupling
+-`0.13485113164588605 rad/um`, agreeing within `1e-12`. The 50:50 and complete
+-transfer lengths are `5.824186670265941 um` and `11.64837334053188 um`, and
++Thus `beta_A=beta_B=6.119603439269913 rad/um`, signed
++`kappa=+0.13485113164506068 rad/um`, `delta=0 rad/um`, and
++`Omega=0.13485113164506068 rad/um`. The signed coupling comes from the
++reviewed projected full-FEM operator with deterministic guide phases; the NPZ
++does not export that operator, so this report does not pretend to rederive it
++from the transform alone. The 50:50 and complete transfer lengths are
++`5.824186670266003 um` and `11.648373340532004 um`, and
+ they independently equal `pi/(4|kappa|)` and `pi/(2|kappa|)`.
+ 
+ The isolated-guide comparisons to the accepted 1C principal `n_eff` are
+-`-8.540017137459444e-5` for A and `-8.50642324552453e-5` for B; A minus B is
+-`-3.3593891934913245e-7`. All are below `1e-3` in magnitude.
++`-8.540017137415035e-5` for A and `-8.50642324552453e-5` for B; A minus B is
++`-3.3593891890504324e-7`. All are below `1e-3` in magnitude.
+ 
+ Detuned real-device evidence correctly forbids an invented complete-transfer
+ length:
+ 
+ | Width mismatch | `kappa` (rad/um) | `delta` (rad/um) | `Omega` (rad/um) | Recomputed `P_max=(kappa/Omega)^2` | 50:50 length (um) | Full-transfer length |
+ | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+-| `-0.04 um` | `0.14000816162885088` | `+0.01643372211344518` | `0.14096933193142533` | `0.9864099018026289` | `5.6202795121881355` | `null` |
+-| `+0.04 um` | `0.12994854123627808` | `-0.016053566188150015` | `0.13093639813586586` | `0.9849678096681519` | `6.056599034256075` | `null` |
++| `-0.04 um` | `0.14000816162884744` | `+0.016433722113444738` | `0.14096933193142183` | `0.9864099018026294` | `5.620279512188275` | `null` |
++| `+0.04 um` | `0.12994854123627841` | `-0.01605356618815268` | `0.13093639813586652` | `0.984967809668147` | `6.056599034256063` | `null` |
+ 
+ ## 6. Visual QA
+ 
+-Pillow opened and fully decoded all 24 PNGs. Every image is RGBA PNG with a
++Fresh Fix Round 1 Pillow reopening fully decoded all 24 current PNGs. Every
++image is RGBA PNG with a
+ nonzero sensible size, nonconstant RGB extrema, and a `Description` beginning
+-with the correct `Experiment 1B/1C/1D/2A` tag. I then opened and visually
+-inspected **all 24 images** with the image viewer, exceeding the required 16.
++with the correct `Experiment 1B/1C/1D/2A` tag. The original Task 11 pass had
++manually viewed all 24 then-current images. After regeneration I manually
++reopened the five required changed publications: all three corrected 1C
++figures, 1D convergence, and final corrected 2A convergence. Owner review
++packages supply the visual evidence for their other regenerated figures.
+ 
+ | Figure | Dimensions | Visual verdict |
+ | --- | ---: | --- |
+@@ -306,31 +334,30 @@ inspected **all 24 images** with the image viewer, exceeding the required 16.
+ | `1b_parameter_sweeps.png` | 1098x632 | All six named parameter families and ordered JSON point tags are readable; baseline-centred trends agree with data. |
+ | `1b_convergence.png` | 996x688 | Mesh/domain drift sequences and `1e-3` threshold are clear; accepted final points lie below threshold. |
+ | `1c_geometry.png` | 881x688 | Rectangular core and finite domain are correctly overlaid; um axes and material/index legend are readable. |
+-| `1c_mode_components.png` | 1692x940 | Signed `Re(Ex)`, signed `Re(Ey)`, `Re(Ez)`, phase, boundaries, um axes, and colorbars are readable. `Re(Ez)` is intentionally zero under the fixed phase convention, not a failed render; NPZ independently confirms nonzero imaginary `Ez` with `max|Ez|=8.860721118416691`. |
+-| `1c_intensity_poynting.png` | 1085x478 | Intensity and forward longitudinal Poynting maps are nonblank, bounded by the core overlay, and have clear colorbars/um axes. |
++| `1c_mode_components.png` | 1721x1402 | **Fix1 reopened:** signed/phase-resolved E and H panels, `V/m` and `A/m` labels, boundaries, um axes, and colorbars are readable and unclipped. The zero real longitudinal panels are paired with phase panels and nonzero NPZ imaginary fields. |
++| `1c_intensity_poynting.png` | 1202x478 | **Fix1 reopened:** nonblank intensity and signed forward Poynting maps explicitly show `(V/m)^2` and `W/um^2`; core overlays, axes, and colorbars are clear. |
+ | `1c_photon_projection.png` | 1416x604 | Retained TE/TM complex phase markers and the probability ledger are legible and agree with accepted coefficients. |
+ | `1c_parameter_sweeps.png` | 926x632 | Five named sweep families, ordered-point caption, axes, and baseline crossing are readable. |
+-| `1c_convergence.png` | 996x688 | Mesh/domain/order evidence and `1e-3` threshold are clear; final drifts agree with the accepted JSON. |
++| `1c_convergence.png` | 1165x688 | **Fix1 reopened:** visible series are mesh delta `n_eff`, domain delta `n_eff`, and order-1-to-2 delta `n_eff` at medium/nominal; every series is dimensionless with its `1e-3` gate and all labels are unclipped. |
+ | `1d_geometry.png` | 863x688 | Exact triangular boundary, finite domain, um axes, and material/index legend are clear. |
+-| `1d_mode_components.png` | 1698x940 | Signed phase-fixed corner `Ex/Ey/Ez` panels, V/m scale, boundaries, axes, and colorbars are readable. `Re(Ez)=0` is the expected quadrature; NPZ confirms nonzero imaginary `Ez` with `max|Ez|=11969330.787568038`. |
++| `1d_mode_components.png` | 1703x940 | Signed phase-fixed corner `Ex/Ey/Ez` panels, V/m scale, boundaries, axes, and colorbars are readable. `Re(Ez)=0` is the expected quadrature; NPZ confirms a nonzero imaginary longitudinal field. |
+ | `1d_intensity_poynting.png` | 1097x478 | Triangle overlay, electric intensity, signed forward Poynting flux, units, axes, and colorbars are clear. |
+ | `1d_photon_projection.png` | 1416x604 | Both retained-mode probabilities and distinct phase markers are visible; ledger closes visually and numerically. |
+ | `1d_corner_parameter_sweeps.png` | 1099x632 | Five geometry/source families, corner-radius tag, ordered points, axes, and trends are readable. |
+-| `1d_convergence.png` | 996x688 | Mesh/domain/order convergence and threshold are legible; accepted final drifts match the table. |
++| `1d_convergence.png` | 1292x688 | **Fix1 reopened:** comparison-case to family-reference mesh, domain, and order `Δn_eff [1]` series and all three `1e-3` gates are visible, readable, and below threshold. |
+ | `2a_geometry.png` | 877x688 | Separate named cores A/B, nonoverlap, finite domain, um axes, and index legend are clear. |
+-| `2a_global_supermodes.png` | 1737x928 | Signed even/odd `Ex` and `Hy` fields, parity, units, boundaries, axes, and colorbars are clear. |
+-| `2a_localized_basis.png` | 1737x929 | Localized A/B E/H fields visibly concentrate in the correct guides; signed colorbars, units, and core boundaries are clear. |
++| `2a_global_supermodes.png` | 1737x1388 | Signed even/odd complex E/H fields, parity, units, boundaries, axes, and colorbars are present and decoded. |
++| `2a_localized_basis.png` | 1737x1389 | Localized A/B complex E/H fields, signed colorbars, units, and core boundaries are present and decoded. |
+ | `2a_transfer.png` | 912x632 | Guide-A/B power exchange, z in um, legend, 50:50 crossings, and full transfer near `11.65 um` agree with accepted values. |
+ | `2a_gap_wavelength_sweeps.png` | 1416x604 | Signed `kappa` versus gap and maximum transferable power versus wavelength are labeled and readable. |
+-| `2a_convergence.png` | 996x688 | Mesh/domain/order/localized convergence title, threshold, and final accepted drifts are clear. The earlier coarse-domain point above threshold is correctly shown as pre-converged evidence; the required final 1.00-to-1.25 drift is below threshold. |
++| `2a_convergence.png` | 2059x688 | **Fix1 reopened:** six visible accepted-metric series are mesh, domain, order=max(even, odd), global Gram, FEM two-state residual, and `full/reduced max ||Δa||_2`, all dimensionless with visible `1e-3` gates; title, axes, and legend are unclipped. |
+ 
+-No figure has clipped titles, axes, legends, or colorbars. There is no
+-accidentally blank panel. The two uniform `Re(Ez)` quadrature panels are
+-scientifically zero-valued and explicitly paired with phase information;
+-their nonzero imaginary fields were confirmed from NPZ. Titles/legends carry
+-the experiment and parameter/channel tags, while the exact numeric baseline
+-and ordered sweep coordinates are retained in the accepted JSON as stated on
+-the sweep axes.
++No required reopened figure has clipped titles, axes, legends, or colorbars,
++and none has an accidentally blank scientific panel. The uniform real
++longitudinal quadrature panels are scientifically zero-valued and explicitly
++paired with phase information; their nonzero imaginary fields were confirmed
++from NPZ. Titles/legends carry the experiment and parameter/channel tags,
++while exact numeric baselines and ordered sweep coordinates remain in JSON.
+ 
+ ## 7. Explicit limitations and non-goals
+ 
+@@ -346,7 +373,7 @@ results. They do **not** claim:
+ 
+ Experiment 1D also does not claim pointwise sharp-corner field convergence.
+ 
+-## 8. Post-report focused self-check
++## 8. Fix Round 1 post-report focused self-check
+ 
+ After this report existed, the accepted-artifact, structure, and baseline
+ modules were run together from the Notes 7 root:
+@@ -359,29 +386,33 @@ modules were run together from the Notes 7 root:
+   experiments.common.test_baseline_parameters
+ ```
+ 
+-Exact summary and wrapper evidence:
++The final Fix Round 1 run replaces the original pre-fix evidence in this
++section. Exact wrapper times and summary are recorded after the report edit and
++before the independent re-review package is frozen.
+ 
+ ```text
+-TASK11_FOCUSED_START=2026-08-17T10:35:32.5036308+01:00
++TASK11_FIX1_FOCUSED_START=2026-08-17T12:55:48.7968107+01:00
+ ----------------------------------------------------------------------
+-Ran 21 tests in 0.857s
++Ran 22 tests in 1.002s
+ 
+ OK
+-TASK11_FOCUSED_END=2026-08-17T10:35:33.7291182+01:00
+-TASK11_FOCUSED_DURATION_S=1.221
+-TASK11_FOCUSED_EXIT_CODE=0
++TASK11_FIX1_FOCUSED_END=2026-08-17T12:55:50.1170893+01:00
++TASK11_FIX1_FOCUSED_DURATION_S=1.317
++TASK11_FIX1_FOCUSED_EXIT_CODE=0
++TASK11_FIX1_PYCOMPILE_TIME=2026-08-17T12:55:50.1243493+01:00
++TASK11_FIX1_PYCOMPILE_EXIT_CODE=0
+ ```
+ 
+-The 21 tests comprise all three accepted-artifact/scientific/documentation
+-checks, all 14 structure/inventory/boundary checks, and all four frozen
+-baseline/negative-schema checks. This final edit touches only this report,
+-which no test imports or inventories, so the already fresh canonical run is
+-not invalidated and was not redundantly repeated.
++The 22 passes comprise four accepted-artifact/scientific/documentation checks,
++all 14 structure/inventory/boundary checks, and all four frozen baseline/
++negative-schema checks. Fresh `py_compile` of the shared accepted contract also
++passed. Full canonical discovery is deliberately deferred to the controller
++after independent re-review.
+ 
+-## 9. Decision
++## 9. Fix Round 1 decision
+ 
+-Every Task 11 gate passed. Experiments 1B, 1C, 1D, and 2A remain reproducible
+-and accepted under their stated lossless, finite-domain scope; protected 1A
+-and root Notes 7 files are preserved; all 35 generated artifacts are
+-byte-for-byte the reviewed publication; and every PNG passed metadata,
+-decode, and manual visual QA. No blocking defect was found.
++The controller-owned Fix Round 1 accepted, structural, baseline, documentation,
++compilation, visual, artifact, unit, and scientific checks passed. Completion
++is not claimed until the original Task 11 reviewer approves the exact package
++and the controller runs the mandatory fresh full canonical suite. No blocking
++scientific or preservation defect is currently known.

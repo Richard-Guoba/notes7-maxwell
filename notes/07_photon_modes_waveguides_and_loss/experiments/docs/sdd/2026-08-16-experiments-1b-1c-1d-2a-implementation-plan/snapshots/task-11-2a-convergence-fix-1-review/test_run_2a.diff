@@ -1,0 +1,145 @@
+diff --git "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-fix-1-before\\test_run_2a.py" "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\test_run_2a.py"
+index 3cf054e..b24cb22 100644
+--- "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-fix-1-before\\test_run_2a.py"	
++++ "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\test_run_2a.py"	
+@@ -522,127 +522,135 @@ class ConvergenceFigureContractTest(TestCase):
+             },
+         }
+         algebra = {
+             "z_um": np.asarray((0.0, 1.0)),
+             "power_A": np.asarray((1.0, 0.0)),
+             "power_B": np.asarray((0.0, 1.0)),
+             "gram_deviation": 2.5e-4,
+             "two_state_basis_residual": 4.0e-5,
+             "full_global_vs_reduced_discrepancy": 6.0e-6,
+         }
+         sweeps = {
+             "edge_gap_um": {
+                 "points": [{"value": 0.3, "kappa_per_um": 0.1}],
+             },
+             "wavelength_um": {
+                 "points": [
+                     {"value": 1.55, "maximum_transferable_power": 1.0}
+                 ],
+             },
+         }
+         convergence = (
+             {
+                 "family": "mesh_scale",
+                 "points": [
+                     {"even_n_eff": 1.10 + 0.0j},
+                     {"even_n_eff": 1.20 + 0.0j},
+                     {"even_n_eff": 1.23 + 0.0j},
+                 ],
+             },
+             {
+                 "family": "domain_scale",
+                 "points": [
+                     {"even_n_eff": 1.00 + 0.0j},
+                     {"even_n_eff": 1.10 + 0.0j},
+                     {"even_n_eff": 1.15 + 0.0j},
+                 ],
+             },
+             {
+                 "family": "order",
+                 "points": [
+-                    {"even_n_eff": 1.40 + 0.0j},
+-                    {"even_n_eff": 1.4004 + 0.0j},
++                    {
++                        "even_n_eff": 1.40 + 0.0j,
++                        "odd_n_eff": 1.30 + 0.0j,
++                    },
++                    {
++                        "even_n_eff": 1.4004 + 0.0j,
++                        "odd_n_eff": 1.3008 + 0.0j,
++                    },
+                 ],
+             },
+         )
+         return accepted, sampled, algebra, sweeps, convergence
+ 
+     def test_plot_receives_every_claimed_dimensionless_convergence_and_localized_gate(self):
+         # Break caught: a convergence caption can claim order and localized
+         # validation while the plotting call passes only mesh/domain series.
+         accepted, sampled, algebra, sweeps, convergence = self._figure_inputs()
+         with tempfile.TemporaryDirectory(
+             dir=NOTES_ROOT, prefix="task11-2a-convergence-args-"
+         ) as directory, mock.patch.object(run_2a, "plot_geometry"), mock.patch.object(
+             run_2a, "plot_mode_components"
+         ), mock.patch.object(run_2a, "plot_sweep"), mock.patch.object(
+             run_2a, "_save_pair_figure"
+         ), mock.patch.object(run_2a, "plot_convergence") as plot:
+             run_2a._write_figures(
+                 Path(directory),
+                 accepted=accepted,
+                 sampled=sampled,
+                 algebra=algebra,
+                 sweeps=sweeps,
+                 convergence=convergence,
+             )
+ 
+         levels, metrics, thresholds = plot.call_args.args[:3]
+         self.assertEqual(tuple(levels), ("accepted metric", "ideal zero"))
+         self.assertEqual(
+             tuple(metrics),
+             (
+                 "mesh Δn_eff [1]",
+                 "domain Δn_eff [1]",
+                 "order Δn_eff [1]",
+                 "global Gram ||G-I||_F [1]",
+                 "FEM two-state residual [1]",
+-                "full/reduced max ΔP [1]",
++                "full/reduced max ||Δa||_2 [1]",
+             ),
+         )
+         expected = {
+             "mesh Δn_eff [1]": (0.03, 0.0),
+             "domain Δn_eff [1]": (0.05, 0.0),
+-            "order Δn_eff [1]": (0.0004, 0.0),
++            # The order gate is max(even drift, odd drift); the fixture makes
++            # the odd 8e-4 branch larger than the even 4e-4 branch.
++            "order Δn_eff [1]": (0.0008, 0.0),
+             "global Gram ||G-I||_F [1]": (2.5e-4, 0.0),
+             "FEM two-state residual [1]": (4.0e-5, 0.0),
+-            "full/reduced max ΔP [1]": (6.0e-6, 0.0),
++            "full/reduced max ||Δa||_2 [1]": (6.0e-6, 0.0),
+         }
+         for name, values in expected.items():
+             np.testing.assert_allclose(metrics[name], values, rtol=0.0, atol=1e-12)
+         self.assertEqual(thresholds, {name: 1e-3 for name in expected})
+ 
+     def test_rendered_convergence_metadata_names_every_series_units_and_threshold(self):
+         # Break caught: the accepted PNG can visually contain a generic curve
+         # while its metadata still overclaims unnamed order/localized evidence.
+         accepted, sampled, algebra, sweeps, convergence = self._figure_inputs()
+         with tempfile.TemporaryDirectory(
+             dir=NOTES_ROOT, prefix="task11-2a-convergence-content-"
+         ) as directory, mock.patch.object(run_2a, "plot_geometry"), mock.patch.object(
+             run_2a, "plot_mode_components"
+         ), mock.patch.object(run_2a, "plot_sweep"), mock.patch.object(
+             run_2a,
+             "_save_pair_figure",
+             side_effect=lambda figure, *_: run_2a.plt.close(figure),
+         ):
+             root = Path(directory)
+             run_2a._write_figures(
+                 root,
+                 accepted=accepted,
+                 sampled=sampled,
+                 algebra=algebra,
+                 sweeps=sweeps,
+                 convergence=convergence,
+             )
+             with Image.open(root / "2a_convergence.png") as image:
+                 image.load()
+                 description = image.info["Description"]
+                 self.assertIn("mesh, domain, order", description)
+                 self.assertIn("global Gram", description)
+                 self.assertIn("FEM two-state", description)
+                 self.assertIn("full-vs-reduced", description)
+                 self.assertIn("dimensionless", description)
+                 self.assertIn("strict threshold 1e-3", description)
+                 self.assertNotEqual(image.getextrema()[0], (255, 255))
+ 
+     def test_single_order_point_does_not_invent_order_evidence_in_test_profile(self):
+         # Break caught: the reduced real-solver profile has one order point,

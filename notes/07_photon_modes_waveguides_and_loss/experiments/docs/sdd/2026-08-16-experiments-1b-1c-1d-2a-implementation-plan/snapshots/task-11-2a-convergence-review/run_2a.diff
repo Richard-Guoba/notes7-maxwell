@@ -1,0 +1,144 @@
+diff --git "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\run_2a.py" "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\run_2a.py"
+index 75149f6..302c7a3 100644
+--- "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\run_2a.py"	
++++ "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\run_2a.py"	
+@@ -1664,94 +1664,129 @@ def _write_figures(
+             "localized B Hy [A/m]": fields["localized_B_Hy"],
+         },
+         accepted["cores"],
+         staging / "2a_localized_basis.png",
+         "Experiment 2A localized basis — complex Hadamard E/H combinations",
+     )
+     plot_sweep(
+         algebra["z_um"],
+         {"guide A": algebra["power_A"], "guide B": algebra["power_B"]},
+         "z (µm)",
+         "guided power",
+         staging / "2a_transfer.png",
+         "Experiment 2A transfer — full reduced two-state evolution from guide A",
+     )
+ 
+     fig, axes = plt.subplots(1, 2, figsize=(10.0, 4.2), constrained_layout=True)
+     gap = sweeps["edge_gap_um"]["points"]
+     wavelength = sweeps["wavelength_um"]["points"]
+     axes[0].plot(
+         [point["value"] for point in gap],
+         [point["kappa_per_um"] for point in gap],
+         marker="o",
+     )
+     axes[0].set(xlabel="edge gap (µm)", ylabel="signed κ (rad/µm)")
+     axes[1].plot(
+         [point["value"] for point in wavelength],
+         [point["maximum_transferable_power"] for point in wavelength],
+         marker="o",
+     )
+     axes[1].set(xlabel="wavelength (µm)", ylabel="maximum transferable power")
+     for axis in axes:
+         axis.grid(alpha=0.25)
+     _save_pair_figure(
+         fig,
+         staging / "2a_gap_wavelength_sweeps.png",
+         "Experiment 2A gap and wavelength sweeps — rebuilt and overlap-tracked branches",
+     )
+ 
+     mesh_points = convergence[0]["points"]
+     domain_points = convergence[1]["points"]
++    order_points = convergence[2]["points"]
+     mesh_values = np.asarray([point["even_n_eff"] for point in mesh_points], dtype=complex)
+     domain_values = np.asarray([point["even_n_eff"] for point in domain_points], dtype=complex)
++    metrics = {
++        "mesh Δn_eff [1]": np.asarray((abs(mesh_values[-2] - mesh_values[-1]), 0.0)),
++        "domain Δn_eff [1]": np.asarray(
++            (abs(domain_values[-2] - domain_values[-1]), 0.0)
++        ),
++    }
++    thresholds = {
++        "mesh Δn_eff [1]": MESH_NEFF_DRIFT_THRESHOLD,
++        "domain Δn_eff [1]": DOMAIN_NEFF_DRIFT_THRESHOLD,
++    }
++    caption = (
++        "Experiment 2A convergence — accepted final mesh and domain n_eff drift; "
++        "global Gram, FEM two-state, and full-vs-reduced diagnostics "
++        "(dimensionless); strict threshold 1e-3; "
++        "order spot check not run in test profile"
++    )
++    if len(order_points) >= 2:
++        order_values = np.asarray(
++            [point["even_n_eff"] for point in order_points], dtype=complex
++        )
++        metrics["order Δn_eff [1]"] = np.asarray(
++            (abs(order_values[-2] - order_values[-1]), 0.0)
++        )
++        thresholds["order Δn_eff [1]"] = MESH_NEFF_DRIFT_THRESHOLD
++        caption = (
++            "Experiment 2A convergence — accepted final mesh, domain, order n_eff "
++            "drift; global Gram, FEM two-state, and full-vs-reduced diagnostics "
++            "(dimensionless); strict threshold 1e-3"
++        )
++    localized_metrics = {
++        "global Gram ||G-I||_F [1]": algebra["gram_deviation"],
++        "FEM two-state residual [1]": algebra["two_state_basis_residual"],
++        "full/reduced max ΔP [1]": algebra[
++            "full_global_vs_reduced_discrepancy"
++        ],
++    }
++    metrics.update(
++        {name: np.asarray((float(value), 0.0)) for name, value in localized_metrics.items()}
++    )
++    thresholds.update({name: LOCALIZED_GATE_THRESHOLD for name in localized_metrics})
+     plot_convergence(
+-        [f"level {index}" for index in range(len(mesh_points))],
+-        {
+-            "mesh_neff_drift": np.abs(mesh_values - mesh_values[-1]),
+-            "domain_neff_drift": np.abs(domain_values - domain_values[-1]),
+-        },
+-        {
+-            "mesh_neff_drift": MESH_NEFF_DRIFT_THRESHOLD,
+-            "domain_neff_drift": DOMAIN_NEFF_DRIFT_THRESHOLD,
+-        },
++        ("accepted metric", "ideal zero"),
++        metrics,
++        thresholds,
+         staging / "2a_convergence.png",
+-        "Experiment 2A convergence — mesh, domain, order, and localized gates",
++        caption,
+     )
+ 
+ 
+ def _isolated_result(case: Mapping[str, Any]) -> dict[str, Any]:
+     mode = case["mode"]
+     return {
+         "guide_name": case["guide_name"],
+         "width_um": case["width_um"],
+         "height_um": case["height_um"],
+         "center_um": case["center_um"],
+         "n_eff": mode.n_eff,
+         "beta_per_um": mode.beta_per_um,
+         "power_w": mode.power_w,
+         "power_error": mode.power_error,
+         "algebraic_residual": mode.algebraic_residual,
+         "triangle_count": case["mesh_build"].triangle_count,
+         "material_cells": case["mesh_build"].material_cells,
+         "mesh_scale": case["mesh_scale"],
+         "domain_scale": case["domain_scale"],
+         "order": case["order"],
+         "source_power_w": case["source"].power_w,
+         "source_convention": "1C centred unit-power quasi-TE Gaussian",
+     }
+ 
+ 
+ def _localized_point_record(
+     analysis: Mapping[str, Any],
+     decisions: Sequence[GateDecision],
+     isolated_guides: Sequence[Mapping[str, Any]],
+ ) -> dict[str, Any]:
+     """Serialize independent-target diagnostics for one rebuilt physical case."""
+     return {
+         "localized_gates": [asdict(decision) for decision in decisions],
+         "isolated_guides": {
+             "guide_A": _isolated_result(isolated_guides[0]),
+             "guide_B": _isolated_result(isolated_guides[1]),
+         },
+         "target_projection_condition": analysis["target_projection_condition"],
+         "target_projection_retained_powers": analysis[
+             "target_projection_retained_powers"

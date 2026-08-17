@@ -1,0 +1,15 @@
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\snapshots\task-11-fix-1-before\progress.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\progress.md', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\progress.md" "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\progress.md"
+index 0abd7f2..002732e 100644
+--- "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\progress.md"
++++ "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\progress.md"
+@@ -100,3 +100,8 @@ Task 10: minor (fixed with overlapping disclosure work): snapshot manifest openi
+ Task 10: fix round 1/5 (scientific mutation coverage, exact grids/mappings/JSON↔NPZ, README equations/conventions/coefficients, artifact-derived 2A sign, report chronology/status, and snapshot disclosures addressed; independent review approved with no open Critical/Important findings).
+ Task 10: minor (historical limitation): 1B pre-freeze asset README SHA-256 was never recorded; only its 178-byte size and current hash can be verified.
+ Task 10: complete (four accepted/implemented production inventories; documentation and accepted-state tests; independent review approved; controller verification 173 tests passed in 558.829s; protected notes.md/1A unchanged; residue zero).
++Task 11: in progress
++Task 11: review — no Critical finding; Important: accepted 1C mixed raw FEM modal E/H with SI source arrays while claiming SI units; Important: 1C/1D/2A convergence publications omitted required order and/or localized-gate series; Minor: Task 10 header retained historical pending language.
++Task 11: fix round 1/5 in progress
++Task 11: fix round 1/5 (1C modal E/H converted at the publication boundary to V/m and A/m with independently derived (V/m)^2 intensity and W/um^2 Poynting; 1C/1D order series and 2A order/localized series published; 2A reviewer correction truthfully labels max ||Δa||_2 and plots max(even, odd) order drift; Task 10 checkpoint/table qualified as historical/superseded; all owner reviews approved with no open scoped finding).
++Task 11: controller Fix Round 1 verification (accepted/structure/baseline/docs 22/22; shared accepted pycompile exit 0; all 24 PNGs decoded; five required changed figures manually reopened; protected notes.md/1A unchanged; residue zero; original Task 11 re-review and final full canonical pending).

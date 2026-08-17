@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+import tempfile
+from unittest import TestCase, mock
+
+import numpy as np
+from PIL import Image
+
+from experiments.common.convergence import ConvergenceError
+from experiments.common.experiment_artifacts import validate_artifact_inventory
+from experiments.common.fem_modes import solve_modes as real_solve_modes
+from experiments.common.modal_analysis import TrackingAssignment
+from experiments.ch01_single_waveguide.triangular import run_1d
+
+
+NOTES_ROOT = Path(__file__).resolve().parents[3]
+TRIANGULAR_DIRECTORY = Path(__file__).resolve().parent
+PARAMETERS_PATH = TRIANGULAR_DIRECTORY / "baseline_parameters.json"
+REAL_ASSET_DIRECTORY = (
+    NOTES_ROOT / "assets" / "experiments" / "ch01" / "triangular"
+)
+
+
+class Run1DTest(TestCase):
+    REQUIRED = (
+        "1d_geometry.png",
+        "1d_mode_components.png",
+        "1d_intensity_poynting.png",
+        "1d_photon_projection.png",
+        "1d_corner_parameter_sweeps.png",
+        "1d_convergence.png",
+        "1d_results.json",
+        "1d_fields.npz",
+        "1d_mesh.msh",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls._temporary_directory = tempfile.TemporaryDirectory(
+            dir=NOTES_ROOT,
+            prefix="task8-1d-",
+        )
+        cls.addClassCleanup(cls._temporary_directory.cleanup)
+        cls.output = Path(cls._temporary_directory.name)
+        cls.asset_hashes_before = cls.hashes(
+            REAL_ASSET_DIRECTORY,
+            [path.name for path in REAL_ASSET_DIRECTORY.iterdir() if path.is_file()],
+        )
+        real_build = run_1d.build_1d_case
+        with mock.patch.object(
+            run_1d,
+            "build_1d_case",
+            wraps=real_build,
+        ) as builder, mock.patch.object(
+            run_1d,
+            "solve_modes",
+            wraps=real_solve_modes,
+        ) as solver:
+            cls.result = run_1d.run(PARAMETERS_PATH, cls.output, profile="test")
+            cls.build_calls = tuple(builder.call_args_list)
+            cls.solve_call_count = solver.call_count
+        cls.asset_hashes_after = cls.hashes(
+            REAL_ASSET_DIRECTORY,
+            [path.name for path in REAL_ASSET_DIRECTORY.iterdir() if path.is_file()],
+        )
+
+    @staticmethod
+    def hashes(directory: Path, names):
+        return {
+            name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+            for name in names
+        }
+
+    def test_real_triangle_profile_preserves_geometry_and_vector_fem_contract(self):
+        # Break caught: replacing the triangle by an area-equivalent proxy,
+        # fabricating fields, or omitting any accepted material artifact.
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            set(self.REQUIRED),
+        )
+        validate_artifact_inventory(self.output, self.REQUIRED)
+        persisted = json.loads(
+            (self.output / "1d_results.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted, self.result)
+        self.assertEqual(persisted["experiment_id"], "1D")
+        self.assertEqual(persisted["status"], "test")
+        self.assertEqual(persisted["inputs"]["parameter_status"], "planned")
+        self.assertEqual(persisted["inputs"]["profile"], "test")
+        self.assertEqual(persisted["inputs"]["requested_mode_count"], 4)
+        self.assertEqual(persisted["inputs"]["accepted_mesh_scale"], 2.0)
+        self.assertEqual(persisted["inputs"]["accepted_domain_scale"], 0.8)
+
+        geometry = persisted["inputs"]["geometry"]
+        self.assertEqual(
+            geometry["exact_sharp_vertices_um"],
+            [[-0.4, -0.25], [0.4, -0.25], [0.0, 0.25]],
+        )
+        self.assertEqual(geometry["base_width_um"], 0.8)
+        self.assertEqual(geometry["height_um"], 0.5)
+        self.assertEqual(geometry["apex_angle_deg"], 77.3196)
+        self.assertEqual(geometry["sidewall_base_angle_deg"], 51.3402)
+        self.assertEqual(geometry["orientation_deg"], 0.0)
+        self.assertEqual(geometry["nominal_corner_radius_um"], 0.0)
+        self.assertAlmostEqual(geometry["sharp_area_um2"], 0.200, places=12)
+        self.assertAlmostEqual(geometry["rectangle_1c_area_um2"], 0.198, places=12)
+        self.assertAlmostEqual(
+            geometry["relative_area_difference_percent"],
+            100.0 * (0.200 - 0.198) / 0.198,
+            places=12,
+        )
+        self.assertIn("near-area", geometry["comparison_scope"])
+        self.assertIn("not", geometry["fabrication_scope"].lower())
+        self.assertIn("cornerstone", geometry["fabrication_scope"].lower())
+
+        mesh = persisted["inputs"]["mesh"]
+        self.assertGreater(mesh["triangle_count"], 0)
+        self.assertGreater(mesh["material_cells"]["core"], 0)
+        self.assertGreater(mesh["material_cells"]["cladding"], 0)
+        self.assertEqual(mesh["artifact"], "1d_mesh.msh")
+        self.assertEqual(mesh["requested_bulk_mesh_size_um"], 0.16)
+        self.assertEqual(mesh["core_interface_resolution_um"], 0.05)
+        self.assertEqual(mesh["cladding_resolution_um"], 0.40)
+        xmin, ymin, xmax, ymax = mesh["bounds_um"]
+        self.assertEqual(
+            persisted["source"]["integration_bounds_um"],
+            [xmin, xmax, ymin, ymax],
+        )
+
+        self.assertGreaterEqual(len(persisted["modes"]), 1)
+        self.assertEqual(
+            sum(mode["role"] == "principal_quasi_te" for mode in persisted["modes"]),
+            1,
+        )
+        for mode in persisted["modes"]:
+            self.assertTrue(mode["classification"]["bound"])
+            self.assertIn(mode["classification"]["polarization"], {"TE", "TM"})
+            self.assertGreater(mode["n_eff"]["real"], 1.44)
+            self.assertLess(mode["n_eff"]["real"], 2.0)
+            self.assertGreater(mode["power_w"]["real"], 0.0)
+            self.assertLess(mode["power_error"], 1e-6)
+            self.assertLess(mode["algebraic_residual"], 1e-8)
+            phase_reference = mode["phase_reference_integral"]
+            self.assertGreater(phase_reference["real"], 0.0)
+            self.assertLess(
+                abs(phase_reference["imag"]),
+                1e-10 * abs(phase_reference["real"]) + 1e-12,
+            )
+            self.assertTrue(math.isfinite(mode["classification"]["te_fraction"]))
+            self.assertGreater(mode["effective_area_um2"], 0.0)
+            self.assertGreaterEqual(mode["core_confinement"], 0.0)
+            self.assertLessEqual(mode["core_confinement"], 1.0)
+            for value in mode["longitudinal_poynting_w_per_um2"].values():
+                self.assertTrue(math.isfinite(value))
+
+        amplitudes = persisted["source"]["complex_bound_mode_amplitudes"]
+        self.assertEqual(len(amplitudes), len(persisted["modes"]))
+        self.assertTrue(all(set(amplitude) == {"real", "imag"} for amplitude in amplitudes))
+        ledger = persisted["source"]["retained_bound_mode_probability_ledger"]
+        self.assertAlmostEqual(
+            ledger["guided_probability"]
+            + ledger["radiation_or_unrepresented_probability"],
+            1.0,
+            delta=1e-3,
+        )
+        self.assertLess(ledger["numerical_closure_error"], 1e-3)
+        self.assertTrue(all(gate["passed"] for gate in persisted["acceptance"]))
+
+        with np.load(self.output / "1d_fields.npz", allow_pickle=False) as archive:
+            self.assertTrue(archive.files)
+            bases = {name.rsplit("_", 1)[0] for name in archive.files}
+            for base in bases:
+                self.assertIn(f"{base}_real", archive.files)
+                self.assertIn(f"{base}_imag", archive.files)
+            signed_components = np.concatenate(
+                [
+                    archive[f"principal_{component}_real"].ravel()
+                    for component in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")
+                ]
+            )
+            self.assertTrue(np.any(signed_components < 0.0))
+            self.assertTrue(np.any(signed_components > 0.0))
+            self.assertTrue(np.all(np.isfinite(archive["poynting_z_real"])))
+        for name in self.REQUIRED:
+            if name.endswith(".png"):
+                with Image.open(self.output / name) as image:
+                    self.assertIn("Experiment 1D", image.info["Description"])
+
+    def test_corner_cases_are_remeshed_and_report_mesh_dependent_fields_honestly(self):
+        # Break caught: reusing the sharp mesh, preserving sharp area after
+        # rounding, or claiming pointwise corner-field convergence from maxima.
+        corner = self.result["sweeps"]["corner_radius_um"]
+        cases = corner["cases"]
+        self.assertEqual(
+            [case["corner_radius_um"] for case in cases],
+            [0.0, 0.02, 0.05],
+        )
+        self.assertEqual(len({case["solve_token"] for case in cases}), 3)
+        areas = [case["realized_area_um2"] for case in cases]
+        self.assertAlmostEqual(areas[0], 0.200, places=12)
+        self.assertEqual(len({round(area, 12) for area in areas}), 3)
+        self.assertTrue(all(case["valid_polygon"] for case in cases))
+        for case in cases:
+            self.assertGreater(case["triangle_count"], 0)
+            self.assertGreater(case["material_cells"]["core"], 0)
+            self.assertGreater(case["material_cells"]["cladding"], 0)
+            self.assertEqual(case["core_interface_resolution_um"], 0.05)
+            self.assertTrue(math.isfinite(case["corner_abs_e_max_v_per_m"]))
+            self.assertGreater(case["corner_abs_e_max_v_per_m"], 0.0)
+            self.assertTrue(math.isfinite(case["signed_corner_ex_v_per_m"]))
+            self.assertTrue(math.isfinite(case["signed_corner_poynting_w_per_um2"]))
+            self.assertGreaterEqual(case["tracking"]["overlap"], 0.80)
+        self.assertEqual(corner["pointwise_convergence_status"], "not_claimed")
+        self.assertIn("mesh-dependent", corner["limitation"])
+        self.assertNotIn("converged", corner["pointwise_convergence_status"])
+
+    def test_exact_grids_and_rebuild_reuse_policies_are_observable(self):
+        # Break caught: changing a frozen grid, reusing device/corner modes,
+        # or rebuilding the accepted basis for a source-only offset sweep.
+        np.testing.assert_array_equal(
+            run_1d.PRODUCTION_RELATIVE_FREQUENCIES,
+            np.asarray(
+                [
+                    -5.00e-4,
+                    -3.75e-4,
+                    -2.50e-4,
+                    -1.25e-4,
+                    0.0,
+                    1.25e-4,
+                    2.50e-4,
+                    3.75e-4,
+                    5.00e-4,
+                ]
+            ),
+        )
+        self.assertEqual(run_1d.PRODUCTION_SWEEPS["base_width_um"], (0.70, 0.80, 0.90))
+        self.assertEqual(run_1d.PRODUCTION_SWEEPS["height_um"], (0.40, 0.50, 0.60))
+        self.assertEqual(run_1d.PRODUCTION_SWEEPS["orientation_deg"], (-10.0, 0.0, 10.0))
+        self.assertEqual(run_1d.PRODUCTION_SWEEPS["source_offset_x_um"], (-0.25, 0.0, 0.25))
+        self.assertEqual(run_1d.PRODUCTION_SWEEPS["corner_radius_um"], (0.0, 0.02, 0.05))
+        self.assertEqual(run_1d.PRODUCTION_MESH_SCALES, (1.50, 1.00, 0.75))
+        self.assertEqual(run_1d.PRODUCTION_DOMAIN_SCALES, (0.80, 1.00, 1.25))
+
+        sweeps = self.result["sweeps"]
+        self.assertEqual(
+            set(sweeps),
+            {
+                "base_width_um",
+                "height_um",
+                "orientation_deg",
+                "source_offset_x_um",
+                "corner_radius_um",
+            },
+        )
+        for name in ("base_width_um", "height_um", "orientation_deg"):
+            sweep = sweeps[name]
+            self.assertEqual(sweep["basis_policy"], "mesh_and_modes_rebuilt")
+            self.assertEqual(len(sweep["points"]), 2)
+            self.assertEqual(len({point["solve_token"] for point in sweep["points"]}), 2)
+            self.assertTrue(all(point["solve_token"] != "accepted" for point in sweep["points"]))
+            self.assertTrue(all(point["tracking"]["overlap"] >= 0.80 for point in sweep["points"]))
+        corner_sweep = sweeps["corner_radius_um"]
+        self.assertEqual(corner_sweep["basis_policy"], "mesh_and_modes_rebuilt")
+        self.assertEqual(corner_sweep["values"], [0.0, 0.02, 0.05])
+        self.assertEqual(len(corner_sweep["points"]), 3)
+        offset_sweep = sweeps["source_offset_x_um"]
+        self.assertEqual(offset_sweep["basis_policy"], "accepted_modal_basis_reused")
+        self.assertEqual(len(offset_sweep["points"]), 2)
+        self.assertTrue(all(point["solve_token"] == "accepted" for point in offset_sweep["points"]))
+
+        # accepted 1 + mesh 2 + domain 2 + rebuilt base/height/orientation 6
+        # + independently remeshed corner cases 3. Source/carrier reuse accepted.
+        self.assertEqual(len(self.build_calls), 14)
+        self.assertEqual(self.solve_call_count, 14)
+
+    def test_orthogonal_bound_channel_is_retained_when_present(self):
+        # Break caught: projecting only onto quasi-TE modes and relabelling an
+        # omitted bound orthogonal-polarization contribution as radiation.
+        polarizations = [
+            mode["classification"]["polarization"] for mode in self.result["modes"]
+        ]
+        self.assertIn("TE", polarizations)
+        amplitudes = self.result["source"]["complex_bound_mode_amplitudes"]
+        self.assertEqual(len(amplitudes), len(polarizations))
+        if "TM" in polarizations:
+            tm_probabilities = [
+                amplitude["real"] ** 2 + amplitude["imag"] ** 2
+                for amplitude, polarization in zip(amplitudes, polarizations, strict=True)
+                if polarization == "TM"
+            ]
+            self.assertTrue(tm_probabilities)
+            self.assertTrue(all(math.isfinite(value) for value in tm_probabilities))
+
+    def test_point_seven_nine_tracking_is_rejected_and_prior_inventory_preserved(self):
+        # Break caught: trusting stale metadata instead of the numerical full-
+        # vector overlap, or replacing accepted bytes before gates pass.
+        with tempfile.TemporaryDirectory(
+            dir=NOTES_ROOT,
+            prefix="task8-1d-prior-",
+        ) as directory:
+            output = Path(directory)
+            for name in self.REQUIRED:
+                shutil.copy2(self.output / name, output / name)
+            before = self.hashes(output, self.REQUIRED)
+            injected = TrackingAssignment(
+                previous_index=0,
+                current_index=0,
+                overlap=0.79,
+                accepted=True,
+                reason=None,
+            )
+            with mock.patch.object(run_1d, "track_modes", return_value=(injected,)):
+                with self.assertRaisesRegex(ConvergenceError, "tracked_overlap.*0.79"):
+                    run_1d.run(PARAMETERS_PATH, output, profile="test")
+            self.assertEqual(before, self.hashes(output, self.REQUIRED))
+            self.assertEqual({path.name for path in output.iterdir()}, set(self.REQUIRED))
+            validate_artifact_inventory(output, self.REQUIRED)
+
+    def test_order_spot_check_requires_equal_medium_nominal_scales(self):
+        # Break caught: comparing order 2 medium/nominal to fine order 1.
+        order_one = {
+            "mesh_scale": 1.0,
+            "domain_scale": 1.0,
+            "order": 1,
+            "mesh_build": SimpleNamespace(triangle_count=800),
+        }
+        order_two = {
+            "mesh_scale": 1.0,
+            "domain_scale": 1.0,
+            "order": 2,
+            "mesh_build": SimpleNamespace(triangle_count=800),
+        }
+        mode_one = SimpleNamespace(
+            n_eff=1.50 + 0.0j,
+            power_error=1e-15,
+            algebraic_residual=1e-14,
+        )
+        mode_two = SimpleNamespace(
+            n_eff=1.5002 + 0.0j,
+            power_error=2e-15,
+            algebraic_residual=2e-14,
+        )
+        points, decision = run_1d._order_sensitivity(
+            order_one, mode_one, order_two, mode_two
+        )
+        self.assertEqual([point["mesh_scale"] for point in points], [1.0, 1.0])
+        self.assertEqual([point["domain_scale"] for point in points], [1.0, 1.0])
+        self.assertEqual([point["order"] for point in points], [1, 2])
+        self.assertAlmostEqual(decision.value, 0.0002, places=12)
+        with self.assertRaisesRegex(ValueError, "matching mesh and domain scales"):
+            run_1d._order_sensitivity(
+                dict(order_one, mesh_scale=0.75),
+                mode_one,
+                order_two,
+                mode_two,
+            )
+
+    def test_unsupported_inputs_and_nonexact_counts_fail_before_temporary_work(self):
+        # Break caught: silently ignoring a changed frozen model or coercing
+        # floats/strings/bools into count-valued solver controls.
+        baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+        mutations = (
+            ("apex", "geometry", "apex_angle", 76.0, "apex_angle.*77.3196"),
+            ("sidewall", "geometry", "sidewall_angle", 50.0, "sidewall_angle.*51.3402"),
+            ("vertices", "geometry", "exact_vertices", [[-0.5, -0.25], [0.5, -0.25], [0.0, 0.25]], "exact_vertices"),
+            ("dispersion", "materials", "material_dispersion_model", "sellmeier", "nondispersive"),
+            ("absorption", "materials", "absorption_imag_epsilon", 0.01, "zero absorption"),
+            ("layered", "materials", "substrate_index", 1.45, "uniform cladding"),
+            ("PML", "numerical", "pml_thickness", 0.1, "zero PML"),
+            ("tolerance", "numerical", "eigensolver_tolerance", 1e-7, "1e-8"),
+            ("float order", "numerical", "mesh_order", 1.0, "mesh_order.*exact integer 1"),
+            ("string modes", "numerical", "requested_mode_count", "6", "requested_mode_count.*exact integer 6"),
+            ("fractional samples", "numerical", "spectral_samples", 9.5, "spectral_samples.*exact integer 9"),
+        )
+        for label, section, name, value, message in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory(
+                dir=NOTES_ROOT,
+                prefix="task8-1d-invalid-",
+            ) as directory:
+                root = Path(directory)
+                parameters = json.loads(json.dumps(baseline))
+                parameters[section][name]["value"] = value
+                changed_path = root / "parameters.json"
+                changed_path.write_text(json.dumps(parameters), encoding="utf-8")
+                output = root / "output"
+                output.mkdir()
+                with mock.patch.object(
+                    run_1d.tempfile,
+                    "TemporaryDirectory",
+                    side_effect=AssertionError("temporary work was reached"),
+                ), mock.patch.object(
+                    run_1d,
+                    "build_1d_case",
+                    side_effect=AssertionError("case building was reached"),
+                ):
+                    with self.assertRaisesRegex(ValueError, message):
+                        run_1d.run(changed_path, output, profile="test")
+                self.assertEqual(list(output.iterdir()), [])
+
+    def test_unrepresented_probability_is_not_propagation_loss(self):
+        # Break caught: turning incomplete retained-basis probability into a
+        # uniform-guide propagation-loss claim.
+        for invalid_value in ("radiation_or_unrepresented_probability", 0.1):
+            with self.subTest(invalid_value=invalid_value):
+                invalid = json.loads(json.dumps(self.result))
+                invalid["source"]["propagation_loss"] = invalid_value
+                with self.assertRaisesRegex(ValueError, "not propagation loss"):
+                    run_1d.validate_1d_result_semantics(invalid)
+        run_1d.validate_1d_result_semantics(self.result)
+        self.assertNotIn("propagation_loss", self.result["source"])
+        self.assertIn(
+            "not propagation loss",
+            self.result["source"][
+                "retained_bound_mode_probability_ledger_interpretation"
+            ],
+        )
+
+    def test_real_assets_and_frozen_parameter_status_remain_untouched(self):
+        # Break caught: publishing test output or advancing the planned record.
+        self.assertEqual(self.asset_hashes_before, self.asset_hashes_after)
+        self.assertEqual(set(self.asset_hashes_after), {"README.md"})
+        parameters = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(parameters["status"], "planned")
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

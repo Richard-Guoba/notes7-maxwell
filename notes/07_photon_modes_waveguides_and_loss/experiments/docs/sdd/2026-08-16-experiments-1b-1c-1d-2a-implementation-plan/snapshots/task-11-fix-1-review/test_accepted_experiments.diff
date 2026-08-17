@@ -1,0 +1,360 @@
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\snapshots\task-11-fix-1-before\test_accepted_experiments.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments\test_accepted_experiments.py', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\test_accepted_experiments.py" "b/experiments\\test_accepted_experiments.py"
+index 0f6d218..97e184c 100644
+--- "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\test_accepted_experiments.py"
++++ "b/experiments\\test_accepted_experiments.py"
+@@ -38,7 +38,8 @@ CASES = {
+         "source": "ch01_single_waveguide/slab",
+         "asset": "ch01/slab",
+         "prefix": "1b",
+-        "pre_sha": "fd23bb77710f0e856b7e57362275ca7b3d1648e7b276a14f96b35ddbe8435bf5",
++        "input_sha": "fd23bb77710f0e856b7e57362275ca7b3d1648e7b276a14f96b35ddbe8435bf5",
++        "baseline_sha": "5bf0cfbbdc4ed5ff57c221ce8cbf7c687df5ec72a050d9b21d42954075828a7a",
+         "inventory": (
+             "1b_geometry.png",
+             "1b_allowed_modes.png",
+@@ -57,7 +58,8 @@ CASES = {
+         "source": "ch01_single_waveguide/rectangular",
+         "asset": "ch01/rectangular",
+         "prefix": "1c",
+-        "pre_sha": "50ef3ddf902dff53f1ee638bc6dcdb4983842f10e4d21041b32c985e17cdd23d",
++        "input_sha": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10",
++        "baseline_sha": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10",
+         "inventory": (
+             "1c_geometry.png",
+             "1c_mode_components.png",
+@@ -77,7 +79,8 @@ CASES = {
+         "source": "ch01_single_waveguide/triangular",
+         "asset": "ch01/triangular",
+         "prefix": "1d",
+-        "pre_sha": "6ba5dc428ce6b50df6be6b2db3e2fde97a1bbed4c80251c847e6aa8afd67448d",
++        "input_sha": "7ab5802aab680764be5775bbd648f8c244cf62b41e49334fadcfe961109f4014",
++        "baseline_sha": "7ab5802aab680764be5775bbd648f8c244cf62b41e49334fadcfe961109f4014",
+         "inventory": (
+             "1d_geometry.png",
+             "1d_mode_components.png",
+@@ -97,7 +100,8 @@ CASES = {
+         "source": "ch02_two_waveguides/uniform_pair",
+         "asset": "ch02/uniform_pair",
+         "prefix": "2a",
+-        "pre_sha": "d13cc250c5cf48cab9f6783f9331cae907d89f65ab46b621654e35f3b972603e",
++        "input_sha": "553ac3f3edd16a5521bd444b361cca6ceed46878184f5bc730e010e437a48cff",
++        "baseline_sha": "553ac3f3edd16a5521bd444b361cca6ceed46878184f5bc730e010e437a48cff",
+         "inventory": (
+             "2a_geometry.png",
+             "2a_global_supermodes.png",
+@@ -121,6 +125,85 @@ CASES = {
+     },
+ }
+ 
++EXPECTED_ARTIFACT_FILES = {
++    "1B": {
++        "1b_allowed_modes.png": (47267, "765434b635fd9c3681ad0c2034fe72040a196a13d9ecf172dc8e42b0882f9447"),
++        "1b_convergence.png": (38695, "7c8cab29fc011c574dc8268cf9ddf09989e0e910d411d0b4c83669944319aaab"),
++        "1b_fields.npz": (674254, "afa85532e8b656a773247829ed8f1316f712fa12120cb977335efa039e6865b0"),
++        "1b_geometry.png": (23605, "d561432022a380fb74d52c38d984046398ad204cdefd479a2559a2e89e12b915"),
++        "1b_parameter_sweeps.png": (94432, "9a4f8f2311ebf44da34a36ba10f0c84f88bccde40c49fa88ede7fd1762253e9d"),
++        "1b_photon_projection.png": (56601, "22d56238f90087d1b604f996844d74dcd64562a5ec4425142a12e7b5c2a2abd6"),
++        "1b_results.json": (36254, "8557bb81a1f4f8038c3b93be5e0d704b52eccf805ab6ef2c2e9750306f86ac81"),
++        "1b_spatial_amplitude.png": (60069, "9d76d728c7c5b8c614b9c218e328aa2d550ece24bf0738d5e17e93e51415a963"),
++    },
++    "1C": {
++        "1c_convergence.png": (65432, "4dc7efa97ba527d64e80c54113f8794324a73ba10fa842ada21ce5a61aa7ffc2"),
++        "1c_fields.npz": (1062882, "6a7def0c45a50f3e17ed304bd7f6599174274760db12e8376d36c439159e7645"),
++        "1c_geometry.png": (33148, "ed007a4b49765e229a3b24d3d00e9d433b91098fa8a766c0f6f526c7a3877832"),
++        "1c_intensity_poynting.png": (51606, "67766253825589d0f21ea100c5a5699d6368db0f9745dfaa6620199cd4a0733b"),
++        "1c_mesh.msh": (325965, "edaad5198b2846413d36c0adc202b1db3f58ef8eaa895838bdef2b024c511012"),
++        "1c_mode_components.png": (192744, "c97046a9f92a393316bff819a84872820948bf51f72d0fc5c61faeedc489a5da"),
++        "1c_parameter_sweeps.png": (102639, "b8c301743dfef650b0454046c1ce19552dc34c5d746c7b37bc284a5429a4b447"),
++        "1c_photon_projection.png": (55968, "b2213f49ec968c917cdc142c2f10037bfc45f590a6c1b4466172eab26633d373"),
++        "1c_results.json": (28385, "eb52046d74956c1b11a83c2524b857ffd4a3f0306f65437d166147f3380bfd11"),
++    },
++    "1D": {
++        "1d_convergence.png": (67258, "ea6bfd1b35f6f5e3a628518fed323ab3c05d99255d02b55719fc82fc83931fd9"),
++        "1d_corner_parameter_sweeps.png": (90058, "5c365d7b497af429069a96d4ea4236eff2d91170e354909f87e9eacc4086ff43"),
++        "1d_fields.npz": (1276358, "75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8"),
++        "1d_geometry.png": (33545, "58ee65bda5c8651e8e958286a5d6d284bd599c36d41259d78917cf0c48e3a2ea"),
++        "1d_intensity_poynting.png": (51467, "fbc73c589ead63a7e210465b852108720e8d9304b87e2d206692012863a6c8b2"),
++        "1d_mesh.msh": (180483, "11b2000f09c4a78c07e427b768d9e0a9cc60a9d834291695f90b2430d7946a4e"),
++        "1d_mode_components.png": (143805, "88a46cb0d5584178477025d8b2427bc2107f852d165a1971d51dfb2b434a5539"),
++        "1d_photon_projection.png": (52719, "9235db123d4e050741f3ca5dc1ea0f2e4d38973264ac4b80373d737cceb6fccf"),
++        "1d_results.json": (44393, "f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01"),
++    },
++    "2A": {
++        "2a_convergence.png": (110926, "a2293c876c4d0a23af414e498c6d1198e2768c5de521a2231de5fc5c360feb19"),
++        "2a_fields.npz": (2573678, "5be52b222f62db9302bb52df9f43155d6761438c65d1fe8c25927f2b901d4774"),
++        "2a_gap_wavelength_sweeps.png": (64410, "92230d2306eb1dfd9d93605e4a05a79d0f0e478e4ccdf6425a9307d131fd196c"),
++        "2a_geometry.png": (31002, "153d0913384a363687ec8de67d1d73b7c7d092fc16843dec33670a96e5902ef7"),
++        "2a_global_supermodes.png": (195612, "b927350592054aefd43c48902227c00fd2835598bda67e84535e8a06c14b431b"),
++        "2a_localized_basis.png": (197613, "1028a94181cd98818384f4940abd98849e14641d526b10f43e14433d4c5cc328"),
++        "2a_mesh.msh": (274460, "fa1b1608f79eddb4fc65165b8816fb783d2ee4616776506bb540043be6ef8699"),
++        "2a_results.json": (132159, "b29865a25fc90c1440c2ec96c34c5f09f8d0cee53588d3053bb5ce2705b29f66"),
++        "2a_transfer.png": (53359, "08a05d84922102922ecf5262d98c47d5b938af344b53c552c6b959a765e0e109"),
++    },
++}
++
++EXPECTED_CONVERGENCE_PUBLICATIONS = {
++    "1C": {
++        "description": "Experiment 1C convergence — dimensionless delta n_eff with strict mesh/domain/order thresholds",
++        "levels": ("level 0", "level 1", "level 2"),
++        "series": (
++            "mesh delta n_eff (dimensionless)",
++            "domain delta n_eff (dimensionless)",
++            "order 1-to-2 delta n_eff at medium/nominal (dimensionless)",
++        ),
++    },
++    "1D": {
++        "description": "Experiment 1D convergence — final mesh, domain, and order n_eff drift (dimensionless); strict threshold 1e-3",
++        "levels": ("comparison case", "family reference"),
++        "series": (
++            "mesh Δn_eff [1]",
++            "domain Δn_eff [1]",
++            "order Δn_eff [1]",
++        ),
++    },
++    "2A": {
++        "description": "Experiment 2A convergence — accepted final mesh, domain, order n_eff drift; global Gram, FEM two-state, and full-vs-reduced diagnostics (dimensionless); strict threshold 1e-3",
++        "levels": ("accepted metric", "ideal zero"),
++        "series": (
++            "mesh Δn_eff [1]",
++            "domain Δn_eff [1]",
++            "order Δn_eff [1]",
++            "global Gram ||G-I||_F [1]",
++            "FEM two-state residual [1]",
++            "full/reduced max ||Δa||_2 [1]",
++        ),
++    },
++}
++
+ EXPECTED_VERSIONS = {
+     "1B": {
+         "matplotlib": "3.11.1",
+@@ -327,6 +410,14 @@ def _complex_array(archive, name: str) -> np.ndarray:
+     return archive[f"{name}_real"] + 1j * archive[f"{name}_imag"]
+ 
+ 
++def _sha256(path: Path) -> str:
++    digest = hashlib.sha256()
++    with path.open("rb") as handle:
++        for block in iter(lambda: handle.read(1024 * 1024), b""):
++            digest.update(block)
++    return digest.hexdigest()
++
++
+ def _json_complex_array(value) -> np.ndarray:
+     if isinstance(value, dict):
+         if set(value) != {"real", "imag"}:
+@@ -400,6 +491,160 @@ def _assert_convergence_evidence(
+         test.assertLess(value, gate["threshold"], name)
+ 
+ 
++def _assert_convergence_publication(
++    test: unittest.TestCase, experiment_id: str, result: dict
++) -> None:
++    """Pin the exact accepted figure metadata and independently derive its series."""
++    spec = EXPECTED_CONVERGENCE_PUBLICATIONS[experiment_id]
++    convergence = {item["family"]: item for item in result["convergence"]}
++    neff_key = "even_n_eff" if experiment_id == "2A" else "n_eff"
++    values = {
++        family: np.asarray(
++            [complex(**point[neff_key]) for point in convergence[family]["points"]]
++        )
++        for family in ("mesh_scale", "domain_scale", "order")
++    }
++
++    if experiment_id == "1C":
++        order_drift = abs(values["order"][-1] - values["order"][0])
++        series = {
++            spec["series"][0]: np.abs(values["mesh_scale"] - values["mesh_scale"][-1]),
++            spec["series"][1]: np.abs(values["domain_scale"] - values["domain_scale"][-1]),
++            spec["series"][2]: np.full(3, order_drift),
++        }
++    else:
++        series = {
++            spec["series"][0]: np.asarray(
++                (abs(values["mesh_scale"][-2] - values["mesh_scale"][-1]), 0.0)
++            ),
++            spec["series"][1]: np.asarray(
++                (abs(values["domain_scale"][-2] - values["domain_scale"][-1]), 0.0)
++            ),
++            spec["series"][2]: np.asarray((abs(values["order"][-2] - values["order"][-1]), 0.0)),
++        }
++        if experiment_id == "2A":
++            order_points = convergence["order"]["points"]
++            odd_order_drift = abs(
++                complex(**order_points[-2]["odd_n_eff"])
++                - complex(**order_points[-1]["odd_n_eff"])
++            )
++            series[spec["series"][2]] = np.asarray(
++                (max(series[spec["series"][2]][0], odd_order_drift), 0.0)
++            )
++            localized = result["source"]["localized_basis"]
++            series.update(
++                {
++                    spec["series"][3]: np.asarray(
++                        (localized["gram_deviation"], 0.0)
++                    ),
++                    spec["series"][4]: np.asarray(
++                        (localized["two_state_basis_residual"], 0.0)
++                    ),
++                    spec["series"][5]: np.asarray(
++                        (localized["full_global_vs_reduced_discrepancy"], 0.0)
++                    ),
++                }
++            )
++
++    test.assertEqual(tuple(series), spec["series"])
++    test.assertTrue(all(len(metric) == len(spec["levels"]) for metric in series.values()))
++    for name, metric in series.items():
++        test.assertTrue(np.all(np.isfinite(metric)), name)
++        test.assertTrue(np.all(metric >= 0.0), name)
++        test.assertLess(float(np.max(metric)), 1e-3, name)
++
++    asset = ASSETS_ROOT / CASES[experiment_id]["asset"]
++    with Image.open(asset / f"{CASES[experiment_id]['prefix']}_convergence.png") as image:
++        image.load()
++        test.assertEqual(image.info.get("Description"), spec["description"])
++
++
++def _assert_1c_si_field_publication(
++    test: unittest.TestCase, result: dict, archive
++) -> None:
++    expected_units = {
++        "beta_per_um": "rad/um",
++        "effective_area": "um^2",
++        "electric_field": "V/m",
++        "electric_intensity": "(V/m)^2",
++        "geometry": "um",
++        "longitudinal_poynting": "W/um^2",
++        "magnetic_field": "A/m",
++        "power": "W",
++        "spectral_angular_frequency": "rad/s",
++        "wavelength": "um",
++    }
++    test.assertEqual(result["inputs"]["units"], expected_units)
++
++    fields = {
++        name: _complex_array(archive, name)
++        for name in (
++            "source_Ex",
++            "principal_Ex",
++            "principal_Ey",
++            "principal_Ez",
++            "principal_Hx",
++            "principal_Hy",
++            "principal_Hz",
++            "electric_intensity",
++            "poynting_z",
++        )
++    }
++    shapes = {field.shape for field in fields.values()}
++    test.assertEqual(shapes, {(81, 81)})
++    for name, field in fields.items():
++        test.assertTrue(np.all(np.isfinite(field)), name)
++
++    # The analytic source and modal E arrays now occupy the same SI scale; H is
++    # likewise physical rather than the former order-one FEM coefficient scale.
++    source_peak = float(np.max(np.abs(fields["source_Ex"])))
++    modal_e_peak = float(np.max(np.abs(fields["principal_Ex"])))
++    modal_h_peak = float(np.max(np.abs(fields["principal_Hy"])))
++    test.assertGreater(source_peak, 1e7)
++    test.assertGreater(modal_e_peak, 1e7)
++    test.assertLess(modal_e_peak, 1e9)
++    test.assertGreater(modal_h_peak, 1e4)
++    test.assertLess(modal_h_peak, 1e7)
++    test.assertLess(abs(modal_e_peak / source_peak - 1.0), 0.1)
++
++    derived_intensity = sum(
++        np.abs(fields[name]) ** 2
++        for name in ("principal_Ex", "principal_Ey", "principal_Ez")
++    )
++    np.testing.assert_allclose(
++        fields["electric_intensity"].real,
++        derived_intensity,
++        rtol=2e-15,
++        atol=1e-6,
++    )
++    test.assertEqual(float(np.max(np.abs(fields["electric_intensity"].imag))), 0.0)
++
++    # E x H is W/m^2 in SI. Multiplication by 1e-12 converts it to the stored
++    # signed longitudinal W/um^2 density without relabelling it as W/m^2.
++    derived_poynting_w_per_um2 = 0.5 * np.real(
++        fields["principal_Ex"] * np.conj(fields["principal_Hy"])
++        - fields["principal_Ey"] * np.conj(fields["principal_Hx"])
++    ) * 1e-12
++    np.testing.assert_allclose(
++        fields["poynting_z"].real,
++        derived_poynting_w_per_um2,
++        rtol=2e-15,
++        atol=1e-15,
++    )
++    test.assertEqual(float(np.max(np.abs(fields["poynting_z"].imag))), 0.0)
++    test.assertGreater(float(np.min(fields["poynting_z"].real)), 0.0)
++
++    asset = ASSETS_ROOT / CASES["1C"]["asset"]
++    descriptions = {
++        "1c_mode_components.png": "Experiment 1C mode components — signed complex phase-fixed E (V/m) and H (A/m)",
++        "1c_intensity_poynting.png": "Experiment 1C intensity (V/m)^2 and longitudinal Poynting flux W/um^2 — full-vector principal mode",
++    }
++    for name, expected in descriptions.items():
++        with Image.open(asset / name) as image:
++            image.load()
++            test.assertEqual(image.info.get("Description"), expected)
++
++
+ def _flatten_tracking(test: unittest.TestCase, result: dict):
+     assignments = []
+     pending = list(_named_members(result, "tracking"))
+@@ -694,7 +939,11 @@ class AcceptedArtifactContractTest(unittest.TestCase):
+                 self.assertEqual(result["status"], "accepted")
+                 self.assertEqual(result["experiment_id"], experiment_id)
+                 self.assertEqual(
+-                    result["input_parameter_file_sha256"], case["pre_sha"]
++                    _sha256(source_dir / "baseline_parameters.json"),
++                    case["baseline_sha"],
++                )
++                self.assertEqual(
++                    result["input_parameter_file_sha256"], case["input_sha"]
+                 )
+                 self.assertEqual(
+                     result["scientific_parameter_sha256"],
+@@ -722,11 +971,19 @@ class AcceptedArtifactContractTest(unittest.TestCase):
+                     asset_dir,
+                 )
+                 validate_artifact_inventory(asset_dir, case["inventory"])
++                self.assertEqual(
++                    set(EXPECTED_ARTIFACT_FILES[experiment_id]),
++                    set(case["inventory"]),
++                )
+ 
+                 for name in case["inventory"]:
+                     artifact = asset_dir / result["artifacts"][name]
+                     _assert_contained_without_reparse(self, artifact)
+-                    self.assertGreater(artifact.stat().st_size, 0)
++                    expected_size, expected_sha = EXPECTED_ARTIFACT_FILES[
++                        experiment_id
++                    ][name]
++                    self.assertEqual(artifact.stat().st_size, expected_size, name)
++                    self.assertEqual(_sha256(artifact), expected_sha, name)
+ 
+                 complex_count = _assert_finite_json(self, result)
+                 self.assertGreater(complex_count, 0)
+@@ -779,6 +1036,17 @@ class AcceptedArtifactContractTest(unittest.TestCase):
+         ]
+         self.assertFalse(residue, residue)
+ 
++    def test_si_fields_and_exact_convergence_publication_semantics(self):
++        asset_1c = ASSETS_ROOT / CASES["1C"]["asset"]
++        with np.load(asset_1c / "1c_fields.npz", allow_pickle=False) as archive:
++            _assert_1c_si_field_publication(self, self.records["1C"], archive)
++
++        for experiment_id in ("1C", "1D", "2A"):
++            with self.subTest(experiment=experiment_id):
++                _assert_convergence_publication(
++                    self, experiment_id, self.records[experiment_id]
++                )
++
+     def test_all_acceptance_and_scientific_evidence(self):
+         for experiment_id, result in self.records.items():
+             with self.subTest(experiment=experiment_id):

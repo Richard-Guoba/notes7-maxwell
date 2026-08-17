@@ -1,0 +1,81 @@
+{
+  "experiment_id": "2A",
+  "title": "uniform pair of straight waveguides",
+  "status": "planned",
+  "solver": {
+    "name": "femwell",
+    "version": "not-installed"
+  },
+  "geometry": {
+    "guide_a_experiment": {"value": null, "unit": "experiment-id", "selection_status": "unselected"},
+    "guide_b_experiment": {"value": null, "unit": "experiment-id", "selection_status": "unselected"},
+    "edge_gap": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "lateral_offset": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "vertical_offset": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "orientation_difference": {"value": null, "unit": "deg", "selection_status": "unselected"},
+    "width_mismatch": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "height_mismatch": {"value": null, "unit": "um", "selection_status": "unselected"}
+  },
+  "materials": {
+    "guide_a_material_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "guide_b_material_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "index_mismatch": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "material_dispersion_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "anisotropy_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "absorption_imag_epsilon": {"value": null, "unit": "1", "selection_status": "unselected"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": null, "unit": "um", "selection_status": "unselected"}
+  },
+  "source": {
+    "excited_guide": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "guide_a_amplitude": {"value": null, "unit": "complex-amplitude", "selection_status": "unselected"},
+    "guide_b_amplitude": {"value": null, "unit": "complex-amplitude", "selection_status": "unselected"},
+    "relative_phase": {"value": null, "unit": "rad", "selection_status": "unselected"},
+    "polarization": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "spectral_bandwidth": {"value": null, "unit": "rad/s", "selection_status": "unselected"}
+  },
+  "numerical": {
+    "mesh_order": {"value": null, "unit": "count", "selection_status": "unselected"},
+    "gap_mesh_size": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "domain_width": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "domain_height": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "pml_thickness": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "eigenvalue_search_center": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "requested_mode_count": {"value": null, "unit": "count", "selection_status": "unselected"},
+    "eigensolver_tolerance": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "spectral_samples": {"value": null, "unit": "count", "selection_status": "unselected"}
+  },
+  "requested_outputs": [
+    "isolated_mode_data",
+    "global_supermode_fields",
+    "global_mode_classification",
+    "global_propagation_constants",
+    "beta_plus",
+    "beta_minus",
+    "delta_beta",
+    "gram_matrix",
+    "projected_beta_matrix",
+    "onsite_beta_a",
+    "onsite_beta_b",
+    "kappa",
+    "detuning",
+    "generalized_rabi_frequency",
+    "isolated_to_onsite_discrepancy",
+    "basis_validity_residual",
+    "localized_basis_transformation",
+    "maximum_transfer",
+    "length_50_50",
+    "length_transfer",
+    "localized_complex_amplitudes",
+    "group_response",
+    "dispersion_bandwidth",
+    "desired_guide_power",
+    "unwanted_guided_power",
+    "leaky_radiative_power",
+    "absorption",
+    "numerical_residual",
+    "convergence_records"
+  ]
+}
+

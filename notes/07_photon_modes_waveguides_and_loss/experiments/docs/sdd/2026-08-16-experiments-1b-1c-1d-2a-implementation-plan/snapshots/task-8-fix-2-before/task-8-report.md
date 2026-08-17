@@ -1,0 +1,668 @@
+# Task 8 implementation report — Experiment 1D
+
+> Fix Round 1 below supersedes the original numerical/unit evidence and the
+> two original limitations at the end of this report.  The earlier sections
+> are retained as an audit trail of the first implementation and review.
+
+## Scope and files
+
+Task 8 implements the triangular-guide and inward-corner workflow without
+publishing production assets or changing the frozen `planned` parameter
+record. The live task files are:
+
+```text
+experiments/ch01_single_waveguide/triangular/__init__.py
+experiments/ch01_single_waveguide/triangular/run_1d.py
+experiments/ch01_single_waveguide/triangular/test_run_1d.py
+```
+
+Recursive discovery required the minimal package marker. The pre-existing
+scaffold inventory guard was changed only to allow those exact three names in
+the triangular source directory. A demonstrated rounded-mesh compatibility
+defect also required the separately snapshotted shared change described below:
+
+```text
+experiments/common/fem_geometry.py
+experiments/common/test_fem_geometry.py
+experiments/test_environment_structure.py
+```
+
+No 1A, 1B, 1C, root note, frozen record, real triangular asset, or other
+shared scientific module was edited.
+
+## Strict RED evidence
+
+The behavioral integration test was written before `run_1d.py`. Recursive
+discovery first proved the package gap:
+
+```text
+python -m unittest discover -s notes/07_photon_modes_waveguides_and_loss -p test_run_1d.py -v
+Ran 0 tests in 0.000s
+NO TESTS RAN
+TASK8_DISCOVERY_RED_EXIT_CODE=5
+```
+
+After adding only `triangular/__init__.py`, the same command reached the test
+and failed for the intended absent implementation:
+
+```text
+ImportError: cannot import name 'run_1d' from
+experiments.ch01_single_waveguide.triangular
+TASK8_IMPORT_RED_EXIT_CODE=1
+```
+
+The marker and behavioral test then made the existing scaffold guard fail on
+the exact new names, establishing the need for its narrow triangular
+allowance:
+
+```text
+test_planned_directories_contain_only_declared_sources_and_remain_planned ... FAIL
+relative paths included __init__.py and test_run_1d.py
+TASK8_SCAFFOLD_RED_EXIT_CODE=1
+```
+
+The first real-FEM run reached the independently rebuilt rounded case and
+exposed the shared MSH compatibility defect rather than a fabricated solver
+result:
+
+```text
+sharp radius 0.00: 882 triangles, area 0.2000000000000000 um^2, OK
+radius 0.02: meshio Gmsh 4.1 reread KeyError(np.int32(1))
+radius 0.05: meshio Gmsh 4.1 reread KeyError(np.int32(1))
+```
+
+Before the compatibility implementation, focused shared regressions failed
+three times: the explicit `gmsh22` argument was absent for both rounded
+radii, and an unknown format could not yet be rejected. After the first
+format fix, a second focused RED caught scikit-fem's lossy fallback warning
+for both radii:
+
+```text
+Unexpected logs found:
+WARNING:skfem.io.meshio:Failure to parse tags from meshio.
+TASK8_GMSH22_TAG_RED_EXIT_CODE=1
+```
+
+The final semantic mutation RED assigned numeric `propagation_loss=0.1` and
+proved the validator still allowed a loss label that the lossless uniform
+eigenproblem cannot support. The focused subtest failed with `ValueError not
+raised` before the validator was tightened.
+
+## Shared rounded-mesh compatibility change
+
+The complete pre-change normalized shared source is at:
+
+```text
+snapshots/task-8-shared-fix-before/fem_geometry.py
+```
+
+It was verified character-for-character and byte-for-byte against the live
+pre-change file. Both SHA-256 values were:
+
+```text
+64C54A65F7773A35DACE3F760FF0DC689AEBEA33977BE2972F4D63A4DAEC9C53
+```
+
+The isolated root cause and evidence are also recorded in
+`task-8-shared-defect.md`. FEMWELL produced valid rounded polygons, positive
+cells, and named physical groups, but meshio's Gmsh 4.1 rereader failed for
+the many rounded boundary entities. The exact same in-memory mesh round-
+tripped as Gmsh 2.2.
+
+The minimal shared change adds a validated `gmsh_file_format` option to
+`build_waveguide_mesh`, with the pre-existing `"gmsh"` default. Only 1D
+requests `"gmsh22"`. For that explicit format, physical tags are reconstructed
+as meshio cell sets before scikit-fem conversion, preserving named `core`,
+`cladding`, and `core___cladding` groups without warnings. Tests prove:
+
+```text
+radius 0.02 and 0.05: nonempty named core/cladding cells and interface boundary
+explicit gmsh22 output header: $MeshFormat / 2.2
+default output header:          $MeshFormat / 4.1
+unknown format: rejected before FEMWELL meshing
+
+Ran 3 tests in 0.557s
+OK
+TASK8_SHARED_FINAL_GREEN_EXIT_CODE=0
+```
+
+The final shared source hash is:
+
+```text
+fem_geometry.py  3B5137F709DB23C436AE36B22CC72A94B181CF490044AD55E5F93C5870733F34
+```
+
+## Implemented scientific workflow
+
+The driver preflights all external quantities before temporary work. The
+three count controls require exact built-in integers at frozen values 1, 6,
+and 9. Geometry vertices and the two recorded angles must be consistent with
+base and height; changed supported base/height sweep records regenerate those
+derived quantities. Nonuniform cladding, dispersion, absorption, nonzero PML,
+and a changed residual tolerance are rejected explicitly.
+
+The nominal sharp core uses exact vertices
+`[[-0.4,-0.25],[0.4,-0.25],[0,0.25]] um`, area `0.200 um^2`, apex
+`77.3196 deg`, sidewall/base `51.3402 deg`, and orientation/radius zero. The
+result records the 1C rectangle area `0.198 um^2`, a
+`1.010101010101011%` relative difference, and states that this is a near-area
+shape comparison rather than equal geometry or direct CORNERSTONE
+fabricability.
+
+Every real solve retains all positive-power bound modes for the Gaussian
+projection and probability ledger. The principal quasi-TE branch is tracked
+separately. Cross-mesh tracking L2-projects the complete complex E/H pair to a
+physically common basis and then applies the shared vector power-overlap
+assignment. The numerical overlap itself must be at least `0.80`; a forged
+`accepted=True` assignment at `0.79` is rejected before publication and
+leaves a prior valid inventory byte-identical.
+
+Base, height, orientation, and corner cases rebuild geometry, mesh, and
+modes. Source offset and the reduced one-carrier spectral response reuse the
+accepted basis. The reduced profile performs all three required corner cases
+instead of omitting one to satisfy a generic two-point reduction. It records
+rounded realized area, mesh/material counts, complex and signed corner
+fields, corner maxima, and tracking separately from integrated modal
+quantities. Its status is `not_claimed` for pointwise corner convergence and
+its limitation explicitly calls all corner maxima mesh-dependent.
+
+The production policy is implemented but was not executed or published:
+
+```text
+relative frequencies  [-5,-3.75,-2.5,-1.25,0,1.25,2.5,3.75,5]e-4 * omega_0
+base widths           [0.70,0.80,0.90] um
+heights               [0.40,0.50,0.60] um
+orientations          [-10,0,10] deg
+source x offsets      [-0.25,0,0.25] um
+corner radii          [0,0.02,0.05] um
+mesh scales           [1.50,1.00,0.75]
+domain scales         [0.80,1.00,1.25]
+accepted arrays       mesh 0.75, nominal domain 1.00
+enlargement gate      domain 1.25
+order check           order 2 versus order 1 at mesh/domain 1.00/1.00
+```
+
+## Final real-FEM evidence
+
+The final isolated test-profile run used 14 real builds and 14 real mode
+solves:
+
+```text
+accepted basis                         1
+mesh convergence                       2
+domain convergence                     2
+base/height/orientation (2 each)        6
+independent corner radii 0/.02/.05      3
+source offset and one carrier           0 additional solves
+total                                  14
+```
+
+The accepted sharp mesh used the explicit test resolution scale 2.0 and
+domain scale 0.8:
+
+```text
+triangle count                  882
+core material cells             216
+cladding material cells         666
+requested bulk size             0.16 um
+applied corner/interface size   0.05 um
+cladding maximum                0.40 um
+domain bounds                   [-1.6,-1.6,1.6,1.6] um
+```
+
+Two positive-power bound modes were retained:
+
+```text
+role                 principal_quasi_te       retained_bound_mode
+polarization         TE                       TM
+mode index           0                        1
+n_eff                1.5052339305504951       1.4884517433578595
+power (W)            0.9999999999999999       1.0000000000000002
+power error          1.1102230246251565e-16   2.220446049250313e-16
+residual             1.3972679884984135e-14   1.4282898025170350e-14
+TE fraction          0.9861403010355697       0.013450306695656044
+effective area       1.271593691928495        1.5375685637242875 um^2
+core confinement     0.40739839966823954      0.3167720625726365
+```
+
+The phase-reference integrals were respectively
+`3.501582786305251 + 4.2882e-16j` and `3.003603730378331 + 0j`, demonstrating
+the deterministic positive-real phase convention. Baseline source
+amplitudes were `0.9393826206989014 + 1.1504e-16j` and
+`-0.001815774028541983 + 0j`. The complete retained-bound ledger was:
+
+```text
+guided probability                    0.8824430051064589
+radiation_or_unrepresented_probability 0.1175569948935411
+numerical closure error                0.0
+```
+
+The latter is explicitly an unrepresented source channel, not propagation
+loss; any `propagation_loss` member is rejected regardless of its value.
+
+Rounded geometry and corner-field evidence:
+
+```text
+radius  area (um^2)          triangles  core/clad cells  overlap             |E| max             signed Ex           signed Sz
+0.00    0.2000000000000000   882        216/666          1.0                 15.281902930867105   7.652496773497721   0.23333817556602002
+0.02    0.19909011904469595  1354       311/1043         0.9970498629446325  15.128824198058663   7.3237509836213235  0.2242685490920058
+0.05    0.19431324402934963  1586       432/1154         0.9966146033071612  16.25326908639053    8.887984146805715   0.29183115830925715
+```
+
+The full device-sweep minimum tracked overlap was
+`0.9809977027631139`. All numerical gates passed:
+
+```text
+mesh n_eff drift            1.1154197918661346e-4 < 1e-3
+domain n_eff drift          1.1193627735428535e-4 < 1e-3
+maximum power error         4.440892098500626e-16 < 1e-6
+maximum eigenpair residual  1.549552287839071e-13 < 1e-8
+minimum tracked overlap     0.9809977027631139 >= 0.80
+probability closure error   0.0 < 1e-3
+```
+
+## Exact isolated artifact inventory
+
+Every file was nonempty and reopened by the common real-format validator:
+
+```text
+1d_geometry.png                  31,287 bytes
+1d_mode_components.png          133,472 bytes
+1d_intensity_poynting.png        43,089 bytes
+1d_photon_projection.png         52,273 bytes
+1d_corner_parameter_sweeps.png   58,373 bytes
+1d_convergence.png               40,417 bytes
+1d_results.json                  24,434 bytes
+1d_fields.npz                   282,646 bytes
+1d_mesh.msh                      35,065 bytes
+```
+
+The NPZ stores real/imaginary pairs for every field and response array. The
+mode arrays include signed positive and negative E/H values. Every PNG has
+Experiment 1D description metadata. The MSH 2.2 file reopens with named core,
+cladding, and interface groups.
+
+## Final verification
+
+Fresh focused real-FEM verification:
+
+```text
+Ran 9 tests in 12.425s
+OK
+TASK8_FINAL_FOCUSED_EXIT_CODE=0
+```
+
+Fresh canonical Notes 7 discovery, including the three new shared geometry
+regressions:
+
+```text
+Ran 131 tests in 26.726s
+OK
+TASK8_FINAL_CANONICAL_EXIT_CODE=0
+```
+
+Fresh compilation of the two 1D sources and the two changed shared geometry
+sources:
+
+```text
+TASK8_FINAL_PYCOMPILE_EXIT_CODE=0
+```
+
+The narrow scaffold guard passed independently. The evidence temporary
+directory was deleted successfully, and a final scan found zero `task8-*`,
+`.work-1d-*`, `.staging-*`, or `.backup-*` directories.
+
+## Preservation evidence
+
+Protected hashes remained unchanged from the pre-task checkpoint:
+
+```text
+notes.md
+55C532404461896E13FC202C9C6D49FDC2088944A84517A27A41BF87396F5440
+
+notes_experiment.md
+AE7AE01976796090F7029B513F3373A8FF188F8A447E5FDC37F38571A4C7FCA1
+
+generate_1a_figures.py
+7AD7F0C62425BE133F086074B215A7EF4807BE89C45999E3C0C0243ED4606E50
+
+1a_results.json
+C6E8CEC5470CCA3719A01EDFCE9B9FF77550492474712B66D35D94D8814989F6
+
+triangular/baseline_parameters.json
+6BA5DC428CE6B50DF6BE6B2DB3E2FDE97A1BBED4C80251C847E6AA8AFD67448D
+
+triangular source README.md
+38284409F6AF45F4C6446D945FBD144387D5305CAA1A3DC555C1840976FFD1A2
+
+real triangular asset README.md
+CCA356A8604E3B6FABD49368EE2965475FDD0D9972E6411484E7D5B0AB956210
+```
+
+The frozen record still says `planned`, and the real triangular asset
+inventory remains exactly `README.md` (178 bytes). No production calculation
+or accepted asset was generated.
+
+## Self-review and deferred limitations
+
+The implementation covers exact geometry metadata, all-bound projection,
+separate principal quasi-TE tracking, orthogonal bound-channel retention,
+full complex/signed fields, exact grids and policies, all three independently
+meshed corner radii, numerical overlap rejection, rollback preservation,
+count-type preflight, unsupported-model rejection, loss terminology, exact
+inventory, and protected-state preservation.
+
+Two limitations remain explicit rather than silently converted into stronger
+claims:
+
+1. The shared mesher exposes one applied per-core resolution. Experiment 1D
+   therefore applies the finer corner/interface value and records the bulk
+   value as `requested_bulk_mesh_size_um`; it does not claim an independently
+   realized bulk mesh control.
+2. Cross-mesh E/H projection is used for the numerical overlap gate, but a
+   separate projection-quality diagnostic is not serialized. The physical
+   vector overlap itself is still required to be at least `0.80`.
+
+Neither limitation changes a production acceptance claim because Task 8 ran
+only the reduced real-solver test profile and published nothing.
+
+## Fix Round 1 — independent-review findings
+
+The independent review returned `CHANGES REQUIRED`, with no Critical
+findings, five Important findings, and two Minor findings.  Before any fix,
+exact normalized snapshots of every planned production, test, report, and
+shared file were created with `apply_patch` under:
+
+```text
+snapshots/task-8-fix-1-before/run_1d.py
+snapshots/task-8-fix-1-before/test_run_1d.py
+snapshots/task-8-fix-1-before/task-8-report.md
+snapshots/task-8-fix-1-before/modal_analysis.py
+snapshots/task-8-fix-1-before/test_modal_analysis.py
+snapshots/task-8-fix-1-before/fem_geometry.py
+snapshots/task-8-fix-1-before/test_fem_geometry.py
+```
+
+Every normalized snapshot was independently compared equal to its live
+pre-fix source.  Pre-fix SHA-256 values were:
+
+```text
+run_1d.py             C6F0949431C542259683760BDC643E650E12B3DA1BDCF439605BF2A1281C08C9
+test_run_1d.py        F8D6B9976FD6C0C7697536796F2BAE141982C0ED956DBA4B15A386DC4641DCCB
+task-8-report.md      4472037C4490EB6B1E7A79FAAEF6A5E4F0761C82467D09DBD1EA5D83C28F8CAB
+modal_analysis.py     2DB0FECACFA6414DB00054C36B40364D8B74B7751DC49B87A2065D99242ACDCD
+test_modal_analysis.py EDEF05B3F16D7CE18E50BF138BD0438C1668985231E0AA4F1887B0D068DCA3DB
+fem_geometry.py       3B5137F709DB23C436AE36B22CC72A94B181CF490044AD55E5F93C5870733F34
+test_fem_geometry.py  08E6B4B13C0CB9178E443DAC4F027BDB1A33D3C66DDB348104D847CF6D828F63
+```
+
+### Authentic RED evidence for all five Important findings
+
+Tests were written before each production fix and run against the snapshotted
+implementation.
+
+1. Modal-unit/Poynting RED:
+
+   ```text
+   python -m unittest experiments.common.test_modal_analysis.ModalAnalysisRealModeTest.test_classification_and_real_field_diagnostics_preserve_physical_bounds_and_sign -v
+   ImportError: cannot import name 'FEMWELL_FIELD_TO_SI'
+   TASK8_FIX1_FIELD_UNITS_SHARED_RED_EXIT_CODE=1
+   ```
+
+2. Common-basis projection-quality RED:
+
+   ```text
+   python -m unittest experiments.ch01_single_waveguide.triangular.test_run_1d.Run1DTest.test_point_seven_nine_projection_retained_power_is_rejected_before_publication -v
+   AttributeError: run_1d has no attribute '_common_basis_self_power'
+   TASK8_FIX1_PROJECTION_QUALITY_RED_EXIT_CODE=1
+   ```
+
+3. Separate mesh-control RED:
+
+   ```text
+   python -m unittest experiments.common.test_fem_geometry.MeshBuildTest.test_bulk_and_interface_controls_have_distinct_observed_mesh_statistics -v
+   TypeError: build_waveguide_mesh() got an unexpected keyword argument 'interface_resolutions_um'
+   TASK8_FIX1_SEPARATE_MESH_RED_EXIT_CODE=1
+   ```
+
+4. Strict-preflight RED:
+
+   ```text
+   python -m unittest \
+     experiments.ch01_single_waveguide.triangular.test_run_1d.Run1DTest.test_complete_frozen_external_contract_is_rejected_before_any_work \
+     experiments.ch01_single_waveguide.triangular.test_run_1d.Run1DTest.test_build_api_order_requires_an_exact_integer_before_meshing -v
+   FAILED (failures=60); mutations reached TemporaryDirectory or meshing
+   TASK8_FIX1_PREFLIGHT_RED_EXIT_CODE=1
+   ```
+
+5. Carrier-reuse RED:
+
+   ```text
+   python -m unittest experiments.ch01_single_waveguide.triangular.test_run_1d.SpectralExecutionTest.test_production_carrier_reuses_accepted_basis_and_only_eight_offsets_rebuild -v
+   AttributeError: run_1d has no attribute '_execute_production_spectrum'
+   TASK8_FIX1_CARRIER_REUSE_RED_EXIT_CODE=1
+   ```
+
+### Important 1 — explicit modal-field units and power convention
+
+The shared convention is now explicit:
+
+```text
+SI_FIELD_TO_FEMWELL = 1e-6 / sqrt(2)
+FEMWELL_FIELD_TO_SI = sqrt(2) * 1e6
+```
+
+FEMWELL's vector product omits the time-average factor one half and integrates
+over square-micrometre coordinates.  Therefore `longitudinal_poynting` no
+longer applies an erroneous additional factor `0.5`; its cross-section
+integral now equals `mode.power_w`.  A real solved 1 W mode gave integrated
+longitudinal power `1.0000000000000002 W` (principal) and `1.0 W` (retained
+TM).  The shared regression also proves the conversion constants are exact
+inverses and that the integrated signed Poynting is one watt.
+
+All serialized and plotted 1D modal/corner E and H fields are converted by
+`FEMWELL_FIELD_TO_SI`: E is `V/m`, H is `A/m`, and electric intensity is
+`(V/m)^2`.  Analytic source E/H arrays already use SI and the NPZ now stores
+`source_Ex`, `source_Ey`, `source_Hx`, and `source_Hy`, so source and modal
+arrays have one consistent unit system.  The focused real artifact regression
+observed modal E above `1e6 V/m`, H above `1e3 A/m`, and corner maxima between
+`2.1197502665e7` and `2.2921862228e7 V/m`.
+
+### Important 2 — normalized common-basis tracking and retained power
+
+Cross-mesh E/H projections are now measured with the full vector self-product.
+Every self-product must be finite, positive, and real within tolerance.
+Common-basis copies are normalized by the square root of that measured power
+before `track_modes`; the returned mode remains the original physical mode,
+not the normalized projection copy.  Reference and assigned retained powers
+must independently be at least `0.80` before publication.
+
+Projection quality is serialized separately from normalized overlap.  The
+radius `.05 um` case recorded:
+
+```text
+reference_retained_power    1.0000000000000004
+assigned_retained_power     0.9861655836692949
+normalized_reference_power 0.9999999999999998
+normalized_assigned_power  0.9999999999999998
+normalized overlap          0.9997835141374293
+threshold/passed            0.80 / true
+```
+
+The mutation regression forces retained power `0.79`; it raises
+`ConvergenceError` containing `projection_retained_power` before publication.
+
+### Important 3 — independent bulk and interface/corner mesh controls
+
+The shared mesher has a new explicit optional `interface_resolutions_um`
+mapping.  The default remains absent, preserves all existing callers, and
+continues to write Gmsh 4.1.  Only Experiment 1D opts into both the separate
+interface control and `gmsh22` compatibility.
+
+For the opt-in path, FEMWELL/Gmsh first creates a real material mesh using the
+bulk core sizes.  Interface-adjacent real FEM triangles are then locally
+refined until every core/cladding interface edge is at most `1.10` times its
+independent target.  Material cells and interface facets are geometrically
+reclassified after refinement, and the final MSH contains explicit physical
+tags.  Observed statistics use triangle maximum-edge lengths for core bulk
+and distant cladding and facet lengths for the interface.  If a very coarse
+test mesh has no cell three target widths from the interface, only the
+statistics zone falls back to the deepest interior quartile; mesh generation
+and local refinement are unchanged.
+
+The focused real regression held interface target `.025 um` and cladding
+target `.40 um` while changing bulk `.08 -> .16 um`:
+
+```text
+bulk request       .08                  .16
+triangles          1440                 1330
+core-bulk median   .07457324195748306   .10454088025966846 um
+interface median   .02000976324197764   .02000976324197764 um
+interface maximum  .020009763241977684  .02000976324197767 um
+```
+
+Thus the bulk control observably changes the bulk mesh and triangle inventory
+while the interface resolution remains fixed.  The disposable 1D test run
+recorded `748` triangles, `194` core cells, `554` cladding cells, bulk request
+`.16 um`, interface request `.05 um`, observed interface maximum
+`.04001952648395533 um`, and all three nonempty observed-statistics families.
+
+### Important 4 — strict external contract preflight
+
+Before any temporary directory, builder, solver, or output action, the driver
+now verifies the exact frozen title, `planned` status, FEMWELL solver/version
+mapping, every quantity unit and `selection_status`, requested outputs, and
+all external scientific values.  Counts require exact built-in integers;
+booleans and floats are rejected.  The spectral bandwidth must be positive
+and finite, and the finite complex Jones vector must have nonzero norm.
+Existing detailed unsupported-physics errors still run before the exact
+record comparison, preserving the established apex, sidewall, vertex,
+dispersion, absorption, uniform-cladding, PML, and tolerance diagnostics.
+
+The complete mutation regression covers solver/status/title, every unit, a
+selection status, zero bandwidth/Jones vector, every geometry/source/material
+value, both independent core mesh controls, cladding/domain controls, and the
+eigenvalue search center.  Each case proves temporary work, case building,
+mode solving, and output inventory are untouched.  The direct API also rejects
+`True`, `False`, `1.0`, and `2.0` as FEM orders before meshing.
+
+### Important 5 — accepted carrier reuse
+
+The production spectral scheduler recognizes the exact zero relative offset
+and reuses the accepted principal beta and accepted source projection.  Only
+indices `0,1,2,3,5,6,7,8` rebuild, with exact tokens `spectral-{index}`.  Each
+sample serializes `solve_token` and `basis_policy`; the production policy has
+one `accepted_modal_basis_reused` carrier and eight
+`mesh_and_modes_rebuilt` off-carrier cases.  The reduced real test record
+observed `rebuilt_case_count=0`, `solve_tokens=["accepted"]`, and
+`basis_policies=["accepted_modal_basis_reused"]`.  A callback-count regression
+proves the production scheduler makes exactly eight off-carrier calls.
+
+### Fix Round 1 GREEN verification
+
+Shared modal-unit GREEN:
+
+```text
+Ran 1 test in 0.246s
+OK
+TASK8_FIX1_FIELD_UNITS_SHARED_GREEN_EXIT_CODE=0
+```
+
+Focused shared modal and geometry suites:
+
+```text
+python -m unittest experiments.common.test_modal_analysis experiments.common.test_fem_geometry -v
+Ran 24 tests in 1.236s
+OK
+TASK8_FIX1_SHARED_GREEN_EXIT_CODE=0
+```
+
+Focused real 1D suite:
+
+```text
+python -m unittest experiments.ch01_single_waveguide.triangular.test_run_1d -v
+Ran 13 tests in 10.601s
+OK
+TASK8_FIX1_1D_GREEN_EXIT_CODE=0
+```
+
+Canonical Notes 7 discovery:
+
+```text
+python -m unittest discover -s notes/07_photon_modes_waveguides_and_loss -p test*.py -v
+Ran 136 tests in 25.767s
+OK
+TASK8_FIX1_CANONICAL_GREEN_EXIT_CODE=0
+```
+
+The final combined focused rerun after self-review covered all shared and 1D
+fixes together:
+
+```text
+Ran 37 tests in 11.787s
+OK
+TASK8_FIX1_FINAL_COMBINED_FOCUSED_EXIT_CODE=0
+```
+
+Compilation of all six changed Python production/test sources:
+
+```text
+python -m py_compile experiments/common/modal_analysis.py \
+  experiments/common/fem_geometry.py \
+  experiments/ch01_single_waveguide/triangular/run_1d.py \
+  experiments/common/test_modal_analysis.py \
+  experiments/common/test_fem_geometry.py \
+  experiments/ch01_single_waveguide/triangular/test_run_1d.py
+TASK8_FIX1_PYCOMPILE_EXIT_CODE=0
+```
+
+The disposable full result contained the exact nine required nonempty and
+reopenable files; it was removed immediately after evidence capture, and
+`TEMP_EXISTS_AFTER_CLEANUP=False`.  A final scan found no `task8-*`,
+`.work-1d-*`, `.staging-*`, or `.backup-*` work directories.
+
+Current changed-source SHA-256 values before this report's final hash are:
+
+```text
+run_1d.py              62918CC15505CD49C9FAA63067670929BCC52282DC51D582446E7A789B380C42
+test_run_1d.py         A3F021E6B3A41C0A53181B275395E0007CE1C9C107BB88FEBF54BAA6DB72DF39
+modal_analysis.py      FCD97A0CE7B41D4F07C6F90863E53D0CF3514B578D7D4B8830E2CA7AFD9CAFFA
+test_modal_analysis.py 37EBF919D9B5455BE796EA87DB5906357FA8AFD07C793D0D13B356E8B689910B
+fem_geometry.py        BB5B34E93ED43088E10C12A7E88E181BCF025BDC21523B090AC2CAE43173ED39
+test_fem_geometry.py   D4AABB75D809797EFC0A6CA618C430BEC15EB69B017E6FDB2958D59573FD6D08
+```
+
+Shared scientific changes are therefore independently auditable against the
+snapshots and hashes above.  Canonical discovery also verifies compatibility
+with the existing 1B, corrected 1C, and all common-module callers.
+
+### Fix Round 1 preservation evidence
+
+Protected hashes remain unchanged:
+
+```text
+notes.md                         55C532404461896E13FC202C9C6D49FDC2088944A84517A27A41BF87396F5440
+notes_experiment.md              AE7AE01976796090F7029B513F3373A8FF188F8A447E5FDC37F38571A4C7FCA1
+generate_1a_figures.py           7AD7F0C62425BE133F086074B215A7EF4807BE89C45999E3C0C0243ED4606E50
+1a_results.json                  C6E8CEC5470CCA3719A01EDFCE9B9FF77550492474712B66D35D94D8814989F6
+triangular/baseline_parameters.json 6BA5DC428CE6B50DF6BE6B2DB3E2FDE97A1BBED4C80251C847E6AA8AFD67448D
+triangular source README.md      38284409F6AF45F4C6446D945FBD144387D5305CAA1A3DC555C1840976FFD1A2
+real triangular asset README.md  CCA356A8604E3B6FABD49368EE2965475FDD0D9972E6411484E7D5B0AB956210
+```
+
+The frozen 1D record is still `planned`; the real triangular asset inventory
+is exactly `README.md` at 178 bytes.  No production calculation or real asset
+was published.
+
+### Deferred Minor findings — intentionally not fixed in this round
+
+The two independent-review Minor findings are preserved verbatim for the
+later ledger and were not changed by any Important fix:
+
+1. `validate_1d_result_semantics` rejects only exact corner status `converged` and only a source-level `propagation_loss` key; tighter status vocabulary/global loss-label scan would better enforce semantics.
+2. final MSH artifact validation reopens cells but does not directly assert named `core`, `cladding`, `core___cladding` physical tags; add artifact-level regression later.
+
+No Important change required altering either behavior.  In particular, the
+shared mesher continues to construct named materials/interfaces for the real
+solve, but this round deliberately did not add the deferred final-artifact
+physical-tag assertion to the inventory validator.

@@ -1,0 +1,215 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/task-8-report.md experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+index 1943df5..d796960 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/task-8-report.md
++++ experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+@@ -1246,8 +1246,210 @@ py_compile run_1d.py test_run_1d.py: exit 0
+ TASK8_STATUS_CONTRACT_FINAL_PYCOMPILE_EXIT_CODE=0
+ temporary residue count: 0
+ baseline status: implemented
+ baseline SHA-256: 7AB5802AAB680764BE5775BBD648F8C244CF62B41E49334FADCFE961109F4014
+ ```
+ 
+ The final production and test hashes remain exactly those reviewed above.  The
+ three Task 8 files are now released for independent controller verification.
++
++## Task 11 review correction — 1D convergence publication
++
++The formal Task 11 review returned `REQUEST CHANGES` with no Critical finding
++and two Important publication findings.  This section addresses only the 1D
++part of Important 2: the accepted `1d_convergence.png` caption claimed mesh,
++domain, and order evidence, while `_write_figures` passed only mesh and domain
++drift to the common convergence plotter.  The separate 1C field-unit and
++1C/2A convergence findings were routed to other owners and are outside this
++Task 8 correction.  The Task 10 report/manifests, `final-verification.md`,
++`progress.md`, shared accepted test, 1C, and 2A were not edited here.
++
++### Exact pre-edit boundary
++
++Before editing, exact normalized text snapshots were created with
++`apply_patch` and proved equal to their live sources under:
++
++```text
++snapshots/task-11-1d-convergence-before/run_1d.py
++snapshots/task-11-1d-convergence-before/test_run_1d.py
++snapshots/task-11-1d-convergence-before/source-README.md
++snapshots/task-11-1d-convergence-before/task-8-report.md
++snapshots/task-11-1d-convergence-before/manifest.md
++```
++
++The manifest records the complete ten-file accepted 1D inventory by byte size
++and SHA-256 because `apply_patch` is text-only for the binary publication.  The
++pre-edit hashes were:
++
++```text
++run_1d.py                 2BC1B259203C25E9855327DF76B48ED9C470167BBA411507A6A2B9283AE1E79D
++test_run_1d.py            BEA8C7EBB54C3ED423B94204344742F358FABB8AD8F320395819F9F8F6BFF54B
++source README.md          9AEB88ECAFCCC6B6633611B539921CC9C421A5CEF46C59337F88275AEC33F9B8
++task-8-report.md          C4C57B8A3B95950B2593BAE390CF6DA767ABA024FB0B0A71E5BB52F275292541
++baseline_parameters.json  7AB5802AAB680764BE5775BBD648F8C244CF62B41E49334FADCFE961109F4014
++old 1d_convergence.png     DD12DEB4C544442A59814E19FE14A8875146505AEE40C6376CD6CDA23F886B75
++```
++
++The baseline status was and remains `implemented`.
++
++### Strict RED evidence
++
++Two behavioral tests were written before the production fix.  The argument
++test invokes the real 1D figure assembler with a hand-derived production-shape
++fixture and inspects the boundary passed to the plotter.  The content test
++uses the real common plotter, reopens its PNG with Pillow, and checks the
++publication description.  Other plot families alone are patched because they
++are unrelated to this figure and would require full field geometry.
++
++```text
++ConvergencePublicationTest
++argument failure: actual levels ('level 0', 'level 1', 'level 2'); no order series
++content failure: generic caption omitted 'order n_eff drift (dimensionless)'
++                 and the strict 1e-3 threshold
++Ran 2 tests in 0.117s
++FAILED (failures=2)
++TASK11_1D_CONVERGENCE_RED_EXIT_CODE=1
++```
++
++The failures reproduce the review defect rather than checking source text.
++They prove that the generic title could not substitute for an order curve,
++dimensionless units, or an explicit gate.
++
++### Minimal plot-only correction
++
++The figure now plots the actual accepted gate comparisons as two-point series:
++
++```text
++comparison case -> family reference
++mesh   medium order-1 -> fine order-1
++domain nominal        -> enlarged 1.25 domain
++order  order-1        -> order-2 at matching medium/nominal discretization
++```
++
++Each curve is the absolute `n_eff` difference to its family reference, so its
++second point is exactly zero.  This uses the common plotter's real shared
++abscissa without padding, inventing a third order case, or repeating a scalar
++across unrelated levels.  The three legend labels are concise and explicit:
++`mesh Δn_eff [1]`, `domain Δn_eff [1]`, and `order Δn_eff [1]`; `[1]` is the
++standard dimensionless unit.  Every curve receives the same existing strict
++`1e-3` threshold.  The production caption spells out dimensionless mesh,
++domain, and order `n_eff` drift and the gate.  The test profile has no order-2
++solve and therefore honestly labels that spot check as not run rather than
++plotting fictitious evidence.
++
++The first GREEN used longer equivalent legend labels.  Actual image viewing
++then exposed crowding at the legend's right edge, so a second strict TDD cycle
++required the concise `[1]` labels:
++
++```text
++label RED: 1/2 failed because production still supplied the long labels
++label GREEN: 2/2 passed in 0.139s
++```
++
++The source README now says that the accepted convergence figure contains the
++dimensionless final mesh/domain/order `n_eff` drifts and their common `1e-3`
++gate.  No Maxwell solve, modal choice, source, units, convergence decision,
++threshold, projection, spectrum, sweep, corner limitation, or loss claim was
++changed.
++
++### Transactional 1D-only publication and visual verification
++
++The exact documented production driver was run only against the 1D asset
++directory.  It completed through the existing staged validator and atomic
++publisher.  A first successful transaction was visually inspected; after the
++legend-crowding RED/GREEN above, a final successful transaction published the
++concise figure.  No 1C or 2A production command was run by this task.
++
++Fresh independent reopening after the final transaction found:
++
++```text
++result status                 accepted
++input parameter status        implemented
++asset inventory               exactly 10 files, including README
++asset subdirectories          0
++PNG                           RGBA, 1292 x 688, nonconstant, decoded
++PNG Description               final mesh/domain/order n_eff drift (dimensionless); strict threshold 1e-3
++NPZ                           48 arrays, allow_pickle=False
++MSH                           2,369 points; nonempty cells
++MSH physical groups           cladding, core, core___cladding
++temporary/staging residue     0
++```
++
++The final PNG was opened with the image viewer.  Its three colored curves and
++three concise legend entries are fully visible, the order curve is the largest
++accepted drift at about `4.38e-4`, all accepted comparison points lie below the
++clearly drawn `1e-3` line, axes and labels are unclipped, and no panel is blank.
++
++Final accepted 1D hashes and sizes are:
++
++```text
++1d_convergence.png              67,258  EA6BFD1B35F6F5E3A628518FED323AB3C05D99255D02B55719FC82FC83931FD9
++1d_corner_parameter_sweeps.png  90,058  5C365D7B497AF429069A96D4EA4236EFF2D91170E354909F87E9EACC4086FF43
++1d_fields.npz                1,276,358  75A1D5EA72F67B1371AF98D78D2F5570F0CB4CA037EA687D503173C2785455B8
++1d_geometry.png                 33,545  58EE65BDA5C8651E8E958286A5D6D284BD599C36D41259D78917CF0C48E3A2EA
++1d_intensity_poynting.png       51,467  FBC73C589EAD63A7E210465B852108720E8D9304B87E2D206692012863A6C8B2
++1d_mesh.msh                    180,483  11B2000F09C4A78C07E427B768D9E0A9CC60A9D834291695F90B2430D7946A4E
++1d_mode_components.png         143,805  88A46CB0D5584178477025D8B2427BC2107F852D165A1971D51DFB2B434A5539
++1d_photon_projection.png        52,719  9235DB123D4E050741F3CA5DC1EA0F2E4D38973264AC4B80373D737CCEB6FCCF
++1d_results.json                 44,393  F0B9F0F6B6B54A87DFFF1002929CBAD1BFEAAC48E6140421852EF7B0C11E2C01
++README.md                          178  CCA356A8604E3B6FABD49368EE2965475FDD0D9972E6411484E7D5B0AB956210
++```
++
++The regenerated NPZ/JSON/other rendered hashes reflect a real accepted
++production rerun, including fresh archive metadata and machine-roundoff FEM
++diagnostics; they were not copied or mocked.  The scientific invariants remain
++the accepted result:
++
++| Quantity | Task 11 accepted value before | Regenerated value |
++| --- | ---: | ---: |
++| principal TE `n_eff` | `1.5055011144291677` | `1.5055011144291677` |
++| retained TM `n_eff` | `1.4885914803534228` | `1.4885914803534228` |
++| principal `beta` (rad/um) | `6.10280160137022` | `6.10280160137022` |
++| guided probability | `0.8833489798980676` | `0.8833489798980672` |
++| mesh drift | `2.070075058349108e-4` | `2.0700750583468874e-4` |
++| domain drift | `3.909110936795024e-5` | `3.909110936861637e-5` |
++| order drift | `4.379441249200422e-4` | `4.3794412491870993e-4` |
++| minimum tracking | `0.9849167982351068` | `0.9849167982351072` |
++| closure error | `0` | `0` |
++
++All differences not exactly zero are at floating-point roundoff scale; all
++seven gates remain passed.  The three realized corner areas remain exactly
++`[0.2, 0.19909011904469595, 0.19431324402934963] um^2`, and pointwise corner
++convergence remains explicitly `not_claimed`.
++
++### Focused verification and parallel-transition boundary
++
++```text
++ConvergencePublicationTest: Ran 2 tests in 0.139s, OK
++full Task 8 / 1D focused:    Ran 21 tests in 23.084s, OK
++shared plot/artifact tests:  Ran 23 tests in 1.463s, OK
++accepted science + README:   Ran 2 tests in 0.166s, OK
++environment structure:       Ran 14 tests in 0.021s, OK
++```
++
++The full shared accepted module was also run.  Its scientific and README tests
++passed, while its exact-format method retained two known parallel-transition
++failures for 1C and 1D: regenerated accepted JSON truthfully records the
++current `implemented` baseline file hash (`7AB580...` for 1D), but the
++prohibited shared test still expects the pre-transition `planned` file hash
++(`6BA5DC...` for 1D).  This is a controller-owned shared-test transition and
++was not hidden by editing `test_accepted_experiments.py`.  Per instruction, no
++full canonical run was started while 1C and 2A corrections were in flight.
++
++Protected root/1A hashes remain exact:
++
++```text
++notes.md                         55C532404461896E13FC202C9C6D49FDC2088944A84517A27A41BF87396F5440
++generate_1a_figures.py           7AD7F0C62425BE133F086074B215A7EF4807BE89C45999E3C0C0243ED4606E50
++accepted 1a_results.json         C6E8CEC5470CCA3719A01EDFCE9B9FF77550492474712B66D35D94D8814989F6
++1D baseline_parameters.json     7AB5802AAB680764BE5775BBD648F8C244CF62B41E49334FADCFE961109F4014
++```
++
++Fresh recursive audits found no `.work-*`, `.staging-*`, `.backup-*`, or
++Task-11 1D test residue, and no PNG/NPZ/MSH/result JSON in the 1D source tree.
++Current changed source hashes before this report's final hash are:
++
++```text
++run_1d.py       34B7778FABAAAD6EE025DDDCD0E1133C45B73C71B5C0B568CD533ECA70879AC2
++test_run_1d.py  8EA2AEDDA8246B0AD429DC892CEE2DB937F5A1EB1EE04C050C9DE6CF0A9F10C7
++source README   549303606CF026248385226D15D5403462531D8D342AB2E974D9E6FDDF2A3F69
++```

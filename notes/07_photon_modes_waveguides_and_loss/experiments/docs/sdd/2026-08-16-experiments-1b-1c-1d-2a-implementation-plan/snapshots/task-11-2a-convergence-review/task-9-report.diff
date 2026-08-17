@@ -1,0 +1,256 @@
+diff --git "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\task-9-report.md" "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\task-9-report.md"
+index 6be8f6d..8410e11 100644
+--- "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\task-9-report.md"	
++++ "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\task-9-report.md"	
+@@ -1020,40 +1020,251 @@ Fresh `py_compile` of `run_2a.py` and `test_run_2a.py` exited 0.
+ ### Independent review and production preservation
+ 
+ After the type-exact fix, the independent reviewer returned:
+ 
+ ```text
+ APPROVED — no remaining Critical, Important, or Minor findings.
+ ```
+ 
+ The reviewer independently verified the previously accepted integer/Boolean
+ probes now reject, frozen-contract tests passed 4/4 in `0.549s`, the real direct
+ CLI passed, the full focused suite passed, snapshot hashes remained intact,
+ and the diff is limited to status-only normalization/type-exact comparison and
+ its regressions.
+ 
+ Task 9 did not republish production, change lifecycle status, edit shared
+ modules, or alter production assets. The implemented baseline remained:
+ 
+ ```text
+ baseline_parameters.json
+ 553AC3F3EDD16A5521BD444B361CCA6CEED46878184F5BC730E010E437A48CFF
+ ```
+ 
+ The production asset hashes and timestamps remained unchanged throughout this
+ fix:
+ 
+ ```text
+ 2a_convergence.png              BAFF34982E0FFD22BD174B742B086265AF4F0C7061942C95E2B0CAA4F7851359
+ 2a_fields.npz                   6C166B4F217A4AB588AF79B8CB061F75ADE8BC109289882A3D44C8FC768CF2B1
+ 2a_gap_wavelength_sweeps.png    92230D2306EB1DFD9D93605E4A05A79D0F0E478E4CCDF6425A9307D131FD196C
+ 2a_geometry.png                 153D0913384A363687EC8DE67D1D73B7C7D092FC16843DEC33670A96E5902EF7
+ 2a_global_supermodes.png        BAAC39FFE8FF27EEAC7E916BA96A27E9DC8EBCE55325AB0DA92ABF2AB0AF7989
+ 2a_localized_basis.png          3904AC05657EF394780121F2EF60F5AF2FEC587BCAA0FA18B4FD0EC079D94866
+ 2a_mesh.msh                     FA1B1608F79EDDB4FC65165B8816FB783D2EE4616776506BB540043BE6EF8699
+ 2a_results.json                 E0C169E6EFBC79BBC8BEEFB735400CC32E6A4CDA1810728ABAEECD2C7D76CEEC
+ 2a_transfer.png                 08A05D84922102922ECF5262D98C47D5B938AF344B53C552C6B959A765E0E109
+ README.md                       E7A3E4D1C64F03E203D438047B27717AA8FD8FA5171C01088B2171E0BDF10AF7
+ ```
+ 
+ All Task 9 temporary, work, staging, and backup directories were removed by
+ normal teardown. Task 10 may resume only after controller focused verification.
++
++## Task 11 Experiment 2A convergence-publication review fix (2026-08-17)
++
++The Task 11 formal review requested changes because the accepted
++`2a_convergence.png` title claimed mesh, domain, order, and localized-gate
++evidence while `_write_figures` passed only mesh and domain arrays to the
++common convergence plotter. The omitted accepted values were the order drift,
++global Gram deviation, FEM two-state-basis residual, and conservative
++full-vs-reduced evolution discrepancy.
++
++### Apply-patch snapshots and pre-change preservation
++
++Before changing a candidate source, test, report, or README,
++`snapshots/task-11-2a-convergence-before` was created entirely through
++`apply_patch`. Normalized text equality and then byte SHA-256 equality were
++both verified against the live checkpoint:
++
++```text
++run_2a.py       E5C19B151E339F27515ADC14C1310BC229E244F57DEC688FF848EB2A2F54C4AB
++test_run_2a.py  A547727C446A491E6DDE53C9CC224FA992B100643CAD21556AC67677C08CC76F
++task-9-report   4F1846A33814B9829E70485946B99F93E0FC64D134AC2026434DDFD51A884C0F
++asset README    E7A3E4D1C64F03E203D438047B27717AA8FD8FA5171C01088B2171E0BDF10AF7
++baseline        553AC3F3EDD16A5521BD444B361CCA6CEED46878184F5BC730E010E437A48CFF
++```
++
++The snapshot manifest also records the exact ten-file pre-fix publication,
++all accepted coupling/gate scalars, and protected-file hashes.
++
++### Strict behavioral RED
++
++The argument test exercises the real 2A figure assembler and replaces only
++the unrelated plotting calls. It requires explicit dimensionless mesh,
++domain, order, global-Gram, FEM-basis, and full/reduced series, plus their
++`1e-3` gates. The content test renders the real common convergence plotter and
++reopens the PNG metadata. Against the old production call, both failed for the
++intended omissions:
++
++```text
++expected levels       (accepted metric, ideal zero)
++actual levels         (level 0, level 1, level 2)
++expected metadata     explicit global Gram/FEM/full-reduced/units/threshold
++actual metadata       generic mesh/domain/order/localized claim
++
++Ran 2 tests in 0.136s
++FAILED (failures=2)
++```
++
++A third reduced-profile test prevents inventing an order drift from the one
++order point that profile intentionally computes. It also failed authentically
++because the old caption still claimed order evidence:
++
++```text
++Ran 1 test in 0.015s
++FAILED (failures=1)
++```
++
++### Minimal plotting correction and GREEN
++
++No mesh, eigensolver, parity, tracking, localized algebra, coupled-mode
++formula, sweep, scalar, or gate calculation was changed. The 2A figure
++assembler now passes:
++
++```text
++mesh Δn_eff [1]
++domain Δn_eff [1]
++order Δn_eff [1]                  production only when two real order points exist
++global Gram ||G-I||_F [1]
++FEM two-state residual [1]
++full/reduced max ΔP [1]
++```
++
++Each accepted value is paired with an explicit ideal-zero reference and each
++series uses its existing strict `1e-3` gate. Production metadata names all six
++diagnostics and states that they are dimensionless. The reduced test profile
++states that its order spot check was not run rather than drawing a fabricated
++order value.
++
++```text
++ConvergenceFigureContractTest
++Ran 3 tests in 0.209s
++OK
++```
++
++The final post-document rerun remained green in `0.318s`.
++
++### Transactional accepted 2A reproduction
++
++Only Experiment 2A was reproduced, using the immutable implemented baseline
++and the exact direct production command:
++
++```powershell
++& 'experiments\environment\.venv\Scripts\python.exe' `
++  'experiments\ch02_two_waveguides\uniform_pair\run_2a.py' `
++  --parameters 'experiments\ch02_two_waveguides\uniform_pair\baseline_parameters.json' `
++  --output-dir 'assets\experiments\ch02\uniform_pair' `
++  --profile production
++```
++
++The full real-FEM reproduction ran for approximately 1,236 seconds and exited
++0. The normal staged-publication transaction promoted exactly the nine
++required generated artifacts only after every numerical gate and format check
++passed. The separate README remained outside the numerical transaction and
++was then corrected through `apply_patch` to remove its obsolete
++environment-preparation statement.
++
++The result reopens as `status=accepted` with
++`inputs.parameter_status=implemented`. The asset directory contains exactly
++ten files including README and zero subdirectories:
++
++```text
++2a_convergence.png              111,213  D757992567ECFCA5D4341AAF1D0A626B8B9BF078A16C32451719CA5DDC8E5B90
++2a_fields.npz                 2,573,678  666AB06D1E9228B4574FA0E0602C23EF66EF7DFC8E6A62ED12DBCDAFA5717FAA
++2a_gap_wavelength_sweeps.png     64,410  92230D2306EB1DFD9D93605E4A05A79D0F0E478E4CCDF6425A9307D131FD196C
++2a_geometry.png                  31,002  153D0913384A363687EC8DE67D1D73B7C7D092FC16843DEC33670A96E5902EF7
++2a_global_supermodes.png        154,803  78F2BC0D39EC582551460D8800EC16DB8AF98922DA34C3E098425AC248F1EA26
++2a_localized_basis.png          199,115  5BE3C053A3939E082A16CC00C6C69832884F9F3B4CBADEB69E2A2EDE260823BC
++2a_mesh.msh                     274,460  FA1B1608F79EDDB4FC65165B8816FB783D2EE4616776506BB540043BE6EF8699
++2a_results.json                 132,496  51AB8047B7A1FA07F79D61E61B246C9B8E07677C90466B35815BD517BD2983DE
++2a_transfer.png                  53,359  08A05D84922102922ECF5262D98C47D5B938AF344B53C552C6B959A765E0E109
++README.md                            585  CD5CFFC502EB5BBCF8D3D1874129CB6EB68A540290AC75EC5D5E6ADD5CA398F3
++```
++
++The geometry, gap/wavelength, transfer, and mesh artifacts reproduced
++byte-for-byte. The convergence figure changed intentionally; result metadata
++now records the implemented lifecycle. The fresh fields/global/localized
++artifacts contain the new authentic FEM solve. Their decision scalars agree
++with the prior solve to numerical roundoff rather than being copied from the
++old publication.
++
++### Scientific invariants and every displayed accepted metric
++
++```text
++metric                                   accepted reproduction       absolute change from prior
++even n_eff                               1.4763795150556482          4.440892098500626e-16
++odd n_eff                                1.542912410022457           4.440892098500626e-16
++order Δn_eff                             5.884361415671169e-4        1.554312234475219e-15
++global Gram ||G-I||_F                    1.0829476326634157e-6       5.849974393180228e-15
++FEM two-state basis residual             1.7206090316405357e-8       4.727714395099877e-17
++full/reduced discrepancy                 7.857993016129822e-7        3.342204392067652e-15
++beta_A (rad/um)                          6.119603439269917           2.664535259100376e-15
++beta_B (rad/um)                          6.1196034392699135          0
++signed kappa (rad/um)                    0.13485113164506293         8.049116928532385e-16
++delta (rad/um)                           1.7763568394002505e-15      1.332267629550188e-15
++Omega (rad/um)                           0.13485113164506293         8.049116928532385e-16
++50:50 length (um)                        5.824186670265906           3.463895836830488e-14
++full-transfer length (um)                11.64837334053181           6.927791673660977e-14
++```
++
++The complete accepted convergence values drawn in the new PNG are:
++
++```text
++mesh Δn_eff                              2.6464809956694424e-4
++domain Δn_eff                            1.9784150529722488e-4
++order Δn_eff                             5.884361415671169e-4
++global Gram ||G-I||_F                    1.0829476326634157e-6
++FEM two-state basis residual             1.7206090316405357e-8
++full/reduced max ΔP                      7.857993016129822e-7
++shared strict threshold                  1e-3
++```
++
++All six are dimensionless and remain strictly below `1e-3`.
++
++### Visual inspection
++
++Pillow fully decoded the final RGBA PNG as `2059 x 688` with nonconstant RGB
++extrema. Its Description is:
++
++```text
++Experiment 2A convergence — accepted final mesh, domain, order n_eff drift;
++global Gram, FEM two-state, and full-vs-reduced diagnostics (dimensionless);
++strict threshold 1e-3
++```
++
++Actual image viewing confirmed the accepted-metric and ideal-zero axes, all
++six concise legend labels, all six `1e-3` threshold entries, nonblank curves,
++and a readable unclipped title, axes, and legend.
++
++### Focused, shared, compilation, and preservation evidence
++
++The complete focused 2A module passed with its authentic real-FEM test-profile
++solve, localized-gate perturbations, and transactional rollback probes:
++
++```text
++Ran 23 tests in 229.325s
++OK
++```
++
++The shared plotting and artifact-inventory/publication modules passed:
++
++```text
++Ran 23 tests in 2.548s
++OK
++```
++
++Fresh final `py_compile` of `run_2a.py` and `test_run_2a.py` exited 0. Per the
++Task 11 routing instruction, full canonical discovery was not run during this
++publication transition.
++
++The baseline remains byte-identical and `status=implemented`:
++
++```text
++553AC3F3EDD16A5521BD444B361CCA6CEED46878184F5BC730E010E437A48CFF
++```
++
++Fresh hashes exactly match the pre-fix checkpoint for root notes, 1A,
++`notes_experiment.md`, common plotting source/tests, the prohibited shared
++accepted test, Task 10 report, `final-verification.md`, and `progress.md`.
++No 1B, 1C, 1D, shared scientific module, Task 10 manifest/report, final
++verification, or progress file was edited by this fix. Normal teardown left
++no Task 11 temporary, work, staging, or backup directory. Independent review
++and controller verification remain the final review steps.

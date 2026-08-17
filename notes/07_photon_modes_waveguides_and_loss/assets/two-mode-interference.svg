@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Local interference of two individually guided modes</title>
+  <desc id="desc">Four aligned panels show two nonnegative modal intensity contributions, their signed pointwise interference correction, and the resulting nonnegative local detection pattern inside the same material core and cladding geometry.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#17263a}
+      .title{font-family:Arial,sans-serif;font-size:28px;font-weight:700}
+      .lead{font-family:Arial,sans-serif;font-size:16px;fill:#4f6278}
+      .math{font-family:Georgia,serif;font-size:17px;fill:#17263a}
+      .caption{font-family:Arial,sans-serif;font-size:14px;fill:#4f6278}
+      .label{font-family:Arial,sans-serif;font-size:15px;font-weight:700;fill:#17263a}
+      .small{font-family:Arial,sans-serif;font-size:13px;fill:#4f6278}
+      .key{font-family:Arial,sans-serif;font-size:17px;font-weight:700;fill:#17263a}
+      .red{fill:#dc2626}
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="42" text-anchor="middle" class="title">Two guided amplitudes make one local intensity pattern</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="70" text-anchor="middle" class="lead">Two nonnegative contributions combine with one pointwise signed correction.</text>
+
+  <g aria-label="Mode 0 intensity contribution">
+    <rect x="36" y="122" width="261" height="330" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="167" y="151" text-anchor="middle" class="math">|c₀e₀|²</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="167" y="174" text-anchor="middle" class="caption">mode 0 intensity</text>
+    <rect x="57" y="205" width="220" height="140" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="167" y="225" text-anchor="middle" class="small">common material core</text>
+    <ellipse cx="167" cy="276" rx="78" ry="35" fill="#2697bd" opacity=".88"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="167" y="380" text-anchor="middle" class="label">nonnegative blue map</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="167" y="405" text-anchor="middle" class="caption">one maximum</text>
+  </g>
+
+  <g aria-label="Mode 1 intensity contribution">
+    <rect x="325" y="122" width="261" height="330" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="456" y="151" text-anchor="middle" class="math">|c₁e₁|²</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="456" y="174" text-anchor="middle" class="caption">mode 1 intensity</text>
+    <rect x="346" y="205" width="220" height="140" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="456" y="225" text-anchor="middle" class="small">common material core</text>
+    <ellipse cx="401" cy="276" rx="39" ry="34" fill="#2697bd" opacity=".88"/>
+    <ellipse cx="511" cy="276" rx="39" ry="34" fill="#2697bd" opacity=".88"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="456" y="380" text-anchor="middle" class="label">nonnegative blue map</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="456" y="405" text-anchor="middle" class="caption">two maxima</text>
+  </g>
+
+  <g aria-label="Signed pointwise cross-term correction">
+    <rect x="614" y="122" width="261" height="330" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="148" text-anchor="middle" class="math">2 Re[c₀c₁* e₀·e₁*</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="167" text-anchor="middle" class="math">eⁱΔβᶻ]</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="187" text-anchor="middle" class="caption">signed pointwise correction</text>
+    <rect x="635" y="205" width="220" height="140" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="225" text-anchor="middle" class="small">common material core</text>
+    <path d="M653 276 C680 233 715 233 745 276 C715 319 680 319 653 276Z" fill="#e68a00" opacity=".92"/>
+    <path d="M745 276 C775 233 810 233 837 276 C810 319 775 319 745 276Z" fill="#2697bd" opacity=".92"/>
+    <line x1="745" y1="238" x2="745" y2="314" stroke="#dc2626" stroke-width="3"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="380" text-anchor="middle" class="label red">zero line</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="745" y="405" text-anchor="middle" class="caption">signed at each transverse point</text>
+  </g>
+
+  <g aria-label="Combined local intensity">
+    <rect x="903" y="122" width="261" height="330" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="148" text-anchor="middle" class="math">|c₀e₀eⁱβ₀ᶻ +</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="167" text-anchor="middle" class="math">c₁e₁eⁱβ₁ᶻ|²</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="187" text-anchor="middle" class="caption">combined intensity</text>
+    <rect x="924" y="205" width="220" height="140" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="225" text-anchor="middle" class="small">common material core</text>
+    <ellipse cx="1009" cy="276" rx="64" ry="35" fill="#2697bd" opacity=".82"/>
+    <ellipse cx="1057" cy="276" rx="48" ry="29" fill="#2697bd" opacity=".56"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="380" text-anchor="middle" class="label">nonnegative blue map</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1034" y="405" text-anchor="middle" class="caption">local intensity</text>
+  </g>
+
+  <rect x="104" y="510" width="992" height="58" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="536" text-anchor="middle" class="key">The cross term is a pointwise correction—not a third mode or a third place.</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="557" text-anchor="middle" class="caption">It is a signed correction at each point, not a third place.</text>
+</svg>

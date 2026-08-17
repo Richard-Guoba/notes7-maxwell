@@ -1,0 +1,107 @@
+diff --git "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-fix-1-before\\run_2a.py" "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\run_2a.py"
+index 302c7a3..e201fd3 100644
+--- "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-fix-1-before\\run_2a.py"	
++++ "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\run_2a.py"	
+@@ -1687,93 +1687,100 @@ def _write_figures(
+     axes[0].set(xlabel="edge gap (µm)", ylabel="signed κ (rad/µm)")
+     axes[1].plot(
+         [point["value"] for point in wavelength],
+         [point["maximum_transferable_power"] for point in wavelength],
+         marker="o",
+     )
+     axes[1].set(xlabel="wavelength (µm)", ylabel="maximum transferable power")
+     for axis in axes:
+         axis.grid(alpha=0.25)
+     _save_pair_figure(
+         fig,
+         staging / "2a_gap_wavelength_sweeps.png",
+         "Experiment 2A gap and wavelength sweeps — rebuilt and overlap-tracked branches",
+     )
+ 
+     mesh_points = convergence[0]["points"]
+     domain_points = convergence[1]["points"]
+     order_points = convergence[2]["points"]
+     mesh_values = np.asarray([point["even_n_eff"] for point in mesh_points], dtype=complex)
+     domain_values = np.asarray([point["even_n_eff"] for point in domain_points], dtype=complex)
+     metrics = {
+         "mesh Δn_eff [1]": np.asarray((abs(mesh_values[-2] - mesh_values[-1]), 0.0)),
+         "domain Δn_eff [1]": np.asarray(
+             (abs(domain_values[-2] - domain_values[-1]), 0.0)
+         ),
+     }
+     thresholds = {
+         "mesh Δn_eff [1]": MESH_NEFF_DRIFT_THRESHOLD,
+         "domain Δn_eff [1]": DOMAIN_NEFF_DRIFT_THRESHOLD,
+     }
+     caption = (
+         "Experiment 2A convergence — accepted final mesh and domain n_eff drift; "
+         "global Gram, FEM two-state, and full-vs-reduced diagnostics "
+         "(dimensionless); strict threshold 1e-3; "
+         "order spot check not run in test profile"
+     )
+     if len(order_points) >= 2:
+         order_values = np.asarray(
+             [point["even_n_eff"] for point in order_points], dtype=complex
+         )
++        order_odd_values = np.asarray(
++            [point["odd_n_eff"] for point in order_points], dtype=complex
++        )
++        order_drift = max(
++            abs(order_values[-2] - order_values[-1]),
++            abs(order_odd_values[-2] - order_odd_values[-1]),
++        )
+         metrics["order Δn_eff [1]"] = np.asarray(
+-            (abs(order_values[-2] - order_values[-1]), 0.0)
++            (order_drift, 0.0)
+         )
+         thresholds["order Δn_eff [1]"] = MESH_NEFF_DRIFT_THRESHOLD
+         caption = (
+             "Experiment 2A convergence — accepted final mesh, domain, order n_eff "
+             "drift; global Gram, FEM two-state, and full-vs-reduced diagnostics "
+             "(dimensionless); strict threshold 1e-3"
+         )
+     localized_metrics = {
+         "global Gram ||G-I||_F [1]": algebra["gram_deviation"],
+         "FEM two-state residual [1]": algebra["two_state_basis_residual"],
+-        "full/reduced max ΔP [1]": algebra[
++        "full/reduced max ||Δa||_2 [1]": algebra[
+             "full_global_vs_reduced_discrepancy"
+         ],
+     }
+     metrics.update(
+         {name: np.asarray((float(value), 0.0)) for name, value in localized_metrics.items()}
+     )
+     thresholds.update({name: LOCALIZED_GATE_THRESHOLD for name in localized_metrics})
+     plot_convergence(
+         ("accepted metric", "ideal zero"),
+         metrics,
+         thresholds,
+         staging / "2a_convergence.png",
+         caption,
+     )
+ 
+ 
+ def _isolated_result(case: Mapping[str, Any]) -> dict[str, Any]:
+     mode = case["mode"]
+     return {
+         "guide_name": case["guide_name"],
+         "width_um": case["width_um"],
+         "height_um": case["height_um"],
+         "center_um": case["center_um"],
+         "n_eff": mode.n_eff,
+         "beta_per_um": mode.beta_per_um,
+         "power_w": mode.power_w,
+         "power_error": mode.power_error,
+         "algebraic_residual": mode.algebraic_residual,
+         "triangle_count": case["mesh_build"].triangle_count,
+         "material_cells": case["mesh_build"].material_cells,
+         "mesh_scale": case["mesh_scale"],
+         "domain_scale": case["domain_scale"],
+         "order": case["order"],
+         "source_power_w": case["source"].power_w,
+         "source_convention": "1C centred unit-power quasi-TE Gaussian",
+     }
+ 
+ 
+ def _localized_point_record(
+     analysis: Mapping[str, Any],

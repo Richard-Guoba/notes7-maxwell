@@ -1,0 +1,46 @@
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\snapshots\task-11-fix-1-before\task-10-report.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments\docs\sdd\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\task-10-report.md', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\task-10-report.md" "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\task-10-report.md"
+index 289b2d0..6713677 100644
+--- "a/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-fix-1-before\\task-10-report.md"
++++ "b/experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\task-10-report.md"
+@@ -1,15 +1,19 @@
+ # Task 10 report — production publication and documentation
+ 
+-## Current status
++## Historical Task 10 completion checkpoint
+ 
+-Task 10 production/publication and Fix Round 1 implementation are complete.
++This paragraph records the Task 10 handoff state at the time it was written.
++Task 10 production/publication and Fix Round 1 implementation were complete.
+ Experiments 1B, 1C, 1D, and 2A are independently validated, published with
+ exact 9/10/10/10-file material inventories, and transitioned to
+ `implemented` / `accepted`. The fresh final focused contract run is 21/21,
+ canonical discovery is 173/173, changed Python compiles, all 84 documentation
+-links resolve inside Notes 7, protected files are unchanged, and publication
+-residue is zero. Independent Fix Round 1 re-review is the remaining handoff
+-gate; no further production run is required.
++links resolved inside Notes 7, protected files were unchanged, and publication
++residue was zero. At that checkpoint, independent Fix Round 1 re-review was
++the remaining handoff gate. It was subsequently approved, allowing Task 11
++final verification to begin. Task 11 later required narrowly scoped 1C/1D/2A
++publication corrections; their current evidence is recorded in
++[final-verification.md](final-verification.md).
+ 
+ ## 1. Pre-production freeze
+ 
+@@ -196,8 +200,12 @@ Only after acceptance did the baseline transition from
+ 
+ ## 3. Accepted production artifact record
+ 
+-The hashes below are unchanged from the independently validated production
+-publication and were re-opened by the final accepted-artifact contract.
++The hashes below are the historical Task 10 publication checkpoint and were
++re-opened by the then-final accepted-artifact contract. The 1C, 1D, and 2A
++records in this section were subsequently superseded by the narrowly scoped
++Task 11 regenerations; use [final-verification.md](final-verification.md) for
++their current accepted hashes and sizes. The unchanged 1B record remains
++current.
+ 
+ ```text
+ 1B

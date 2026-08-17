@@ -1,0 +1,29 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/source-README.md experiments/ch01_single_waveguide/triangular/README.md
+index 98eaa5c..297e3a9 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/source-README.md
++++ experiments/ch01_single_waveguide/triangular/README.md
+@@ -51,20 +51,24 @@ Accepted artifacts:
+ - [geometry](../../../assets/experiments/ch01/triangular/1d_geometry.png)
+ - [mode components](../../../assets/experiments/ch01/triangular/1d_mode_components.png)
+ - [intensity and Poynting flux](../../../assets/experiments/ch01/triangular/1d_intensity_poynting.png)
+ - [photon projection](../../../assets/experiments/ch01/triangular/1d_photon_projection.png)
+ - [corner and parameter sweeps](../../../assets/experiments/ch01/triangular/1d_corner_parameter_sweeps.png)
+ - [convergence](../../../assets/experiments/ch01/triangular/1d_convergence.png)
+ - [accepted JSON](../../../assets/experiments/ch01/triangular/1d_results.json)
+ - [field arrays](../../../assets/experiments/ch01/triangular/1d_fields.npz)
+ - [Gmsh mesh](../../../assets/experiments/ch01/triangular/1d_mesh.msh)
+ 
++The convergence figure shows the accepted final mesh, domain, and order
++`n_eff` drifts as dimensionless quantities against their common strict
++`1e-3` threshold.
++
+ Reproduce from this directory with `python run_1d.py --parameters baseline_parameters.json --output-dir ../../../assets/experiments/ch01/triangular --profile production`.
+ 
+ ### Stage 5 — Study parameters and determine function
+ 
+ Production executed the stored base-width, height, corner-radius, orientation,
+ and horizontal-source-offset sweeps, plus mesh, domain, and order studies. The
+ near-area comparison is not an equal-geometry or fabricability claim.
+ 
+ Still planned / non-goals: no PML leakage, material loss, interface reflection,
+ or 2B scattering is inferred. Pointwise corner-field convergence also remains

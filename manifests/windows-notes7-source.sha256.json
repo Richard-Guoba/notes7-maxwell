@@ -1,0 +1,2109 @@
+{
+  "created_at_utc": "2026-08-17T12:49:45.676206+00:00",
+  "entries": [
+    {
+      "path": "assets/complete-maxwell-mode-space.svg",
+      "sha256": "f914b328b19d7b109150ff00e6b9a3a22fc37eca9fa63cadeb9ff1a445ebeba5",
+      "size": 6352,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/eigenbasis-localized-basis.svg",
+      "sha256": "ec5a7493c8f336b8a0d19a85ae7cdfc5348f65b73c63cb76d9d5b2db7b66fbba",
+      "size": 5102,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/entrance-mode-projection.svg",
+      "sha256": "24c1faf8b8d449a2a0059fc97f85113e732d23e2e6cf49bef2f9d5b5b05db7e8",
+      "size": 5373,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_allowed_mode.png",
+      "sha256": "39434c4e159490fb8385a5f1a0c41eb67eff3b326172762a718220e0e2eaeaff",
+      "size": 149331,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_geometry.png",
+      "sha256": "a1e6ea144d63367687a087e78447026f5981fc787934f1946084f1cbb6305010",
+      "size": 61539,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_mode_parameter_sweeps.png",
+      "sha256": "2bf3dd255486cf75e3badb52c023221d6388767a7b3e1eeedb200d59744d7ba4",
+      "size": 76187,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_overlap_parameter_sweeps.png",
+      "sha256": "85579ee1edb284a2ac8eba44305a40707aa5bd8ff191f3cf648211107d020f0b",
+      "size": 77824,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_photon_projection.png",
+      "sha256": "655fc3c8f1e271bbe49ca09071d0e4b171b922018bf4565dfe2f380506518a80",
+      "size": 64967,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_results.json",
+      "sha256": "c6e8cec5470cca3719a01edfce9b9ff77550492474712b66d35d94d8814989f6",
+      "size": 6733,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/circular/1a_spatial_amplitude.png",
+      "sha256": "1ebf3ac1f02a95c169c296d8a53f0ba4854947854839838f8d6d998ca9ee57ad",
+      "size": 188850,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_convergence.png",
+      "sha256": "4dc7efa97ba527d64e80c54113f8794324a73ba10fa842ada21ce5a61aa7ffc2",
+      "size": 65432,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_fields.npz",
+      "sha256": "6a7def0c45a50f3e17ed304bd7f6599174274760db12e8376d36c439159e7645",
+      "size": 1062882,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_geometry.png",
+      "sha256": "ed007a4b49765e229a3b24d3d00e9d433b91098fa8a766c0f6f526c7a3877832",
+      "size": 33148,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_intensity_poynting.png",
+      "sha256": "67766253825589d0f21ea100c5a5699d6368db0f9745dfaa6620199cd4a0733b",
+      "size": 51606,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_mesh.msh",
+      "sha256": "edaad5198b2846413d36c0adc202b1db3f58ef8eaa895838bdef2b024c511012",
+      "size": 325965,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_mode_components.png",
+      "sha256": "c97046a9f92a393316bff819a84872820948bf51f72d0fc5c61faeedc489a5da",
+      "size": 192744,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_parameter_sweeps.png",
+      "sha256": "b8c301743dfef650b0454046c1ce19552dc34c5d746c7b37bc284a5429a4b447",
+      "size": 102639,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_photon_projection.png",
+      "sha256": "b2213f49ec968c917cdc142c2f10037bfc45f590a6c1b4466172eab26633d373",
+      "size": 55968,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/1c_results.json",
+      "sha256": "eb52046d74956c1b11a83c2524b857ffd4a3f0306f65437d166147f3380bfd11",
+      "size": 28385,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/rectangular/README.md",
+      "sha256": "8acda343fee452488351ae27bb3231442217939c81e7a03e86f426c90306dd2a",
+      "size": 178,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_allowed_modes.png",
+      "sha256": "765434b635fd9c3681ad0c2034fe72040a196a13d9ecf172dc8e42b0882f9447",
+      "size": 47267,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_convergence.png",
+      "sha256": "7c8cab29fc011c574dc8268cf9ddf09989e0e910d411d0b4c83669944319aaab",
+      "size": 38695,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_fields.npz",
+      "sha256": "afa85532e8b656a773247829ed8f1316f712fa12120cb977335efa039e6865b0",
+      "size": 674254,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_geometry.png",
+      "sha256": "d561432022a380fb74d52c38d984046398ad204cdefd479a2559a2e89e12b915",
+      "size": 23605,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_parameter_sweeps.png",
+      "sha256": "9a4f8f2311ebf44da34a36ba10f0c84f88bccde40c49fa88ede7fd1762253e9d",
+      "size": 94432,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_photon_projection.png",
+      "sha256": "22d56238f90087d1b604f996844d74dcd64562a5ec4425142a12e7b5c2a2abd6",
+      "size": 56601,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_results.json",
+      "sha256": "8557bb81a1f4f8038c3b93be5e0d704b52eccf805ab6ef2c2e9750306f86ac81",
+      "size": 36254,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/1b_spatial_amplitude.png",
+      "sha256": "9d76d728c7c5b8c614b9c218e328aa2d550ece24bf0738d5e17e93e51415a963",
+      "size": 60069,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/slab/README.md",
+      "sha256": "c26b2e1bc607020af79ff31547a3dbd3e80b6e2655e4d2b44c440f5d558511f0",
+      "size": 178,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_convergence.png",
+      "sha256": "ea6bfd1b35f6f5e3a628518fed323ab3c05d99255d02b55719fc82fc83931fd9",
+      "size": 67258,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_corner_parameter_sweeps.png",
+      "sha256": "5c365d7b497af429069a96d4ea4236eff2d91170e354909f87e9eacc4086ff43",
+      "size": 90058,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_fields.npz",
+      "sha256": "75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8",
+      "size": 1276358,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_geometry.png",
+      "sha256": "58ee65bda5c8651e8e958286a5d6d284bd599c36d41259d78917cf0c48e3a2ea",
+      "size": 33545,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_intensity_poynting.png",
+      "sha256": "fbc73c589ead63a7e210465b852108720e8d9304b87e2d206692012863a6c8b2",
+      "size": 51467,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_mesh.msh",
+      "sha256": "11b2000f09c4a78c07e427b768d9e0a9cc60a9d834291695f90b2430d7946a4e",
+      "size": 180483,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_mode_components.png",
+      "sha256": "88a46cb0d5584178477025d8b2427bc2107f852d165a1971d51dfb2b434a5539",
+      "size": 143805,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_photon_projection.png",
+      "sha256": "9235db123d4e050741f3ca5dc1ea0f2e4d38973264ac4b80373d737cceb6fccf",
+      "size": 52719,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/1d_results.json",
+      "sha256": "f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01",
+      "size": 44393,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch01/triangular/README.md",
+      "sha256": "cca356a8604e3b6fabd49368ee2965475fdd0d9972e6411484e7d5b0ab956210",
+      "size": 178,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_convergence.png",
+      "sha256": "a2293c876c4d0a23af414e498c6d1198e2768c5de521a2231de5fc5c360feb19",
+      "size": 110926,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_fields.npz",
+      "sha256": "5be52b222f62db9302bb52df9f43155d6761438c65d1fe8c25927f2b901d4774",
+      "size": 2573678,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_gap_wavelength_sweeps.png",
+      "sha256": "92230d2306eb1dfd9d93605e4a05a79d0f0e478e4ccdf6425a9307d131fd196c",
+      "size": 64410,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_geometry.png",
+      "sha256": "153d0913384a363687ec8de67d1d73b7c7d092fc16843dec33670a96e5902ef7",
+      "size": 31002,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_global_supermodes.png",
+      "sha256": "b927350592054aefd43c48902227c00fd2835598bda67e84535e8a06c14b431b",
+      "size": 195612,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_localized_basis.png",
+      "sha256": "1028a94181cd98818384f4940abd98849e14641d526b10f43e14433d4c5cc328",
+      "size": 197613,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_mesh.msh",
+      "sha256": "fa1b1608f79eddb4fc65165b8816fb783d2ee4616776506bb540043be6ef8699",
+      "size": 274460,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_results.json",
+      "sha256": "b29865a25fc90c1440c2ec96c34c5f09f8d0cee53588d3053bb5ce2705b29f66",
+      "size": 132159,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/2a_transfer.png",
+      "sha256": "08a05d84922102922ecf5262d98c47d5b938af344b53c552c6b959a765e0e109",
+      "size": 53359,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/experiments/ch02/uniform_pair/README.md",
+      "sha256": "75493c8b52149e2e6a3f8f9d5c1675508e84a9b015551b8bab09d92adc78e9ed",
+      "size": 625,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/guided-tail-versus-radiation.svg",
+      "sha256": "49374eeaaf651376366d974411ed2c173af68ed4762031fb3a68262cd5fbb4ec",
+      "size": 7498,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/loss-channel-ledger.svg",
+      "sha256": "091b406a0cf8b6ab275348d90429b2679ea69562e8d4aa157f1b0d386895fa75",
+      "size": 7163,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/one-guide-two-modes.svg",
+      "sha256": "e28c2717c0e83ac6ebfa497fa1d45934cb7cbcadb4c041af679ebe7635859679",
+      "size": 5946,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/photon-state-three-objects.svg",
+      "sha256": "7627299e02fdef2f4a55f4bc4246d3842de0742cefcf309bd805b9bedbe7fb72",
+      "size": 6038,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/preparation-routes.svg",
+      "sha256": "2b7552d157fd75106d3dddeb392689e707c2fde438a6c79dcce7936f78437c3c",
+      "size": 4677,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/spectral-to-spacetime-wavepacket.svg",
+      "sha256": "4732e02a37b50d424fb347f6ca3b84f6eddd5e30bbb7a0e555885e6aff304fab",
+      "size": 6405,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/two-guide-beating.svg",
+      "sha256": "065f571bbbc196a538109cfd3bc7ce00a38e3838f0db3b4a78a389038431a870",
+      "size": 6880,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/two-guide-supermodes.svg",
+      "sha256": "326c367734b5a8b1e011052dfbbd04c0346c57687716febafbc68c54ce0b99d0",
+      "size": 7072,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/two-mode-interference.svg",
+      "sha256": "05ca0e8c13bc230bb6f8eb7ad2d6b77e51a1a19db40f3d4a340d5018a26cfbd4",
+      "size": 7045,
+      "source_mode": 511
+    },
+    {
+      "path": "assets/unified-mode-to-loss-chain.svg",
+      "sha256": "a709a825d9c2e70c646078992cc97365f796c53b77ca3b4d3718ee2fc360dbb0",
+      "size": 7680,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/README.md",
+      "sha256": "03da4f384c60ae24b394b81b4d707e3d4364ef440e439a144c06378080c60b7d",
+      "size": 2514,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/__init__.py",
+      "sha256": "1fab840e27d08fb0f404c700faf2892aa5ace676f62f398e25e2e2537570b169",
+      "size": 51,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/circular/generate_1a_figures.py",
+      "sha256": "7ad7f0c62425be133f086074b215a7ef4807be89c45999e3c0c0243ed4606e50",
+      "size": 36775,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/circular/test_generate_1a_figures.py",
+      "sha256": "61c5ab6ee51720e41be629f2e2e4993dfefcec6f6bd1e74aa1640be6712255a4",
+      "size": 5728,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/README.md",
+      "sha256": "a60db0bbd7cc4c6fda496602ba3b9bba0f730371c99f72e9d2a07f4d94a6ae18",
+      "size": 3774,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/__init__.py",
+      "sha256": "13238cd1b43bd276cca8666c15e3df225153b3320993c62c263b2b640a756f29",
+      "size": 58,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/baseline_parameters.json",
+      "sha256": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10",
+      "size": 3480,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/run_1c.py",
+      "sha256": "b9d4d272dec1739a4ff621ac2375ac9402cd5fd70b0837b83b1b2b87b8088bff",
+      "size": 52811,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/rectangular/test_run_1c.py",
+      "sha256": "952d1bf400b4cc5f3e7f2fc7bfee976db2ae199ad6cfcd48282c067dcc227ee9",
+      "size": 36635,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/README.md",
+      "sha256": "ab54693e588acda7f04fbe81cda6bd0ddb256776ea9ac1ccd562672472b0ad53",
+      "size": 3292,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/__init__.py",
+      "sha256": "6f6aae33d4a7aa2907a8c2cb6c28a4afb8d04427b776e5bc0c43e7b02f1b5ba7",
+      "size": 51,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/baseline_parameters.json",
+      "sha256": "5bf0cfbbdc4ed5ff57c221ce8cbf7c687df5ec72a050d9b21d42954075828a7a",
+      "size": 1839,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/run_1b.py",
+      "sha256": "1449dd4867fa96ddb7372989c6dea010b7fc63f29d8da9e7053a67036935ec1f",
+      "size": 44518,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/slab_analytic.py",
+      "sha256": "e33daccbb0165320d8bef8f4e1453c07d15936eb58c56f0011f831f0e42e0e0f",
+      "size": 18556,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/test_run_1b.py",
+      "sha256": "4e5a527fa4199f257479d21bab0f01712e4edf7d405e652bac1e603b99232490",
+      "size": 18235,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/slab/test_slab_analytic.py",
+      "sha256": "823cde14657bc472bf22d10861f733681cd264b3dcc8980cdfa4aa0ea0892ced",
+      "size": 16754,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/README.md",
+      "sha256": "549303606cf026248385226d15d5403462531d8d342ab2e974d9e6fddf2a3f69",
+      "size": 4095,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/__init__.py",
+      "sha256": "0dd39c00a383044b790d3188c875d7e9cf624a3cd73bc7be4e2ee346a7466d9f",
+      "size": 57,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/baseline_parameters.json",
+      "sha256": "7ab5802aab680764be5775bbd648f8c244cf62b41e49334fadcfe961109f4014",
+      "size": 3591,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/run_1d.py",
+      "sha256": "34b7778fabaaad6ee025dddcd0e1133c45b73c71b5c0b568cd533eca70879ac2",
+      "size": 68888,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch01_single_waveguide/triangular/test_run_1d.py",
+      "sha256": "8ea2aedda8246b0ad429dc892cee2db937f5a1eb1ee04c050c9de6cf0a9f10c7",
+      "size": 48552,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/__init__.py",
+      "sha256": "5b766315adef87c75e5bb57a4c0eafe47d340184ee958f73029670aa035de0ed",
+      "size": 48,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/README.md",
+      "sha256": "0a683fea7700c1fcaafcd4f1525daa02cda8f1cd7f9ef0f2c294e6e295552d9b",
+      "size": 4517,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/__init__.py",
+      "sha256": "fc7c22b7908d70760df116bbd663949e3de06a0fb78f0e05208a80e498bebdff",
+      "size": 57,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/baseline_parameters.json",
+      "sha256": "553ac3f3edd16a5521bd444b361cca6ceed46878184f5bc730e010e437a48cff",
+      "size": 4076,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/run_2a.py",
+      "sha256": "f02adcf2a53aa60b146ad9309dd6a1c32664e36adb850a344ae2f08ac0e159e6",
+      "size": 101291,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/ch02_two_waveguides/uniform_pair/test_run_2a.py",
+      "sha256": "fe68bedf91c3c78b54f48d1b0f371be197d9678cf349e0651b809c876b89f065",
+      "size": 47279,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/README.md",
+      "sha256": "210c887e7c18547603a83baa5e66d5729749654389fd54e941fdd2b51ddcf23b",
+      "size": 704,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/convergence.py",
+      "sha256": "18d412ad9545ee06244d167b8d97fef6ed4930ca2835fdd63c98b895f9e4637e",
+      "size": 4429,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/experiment_artifacts.py",
+      "sha256": "a1aa609e0e568d53b0c41a1673475c9d7b8ae34fb6ae9b41f430748c818a5221",
+      "size": 21691,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/experiment_plots.py",
+      "sha256": "754d5d276db360b8d95f4461e4f35f8cdd3cddad44c4151dd6636938c9473b71",
+      "size": 8837,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/fem_geometry.py",
+      "sha256": "bb5b34e93ed43088e10c12a7e88e181bcf025bdc21523b090ac2cae43173ed39",
+      "size": 18359,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/fem_modes.py",
+      "sha256": "37eeb8fd22e86ca46a38036a206fd11d0bd2dda4c26f9a3e0b2b03f6652a668a",
+      "size": 7328,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/modal_analysis.py",
+      "sha256": "fcd97a0ce7b41d4f07c6f90863e53d0cf3514b578d7d4b8830e2ca7afd9caffa",
+      "size": 17949,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/parameter_schema.py",
+      "sha256": "3ace8602111f2e628dbeab8ed2c34c25c5b393b6321e7664867a471e6db465ee",
+      "size": 7794,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/paths.py",
+      "sha256": "86474fff66cd4b7e11f337cc0d5fcb5db69b0cf44c94926acbcdcdf52d40b2af",
+      "size": 1263,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/photon_sources.py",
+      "sha256": "477698bc3a1a9448121b8ac4c61f11fbb28bc5737ca8adaa211c47d65bc6a756",
+      "size": 6077,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_baseline_parameters.py",
+      "sha256": "89e1a5cfe7a9a84e1bf9ad311da610ea4b01c2f1a5ff4f7dd2f299c0b49762e0",
+      "size": 7649,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_common_structure.py",
+      "sha256": "5458b22801f6c753376ee8f0bf9d1cc1d9faa1b07b48492b6204c2383d33ea21",
+      "size": 3488,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_convergence.py",
+      "sha256": "fe738ca7fc766df799209e7a9ba4fb0cbb9cfdcc7becfb8bf6090e2b9dc3ec89",
+      "size": 5046,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_experiment_artifacts.py",
+      "sha256": "64972f4b98d19d7d6108964c33ed1db0f6c2f37a126200ca51eef82ab28eacfc",
+      "size": 26460,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_experiment_plots.py",
+      "sha256": "261b7909330f738b2a22e348becdd513b87b51072556a9c7fa7911a2f5021d4d",
+      "size": 4869,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_fem_geometry.py",
+      "sha256": "d4aabb75d809797efc0a6ca618c430bec15eb69b017e6fdb2958d59573fd6d08",
+      "size": 16385,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_fem_modes.py",
+      "sha256": "dfac1d2cb2843a8e1dc94c87e4c07b76ae82d8103b786aa23e7689a4ed4852bf",
+      "size": 6374,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_modal_analysis.py",
+      "sha256": "37ebf919d9b5455be796ea87db5906357fa8afd07c793d0d13b356e8b689910b",
+      "size": 16837,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/common/test_photon_sources.py",
+      "sha256": "e2a61a37cf1bc9bb42b8e6dc1d71469e8684e4b48e5e884d5890d7f4e6ebe046",
+      "size": 4570,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/1a-and-root-preproduction-hashes.json",
+      "sha256": "b42259f5cd60000ecf5a4d5a90e7acbebbf26a96a15b2842ec0406a733d50099",
+      "size": 869,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/2026-08-16-experiments-1b-1c-1d-2a-design.md",
+      "sha256": "97b65157ad9424240075177085e7ea1380a98b00161aa502dcc65f599b16af39",
+      "size": 17977,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan.md",
+      "sha256": "4f1e3e0c2846bec701406d5a531c3cc879f179ec1dabddd5336d7116eb67e099",
+      "size": 46702,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/2026-08-16-windows-fem-environment-design.md",
+      "sha256": "2f79313a5c463f02d5dedf26673e480e515f345f442a89259a834fa28d9b9c72",
+      "size": 9276,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/2026-08-16-windows-fem-environment-implementation-plan.md",
+      "sha256": "810bf16326801276ad8122643f2e48debe0d00a15ef72c47abe162dca751a5d9",
+      "size": 34503,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/final-verification.md",
+      "sha256": "46b905c1343de7981510e48f70cf3c7ebdfd4e362cd123f162fd5defac7c4780",
+      "size": 25556,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/progress.md",
+      "sha256": "b854eddbeaa4d568e47e6663948e05f203489f9bf7582f9737fbabe9ea20b261",
+      "size": 15585,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/1b-baseline_parameters.json",
+      "sha256": "98443fb8346a9a84340718471cc39b6992b540ac2270f8f2d19ea935bbfd641b",
+      "size": 1792,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/1c-baseline_parameters.json",
+      "sha256": "29bde6699925b43cc8ce01fe705b7552a703d7a47cdb01f8baf9347356b5b261",
+      "size": 3328,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/1d-baseline_parameters.json",
+      "sha256": "8656e16de8c0d8202853099a9f83038f415d5566ea4f9163e4ff53db63ce959b",
+      "size": 3401,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/2a-baseline_parameters.json",
+      "sha256": "80b78baa924bae876d469a61b7f5520311830212eafe6fc735e21c23c85a063d",
+      "size": 3821,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/parameter_schema.py",
+      "sha256": "2b952a0e22ccbfcc3135f757ab5ebb578aba87df9d7601d2f45a7718813f743b",
+      "size": 2467,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-before/test_common_structure.py",
+      "sha256": "3083c68034b7c97a6d1d6cda194dc078975ac5eaa5a91c048bc07d314ff1a73d",
+      "size": 3215,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-fix-1-before/parameter_schema.py",
+      "sha256": "02ef7cdd9bad889b4bc82d1e254679efedd98b76fb6617256cf3f0b58d91c14b",
+      "size": 7754,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-fix-1-before/task-1-report.md",
+      "sha256": "eee3e02622aecb5d2e6f447b71bef23d0c1b3a0201b014c9677306a85db0ff9b",
+      "size": 5624,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-1-fix-1-before/test_baseline_parameters.py",
+      "sha256": "d34bbe9773bc298d439888baf284a4be02ac84263a7925274d425f169ce18165",
+      "size": 7356,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/07_photon_modes_waveguides_and_loss__experiments__common__test_baseline_parameters.py",
+      "sha256": "837ef59ca06b39c2a0cb582b7dd209cfbf9d085277d294430bfe89c8d503acf1",
+      "size": 7645,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/07_photon_modes_waveguides_and_loss__experiments__test_environment_structure.py",
+      "sha256": "7c9e6423fd0efa3140cda2e6c57867f0e30c0369ff1d2109b4dcd53fdaed523f",
+      "size": 16857,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__rectangular__README.md",
+      "sha256": "49eaaaa16cfa8067ca3b0c3de35d255e44ef7e8d125af67c1e2c82cd56a971d3",
+      "size": 816,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__rectangular__baseline_parameters.json",
+      "sha256": "be0d31cc3b6d2ccd5ae6335d3e3fe8ce16f55e3a56b7639e478187f2ad5d4b3e",
+      "size": 3477,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__rectangular__test_run_1c.py",
+      "sha256": "6f35e9d2cf00297ffbbeab24190ea88c3e399d8219e76d4d1ef305a46b6b582e",
+      "size": 27411,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__slab__README.md",
+      "sha256": "a4c6ef87eef8568be1239ccb0ef836d227789c803c7fff972945db38ee49f30c",
+      "size": 822,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__slab__baseline_parameters.json",
+      "sha256": "bf0b7ed2c524f85ffa543fc73201e49538d19d0845f9cf04fa9e6d6cfcee0cf2",
+      "size": 1836,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__slab__test_run_1b.py",
+      "sha256": "fb36225541e17b802b5f3fbe1e01ee8d4e653645e54aabd5cc9de3b73dd7ef20",
+      "size": 18201,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__triangular__README.md",
+      "sha256": "f3c59c03f4f6d2a24a319c0bf3830110c513f75fffea9374b0e0c7d72e02d80c",
+      "size": 803,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch01_single_waveguide__triangular__baseline_parameters.json",
+      "sha256": "d6b9ce03b1e1218e8518bfe7be5290a8c20611bdac7ea5428e5943515adfc9f8",
+      "size": 3588,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch02_two_waveguides__uniform_pair__README.md",
+      "sha256": "ae72cf3a15676a375ae7525b491f088e68a3a61b46549733465640fba33ce825",
+      "size": 817,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/ch02_two_waveguides__uniform_pair__baseline_parameters.json",
+      "sha256": "cac16ca10470ee9f71082e1b340db55e201e7e4f3e855940cd34bdc0b9259976",
+      "size": 4073,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/manifest.md",
+      "sha256": "f32bafc006110f6b3c15106b133429e72697053786adfc8420802dbb4c165ed3",
+      "size": 4545,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-before/notes_experiment.md",
+      "sha256": "3c581b08a2f92f1866ec079a9660d77e43333b2c08abd7f693dc7d48baaad0a6",
+      "size": 161058,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/experiments__ch01_single_waveguide__rectangular__README.md",
+      "sha256": "464bd14c207f90ab43cc42feea19fdc9398d3195afdac3aa6b42b6dcbcd2de7a",
+      "size": 3020,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/experiments__ch01_single_waveguide__slab__README.md",
+      "sha256": "4687920204e11f526509fbec0afa3105e937fbf73105691d796602c01ef56bf9",
+      "size": 2757,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/experiments__ch01_single_waveguide__triangular__README.md",
+      "sha256": "af8aec00fc9fee9fe6303d6facc22b5ede95a14f8aca718ec3f803bd2ebfe07e",
+      "size": 3314,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/experiments__ch02_two_waveguides__uniform_pair__README.md",
+      "sha256": "7528ec26933a1d3431e7b7e50930d4d42c14af99c1983069f2c7ce8dde9de6e3",
+      "size": 3725,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/experiments__test_accepted_experiments.py",
+      "sha256": "a3a14bb9f33837ee14cbc8ea99b7ca5968d2750aa5511841277f6cbb80c88198",
+      "size": 24689,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/notes_experiment.md",
+      "sha256": "456fa2dc7973ccca2a4a710af41ff140c75255d8343dad5d43c341dcab329a93",
+      "size": 173975,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/snapshot-manifest.md",
+      "sha256": "206801afbaa8f898329f62453f704edec4fe8fd8c5c55ec37f60f44a2d4634c0",
+      "size": 1306,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/task-10-before__manifest.md",
+      "sha256": "e70dc2945ff14cb4daecf62b1a963632703d58157519f4377c78fc726fe93ebe",
+      "size": 4322,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/task-10-report.md",
+      "sha256": "a5f21c05fa4101a6b272024d31022cab728c4c959a280f0de0cd7332d9f83e50",
+      "size": 34323,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-10-fix-1-before/task-10-review-package.md",
+      "sha256": "96952a8ebae77889e60e11f516ddf636bb3f57a5888b1e17439bbb667786f75e",
+      "size": 4741,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1c-review-fix-before/SHA256SUMS.before.txt",
+      "sha256": "c41ae2016d2c9f554997cab79dd273bd6fb7ee452afb812134900623c0fb3f63",
+      "size": 3703,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1c-review-fix-before/accepted-invariants.before.json",
+      "sha256": "066fe09cf186e4aaac797b4cee03495a81e28f2adcc6ee8a69ccaa62d52cfe5c",
+      "size": 591,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1c-review-fix-before/run_1c.py",
+      "sha256": "999b8d96814525cc668fa0703ece7ebf1c36204f8bf12c097485328c99671620",
+      "size": 51115,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1c-review-fix-before/task-7-report.md",
+      "sha256": "6eab821f560a45853ca9d4f6d751f571e466e8c8d9989b84a9c10028662dbb48",
+      "size": 34629,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1c-review-fix-before/test_run_1c.py",
+      "sha256": "5a1a9702d006c80c10924b209d80010be43869924c0750d002a9785a32c3190b",
+      "size": 27467,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/manifest.md",
+      "sha256": "684bd8692b851a0abec18e485893584b847bd5d870d79cb070ab0851a7c34e83",
+      "size": 2517,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/run_1d.py",
+      "sha256": "2bc1b259203c25e9855327df76b48ed9c470167bba411507a6a2b9283ae1e79d",
+      "size": 68203,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/source-README.md",
+      "sha256": "9aeb88ecafccc6b6633611b539921cc9c421a5cef46c59337f88275aec33f9b8",
+      "size": 3933,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/task-8-report.md",
+      "sha256": "c4c57b8a3b95950b2593bae390cf6da767aba024fb0b0a71e5bb52f275292541",
+      "size": 49782,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/test_run_1d.py",
+      "sha256": "bea8c7ebb54c3ed423b94204344742f358fabb8ad8f320395819f9f8f6bff54b",
+      "size": 43520,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-review/review-manifest.md",
+      "sha256": "4647005a08dc2d053a13c68511a1d56a4ccb5b58871a351ddf4d60f5ac972187",
+      "size": 4713,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-review/run_1d.diff",
+      "sha256": "0fa4203553f76c82f21b42301b739e73aeee30c751099ca32e016ed27da4a5e0",
+      "size": 4813,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-review/source-README.diff",
+      "sha256": "7bd5eb97b5289e3c72ca38e1e39f2cb8b9e61fc912efa341dbe0ab1a465ec17b",
+      "size": 2039,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-review/task-8-report.diff",
+      "sha256": "74f88ab656cbdc9b38430677eb5cf31281377bdd51be2847e0a466c0d8145171",
+      "size": 11259,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-review/test_run_1d.diff",
+      "sha256": "884fcafaa85f847c8dde6a1c84db0485bbbec97fe54513b0f950646a533cad2c",
+      "size": 7182,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-before/manifest.md",
+      "sha256": "55a0539fff8e58fbcf1fcf7935899f05489d384b892f4e7bfbc084c9f5ab0bc2",
+      "size": 4009,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-before/run_2a.py",
+      "sha256": "e5c19b151e339f27515adc14c1310bc229e244f57dec688ff848eb2a2f54c4ab",
+      "size": 99637,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-before/source-README.md",
+      "sha256": "e7a3e4d1c64f03e203d438047b27717aa8fd8fa5171c01088b2171e0bdf10af7",
+      "size": 178,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-before/task-9-report.md",
+      "sha256": "4f1846a33814b9829e70485946b99f93e0fc64d134ac2026434ddfd51a884c0f",
+      "size": 39054,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-before/test_run_2a.py",
+      "sha256": "a547727c446a491e6dde53c9cc224fa992b100643cad21556ac67677c08cc76f",
+      "size": 39715,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-before/run_2a.py",
+      "sha256": "1fbba6f49dda9e73b53531ce6a76fbee1150ff0d8377c9e00c035c52eefcbf0f",
+      "size": 101038,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-before/source-README.md",
+      "sha256": "cd5cffc502eb5bbcf8d3d1874129cb6eb68a540290ac75ec5d5e6add5ca398f3",
+      "size": 585,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-before/task-9-report.md",
+      "sha256": "e94f43cb3ab27f42f41fb2b408c3944422a8b76435f3ae0d6b79511ac6063216",
+      "size": 48382,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-before/test_run_2a.py",
+      "sha256": "31d2f91e726c685f9aafce27169a930c18bd57072812081af479b1b00fa947bd",
+      "size": 46925,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-review/asset-README.diff",
+      "sha256": "ef2e49eb6f45de4c25a130557d0603be2ca81b3b76b7b07f65df0d2bb616e252",
+      "size": 1521,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-review/review-manifest.md",
+      "sha256": "1ef95c27f427f2d638217af828343d2ed1b614450c513ee305a9238439050327",
+      "size": 6835,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-review/run_2a.diff",
+      "sha256": "cffd96213668d2d60fd87847fbad0f3e6532216514741c0944706f08976d9699",
+      "size": 4910,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-review/task-9-report.diff",
+      "sha256": "ebe9f287cb8c781ad2bbe3e85876bb6a792a90f6079debc33be95919ebeb7a43",
+      "size": 14283,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-fix-1-review/test_run_2a.diff",
+      "sha256": "f4f5e8147fa9bb9587f62efbe279378d7f6694c771607d1f0d41f64795f77761",
+      "size": 6888,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-review/asset-README.diff",
+      "sha256": "1f30dc62d7c62ece4ce4ebcfcc791b9a1faf416bc8fae069aecbcae5f43cd7f4",
+      "size": 1497,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-review/review-manifest.md",
+      "sha256": "5b65b760ce4881bd35af0057e116f149e65c9e38d44732cc7521f1953bfe6cfc",
+      "size": 5642,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-review/run_2a.diff",
+      "sha256": "a99494fcc627f39ccf1dd8044744b03e892638556d136a18357ba6a7f220e3a3",
+      "size": 6479,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-review/task-9-report.diff",
+      "sha256": "3dd61e6e3bb999f829794f7f628895ee01c02e81884e8b8b0409d11c0cedd307",
+      "size": 12500,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-2a-convergence-review/test_run_2a.diff",
+      "sha256": "2d436994744fe394935e0e7d6865546051fb55baad9cd82b77a0a1e74acb2af3",
+      "size": 11353,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-before/final-verification.md",
+      "sha256": "30e04cfc871c893f686b60baba5e88ae9b490b56415cd1b6b7ef04a2a51527e2",
+      "size": 22961,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-before/manifest.md",
+      "sha256": "5963a2872f4525d92013f2bd6bd51e1fab09b82ae2c381bf8d40ee3fb06813fd",
+      "size": 1028,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-before/progress.md",
+      "sha256": "19dddb315a1ff3c7d54c4d99666c97755753600297fece3da2d2b5a1a40d3021",
+      "size": 14198,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-before/task-10-report.md",
+      "sha256": "8bcf2eb9786ff1861865c3434e51c4768b0b8d75911e9809a50f75b78cfbe01c",
+      "size": 21398,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-before/test_accepted_experiments.py",
+      "sha256": "a88cd4c0e786668ea419028089e8a549f16016f34469c767b027a67023600cd5",
+      "size": 42805,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-review/final-verification.diff",
+      "sha256": "ba944e7374086d9c7d4d8fc35b20dfc86b490527e9a5bd0da073d11b462312b7",
+      "size": 28911,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-review/progress.diff",
+      "sha256": "7503ca85384f52951fbafbfb516ca762bb72ae2346595c213dc9bb58e9f780dc",
+      "size": 2755,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-review/review-manifest.md",
+      "sha256": "0ab42e0cf6ec01b13cc65f38c9f7454b3652dddd3609776aa95fea6fe7cbfd08",
+      "size": 5529,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-review/task-10-report.diff",
+      "sha256": "a4a702db33e734928cbead0241dc83bf60e1e793f5b1579672bc189443452122",
+      "size": 2942,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-fix-1-review/test_accepted_experiments.diff",
+      "sha256": "44e63d656d859b593982554e2b41926d3527d4dbee110c48dfdce8f63f461ebb",
+      "size": 17930,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-2-fix-1-before/fem_geometry.py",
+      "sha256": "06e4061a7e84bca399abf2750a1573ce3ed1defe3c912538a821d6eb4815e82c",
+      "size": 8102,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-2-fix-1-before/photon_sources.py",
+      "sha256": "c653a2d96b38f9b9362e48f9d9d05e75e8eb4743b79f705e164f70cdd1429140",
+      "size": 5577,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-2-fix-1-before/task-2-report.md",
+      "sha256": "d1de8e669d0190d1cfaa528c0fff860f456328f4b99a7f3184632ab6972150df",
+      "size": 5441,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-2-fix-1-before/test_fem_geometry.py",
+      "sha256": "8e2aa25b2f7e60cc49c219b8c16d49a3aed1723fa5ea40277e2d697b91794cb9",
+      "size": 7668,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-2-fix-1-before/test_photon_sources.py",
+      "sha256": "b01e2b22750e53d9293c5616f95175d4726b871992f3936c6613f87139749284",
+      "size": 3034,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-4-fix-1-before/modal_analysis.py",
+      "sha256": "302029f0b8e548ec426228b0062675f1fb08bae9039643e859e5aac6e8018cb5",
+      "size": 16877,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-4-fix-1-before/task-4-report.md",
+      "sha256": "29407e6b184395770a6deaabff18842a53e7a2206ba14cf89a3a47d6f5c163bb",
+      "size": 12427,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-4-fix-1-before/test_modal_analysis.py",
+      "sha256": "49f2c8d60853b0e7e596e43b8ea1d33eeefaba8e7c6c0950e35b9c7fb7a1500e",
+      "size": 15945,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-5-fix-1-before/experiment_artifacts.py",
+      "sha256": "50cbbff3009829e1a1e2897a6afcda8e4dbf2e01a5b6e5ee2995a527b77ba47a",
+      "size": 21302,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-5-fix-1-before/task-5-report.md",
+      "sha256": "623d42ca7047771e0aa0be8ad26ce9b231f7dad96037ba1fdad1a843b402d478",
+      "size": 13033,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-5-fix-1-before/test_experiment_artifacts.py",
+      "sha256": "dd939682b8cb8f0d95dfc3b10a18507f02d7f9131c0b06deb4acc18d893e0cd9",
+      "size": 23292,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-1-before/run_1b.py",
+      "sha256": "d7f32567f4b1f91cd976ed417433152e3e13249da6990ebb7f8d49a3a217a13a",
+      "size": 42442,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-1-before/slab_analytic.py",
+      "sha256": "51608b107fabe9216f41e889bd639e6372b025fdc1df7e6e6e4aca75c96649a0",
+      "size": 11663,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-1-before/task-6-report.md",
+      "sha256": "032b8493285d503ca1ae48484f9ffbecf05f35d28589e94186edc2e141b5403c",
+      "size": 17716,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-1-before/test_run_1b.py",
+      "sha256": "0a658e6337804c84f913f4532c9cb72a955e9f3d859e5106cdc113de05cec32d",
+      "size": 11925,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-1-before/test_slab_analytic.py",
+      "sha256": "e77456fcbafa206f8ab7dc7cf27b583a8959458fcc925b2a190e79f47f631288",
+      "size": 11253,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-2-before/slab_analytic.py",
+      "sha256": "79fec214a66841c7d251c575403b7e95666e1807908d9a4baf1ddcd5511c3729",
+      "size": 13581,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-2-before/task-6-report.md",
+      "sha256": "25100b36aa2cce3dffcda1fde346c1a2acd90f84e65b528acd8978dc978756f1",
+      "size": 24856,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-2-before/test_slab_analytic.py",
+      "sha256": "6fa8f8071b0c9d79ad60c55fbfbf4a1b466ae204ce1feb6d6f8c325cb023b32b",
+      "size": 12847,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-3-before/slab_analytic.py",
+      "sha256": "7fc3814bb77ee895b8511b0a5e00280114cd09a932fd47d76288dfa0656c0b62",
+      "size": 18181,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-3-before/task-6-report.md",
+      "sha256": "7abfb3e37fa6131b511de35cd2cbd098b5d6a415ee70f605cc04c674d98959f8",
+      "size": 30975,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-3-before/test_run_1b.py",
+      "sha256": "2a347f3b1b048cc0b74083b80978670d0712c6c45dbde2f4276abc51254f1fc5",
+      "size": 13705,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-fix-3-before/test_slab_analytic.py",
+      "sha256": "9cb4dd9c21cc38d4d219a185aae5406be8b11fa11e9a493b367e18631973047c",
+      "size": 15480,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-1-before/run_1b.py",
+      "sha256": "1dbcfdc1fd943abbab9405c3a8977c6cf41d504b811c0fa18e1a4d03982ee1c0",
+      "size": 43963,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-1-before/task-6-report.md",
+      "sha256": "47229353100d5105cba59d57c80e85ee45468e8a7c0a8b7c0563cd97874cc666",
+      "size": 41256,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-1-before/test_run_1b.py",
+      "sha256": "9fe1ee267a072c75ea492f37a1163a200057f26a52b1d5b0e8431bec4cf1c518",
+      "size": 16063,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-before/run_1b.py",
+      "sha256": "fdd870faae29d0fd8ef0e21e91279a1aa139b831a318ae199cbf003ffddf0d1c",
+      "size": 42776,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-before/task-6-report.md",
+      "sha256": "98627e980b31089bcf68f408d13f8c81f734dbf3aecb5b9545543e42ad75b7d3",
+      "size": 34944,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-6-production-entry-fix-before/test_run_1b.py",
+      "sha256": "71b3c890c7c17ec7fa4b1a54b0b3657fd643241ff15dc97a4342bd524dec84c0",
+      "size": 13704,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-1-before/run_1c.py",
+      "sha256": "2b5145c4c524880735b53e83f7c1ab660df16879fbc42af32cec5a953b39bb36",
+      "size": 42588,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-1-before/task-7-report.md",
+      "sha256": "b5a5cdedb55076f7a5a0f0115bf8286ced4327c0c1c227d0af8ea561cabd30e8",
+      "size": 14046,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-1-before/test_run_1c.py",
+      "sha256": "f5b2bcc1883c3a4e82106366802f2c7bca42bc513f1e5d50b81092b275b04713",
+      "size": 12821,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-2-before/run_1c.py",
+      "sha256": "9b94dddd6fb29333ced935fc58c260f77e72dd23584c70687e5830232f279010",
+      "size": 48998,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-2-before/task-7-report.md",
+      "sha256": "7307a93433d169dcf15382588a15e9766287a51657a69294387a5aec831de021",
+      "size": 22760,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-fix-2-before/test_run_1c.py",
+      "sha256": "ce1e3bdc8533c43a2d134c099350736c3226f63437e9a8230221528b929e44a7",
+      "size": 18976,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-production-entry-before/run_1c.py",
+      "sha256": "657c54f3c8c01f73246159e851a6de3fd1d1811aadf8a5885123fd7132da87bd",
+      "size": 49359,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-production-entry-before/task-7-report.md",
+      "sha256": "0813d99b64588ed13acf0aa27654410ed8fd733e1d3423465831acffdf1e4669",
+      "size": 27581,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-7-production-entry-before/test_run_1c.py",
+      "sha256": "9a2259397cbd59987d2c593ae26e9e540019ff17c5c6267d0d7fc99e8b5bab22",
+      "size": 22155,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/fem_geometry.py",
+      "sha256": "3b5137f709db23c436ae36b22cc72a94b181cf490044ad55e5f93c5870733f34",
+      "size": 9577,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/modal_analysis.py",
+      "sha256": "2db0fecacfa6414db00054c36b40364d8b74b7751dc49b87a2065d99242acdcd",
+      "size": 16927,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/run_1d.py",
+      "sha256": "c6f0949431c542259683760bdc643e650e12b3da1bdcf439605bf2a1281c08c9",
+      "size": 54528,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/task-8-report.md",
+      "sha256": "4472037c4490eb6b1e7a79faaef6a5e4f0761c82467d09dbd1ea5d83c28f8cab",
+      "size": 13684,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/test_fem_geometry.py",
+      "sha256": "08e6b4b13c0cb9178e443dac4f027bdb1a33d3c66ddb348104d847cf6d828f63",
+      "size": 13774,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/test_modal_analysis.py",
+      "sha256": "edef05b3f16d7ce18e50bf138bd0438c1668985231e0aa4f1887b0d068dca3db",
+      "size": 16328,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-1-before/test_run_1d.py",
+      "sha256": "f8d6b9976fd6c0c7697536796f2bae141982c0ed956dba4b15a386dc4641dccb",
+      "size": 20641,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-2-before/run_1d.py",
+      "sha256": "62918cc15505cd49c9faa63067670929bcc52282dc51d582446e7a789b380c42",
+      "size": 62299,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-2-before/task-8-report.md",
+      "sha256": "79ddc1fc53748cc2050fb2f691557e02a33b40ba4cb045e3b05cfd88e7e1d01c",
+      "size": 27526,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-fix-2-before/test_run_1d.py",
+      "sha256": "a3f021e6b3a41c0a53181b275395e0007ce1c9c107bb88febf54baa6db72df39",
+      "size": 31888,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/run_1d.py",
+      "sha256": "a5b60b9583a2825464a2a5238ea9b9ba6b5e357947864ef210cf7523e1610f34",
+      "size": 67801,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/task-8-report.md",
+      "sha256": "558867660d7d5479a960027bfe7d53f7126f7a6602a0b797a0b29f9780fd845c",
+      "size": 42160,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/test_run_1d.py",
+      "sha256": "f2348ce54d07e47f203064fd58bb6fd00bffd4a0322ca322dd0f9413d413f7a7",
+      "size": 40773,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-review/review-manifest.md",
+      "sha256": "068f9c1d25df01e404bbdd92c02c7acd20af54f348921f342394092f86bea161",
+      "size": 3012,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-review/run_1d.diff",
+      "sha256": "54d26ec79b9a8be1ffeafeeef555e35bccdb0b76a7ed155cc50407b728e6b2d1",
+      "size": 8431,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-review/task-8-report.diff",
+      "sha256": "40d11af63b7bd718a329dc30d9ef3f795532ec64dc840f9bd87777d28a0ce778",
+      "size": 6154,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-review/test_run_1d.diff",
+      "sha256": "1af0987f18d0d0e185ef118d5f97af26293affe42e1c6bde8e8a2e83f5606117",
+      "size": 6769,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/run_1d.py",
+      "sha256": "7a3540e55f846358bbfc832e53fd3d2c5d9a4961899feb14ee8dc949aa0095eb",
+      "size": 66047,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/task-8-report.md",
+      "sha256": "b02ce64910a660688bb021e190e4fc0c5efb3c7710579d21843a1ee7b3a2890f",
+      "size": 33721,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/test_run_1d.py",
+      "sha256": "a98cb2f2ae2d1b7107484a66e1e27c812e9d2b9a2bb552c97f0660e658f7c3d8",
+      "size": 35016,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-review/review-manifest.md",
+      "sha256": "ecc6f8064f9bdf40c9e7c9de2bc76856382457479f83fbf0e472eb666a91c06f",
+      "size": 2675,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-review/run_1d.diff",
+      "sha256": "34603adb293d980e9988f37e71708698c01fe126ea77bdcdbf12f869945b33f8",
+      "size": 4160,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-review/task-8-report.diff",
+      "sha256": "d726dc4df029f0016df13c25e6538ba4cceae36e7bb27980bd901c76f656a336",
+      "size": 8168,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-review/test_run_1d.diff",
+      "sha256": "296d9f58e3bfd8ab106e7e7dad38395e1d2768045152be2def6954a58e5a2cdd",
+      "size": 9425,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-shared-fix-before/fem_geometry.py",
+      "sha256": "64c54a65f7773a35dace3f760ff0dc689aebea33977be2972f4d63a4daec9c53",
+      "size": 8671,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-fix-1-before/MANIFEST.md",
+      "sha256": "dd68e46f67de04b2f51c3a4955082ec135c5609946748d0eead3cf31140db4b0",
+      "size": 1081,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-fix-1-before/run_2a.py",
+      "sha256": "4a4fa664d1aedd7c63768dfd15711604f1e32dd43c4577940c4250ab9ef21052",
+      "size": 76129,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-fix-1-before/task-9-report.md",
+      "sha256": "6e9a1aebb1b4f7e3979cda9ba3168d1615ca7b0f0d4f4ced33f33e563a0365b3",
+      "size": 17208,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-fix-1-before/test_run_2a.py",
+      "sha256": "ab195de24730b714f59d35aba7ea393cb3fb5d55dc7b2f9d76c8b7a251682797",
+      "size": 20907,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-production-entry-fix-before/run_2a.py",
+      "sha256": "d562016380bd0af2be04f5059f12b7eff626519d9b5f447530b1e749eedef44a",
+      "size": 97068,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-production-entry-fix-before/task-9-report.md",
+      "sha256": "7ba19731850880e7880f1a281f0278be79797db34053a2c0482fee02005c974a",
+      "size": 27816,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-production-entry-fix-before/test_run_2a.py",
+      "sha256": "765590637068d56a35551712766ebe403216137f659f523271598164019fe16e",
+      "size": 31717,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-status-contract-fix-before/run_2a.py",
+      "sha256": "b7df28c06c34852d0c805cfee37254c5ba9c25231b117acc0e961c1135cee451",
+      "size": 99103,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-status-contract-fix-before/task-9-report.md",
+      "sha256": "3f3fbd7165bf07a7c8038994467665642ad29a7d0fa31183674b699c26679aac",
+      "size": 32795,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-9-status-contract-fix-before/test_run_2a.py",
+      "sha256": "396bdf179c6d64956411aa98eb71eb17b5e7e4b1ad8b19a223ea5e19f1e45cf6",
+      "size": 36966,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-1-brief.md",
+      "sha256": "c36830481f9a22dbf9fdf7570c2687059cc91b840f1074de565eb3fc4ea86de4",
+      "size": 4306,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-1-fix-1-review-package.md",
+      "sha256": "3d3384a45fed0b5c187385c0da432208866e12a8ec95579a8702f2e36daa4b42",
+      "size": 9739,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-1-report.md",
+      "sha256": "9f0842c8cedde25f39c18eb34c69c7f71defc9c3418d1cf41daf48d9ac9eac6f",
+      "size": 7512,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-1-review-package.md",
+      "sha256": "bf80fc89fa9a9c8acd2152523c2ae973279590c3398bfb21fc1b7d0b699a37c4",
+      "size": 48013,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-10-brief.md",
+      "sha256": "733082a9667813493e34f56009194c9d6fc7707faea3f06e6b31105a41ff677e",
+      "size": 7963,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-10-report.md",
+      "sha256": "9e7ce4ed9d5102a38a678602666307f9df16414d2c01c734b4d587da77b38115",
+      "size": 21962,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-10-review-package.md",
+      "sha256": "7c0722b255ef439cc8b932962827704659578e48b989c0d886ff4a9513d8cfd8",
+      "size": 5849,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-11-brief.md",
+      "sha256": "e4e14f3ecb3f780630c1b3abc5cdf3339e92ad20a758be12366d6d6b121d763a",
+      "size": 3959,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-2-brief.md",
+      "sha256": "a74a8f7c6cac025ff53fcc67d21eb98abfae8645971466b3025583b6e21351a7",
+      "size": 4617,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-2-fix-1-review-package.md",
+      "sha256": "0c0bafa59bd1e0ce5fe48a1f1ed1967b15c548b15349d6e0f721ca11f9c10ed6",
+      "size": 26359,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-2-report.md",
+      "sha256": "18602b72654debc1f95810c799e972b9cbda76edd9b8f06798f1470d3edfff12",
+      "size": 10164,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-2-review-package.md",
+      "sha256": "715a114f5b1a45922c0e776eb3686be6e8be9017bee7e5e7525c24e6e4e5f674",
+      "size": 26038,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-3-brief.md",
+      "sha256": "507513e8da81a4cb6e8f103414105049277140b5a697a500a71cef065d0012ed",
+      "size": 2818,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-3-report.md",
+      "sha256": "beed5eed03ee05f33358a8dfa3d01c8fb1c9be33a78e7836a548d98e3a7e3f45",
+      "size": 7595,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-3-review-package.md",
+      "sha256": "c4425f085de94e129b9902bf1f66c228834ca14163f217c4a059dd19d0b0417f",
+      "size": 14661,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-4-brief.md",
+      "sha256": "4da4b9c09f431a76f11caf88d010d25b8f3b58886278be79baa9544b8b500a38",
+      "size": 3892,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-4-fix-1-review-package.md",
+      "sha256": "f7ae66ef879cbd15ad08b95febbe870e007d4d9b4b676dc9246154f994412d1a",
+      "size": 14444,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-4-report.md",
+      "sha256": "6134a29fc366239ba2d53b7efd3403c03513045bb2f8ccf2fc9c66b8a50a15bc",
+      "size": 16735,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-4-review-package.md",
+      "sha256": "842a55b7175964c9005e19dc99fb605b995a215b204d0ab1bd2efe7b9e29053d",
+      "size": 34233,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-5-brief.md",
+      "sha256": "68c12de38957e74da158ba5fa5ff28b003cf729fbaf45845859516755e194707",
+      "size": 4419,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-5-fix-1-review-package.md",
+      "sha256": "94dfe7d7c6893aaa18bb4ab206a94edf1178d1fc6b6688a6e7c8c287661967e7",
+      "size": 25274,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-5-report.md",
+      "sha256": "602c827ff1b9ac82de08c90d644cf0e0a7c0eedc88709f9aa4315fdbd5f4d5f3",
+      "size": 19653,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-5-review-package.md",
+      "sha256": "a0e215d8b2f5174cc3858cd12b019e76e03981a5269fb5fb24586866cecf628f",
+      "size": 70969,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-brief.md",
+      "sha256": "a32eb6c8621663eb9615d2ee15359ca687b03244e166b82d9e4c3491604fbd8c",
+      "size": 3484,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-fix-1-review-package.md",
+      "sha256": "e31e26f08f5758c810ec626901ce5f585ad1c3d806a2255ddba7f761624a7809",
+      "size": 32935,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-fix-2-review-package.md",
+      "sha256": "6f8b5c850a567fac8ade5ec544ab1fdef79e9fd01f9fd8c88e481c097d7e7854",
+      "size": 23905,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-fix-3-review-package.md",
+      "sha256": "bb3b3bcd5f037440bc002cb529cd840e2f069a8748ea37af9f6b8f7d6874f4d5",
+      "size": 19741,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-production-entry-fix-1-review-package.md",
+      "sha256": "5ef85b7965bcac3fac926180901cf215bfc160bbd3b8c42e6a7df0f09a8d337c",
+      "size": 1610,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-production-entry-review-package.md",
+      "sha256": "6dae33aaa7040a43697dda1e3c7c25b767195c278e521b151d03a1c677b3e778",
+      "size": 1971,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-report.md",
+      "sha256": "0706cd4e3dc002347b098b1bb01c0f92b380b9086ce347b125f907345b490639",
+      "size": 47213,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-6-review-package.md",
+      "sha256": "b53de89e5b0c7feaa6b134a5b905d95ea995c00700e3ed6a2b9821c08fc42192",
+      "size": 97112,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-7-brief.md",
+      "sha256": "2c76ea67dd1d7a936d79d8d743fcba7efd4f67517586972af113c7522d1c7e21",
+      "size": 3252,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-7-fix-1-review-package.md",
+      "sha256": "5a61e2ac4a42880db3aa968c5d237119709f069b39e1a270befd806297adbf4d",
+      "size": 3634,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-7-fix-2-review-package.md",
+      "sha256": "84f88c17cd32de6ee8b821def6c6d2868858602768360fcfaaf97ce09e394abc",
+      "size": 2037,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-7-report.md",
+      "sha256": "70bebb51bff953700d2e6be4b83a49e61398758e6833c578e525edc0ffce6d69",
+      "size": 44893,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-7-review-package.md",
+      "sha256": "5cef6343c6e3db75436f4a8469d89a653fd81922e261de31881f78e7d3ff5c68",
+      "size": 3684,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-brief.md",
+      "sha256": "c4eb1d6187e1c0d13c9905167cb8eefe18cb030c856f07c283bc0476a5a76305",
+      "size": 6352,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-fix-1-review-package.md",
+      "sha256": "4ce941e807a87657659a29ae044257900a3a94f1a449fe6b4030e5cc9c6803b9",
+      "size": 5022,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-fix-2-review-package.md",
+      "sha256": "5c783ec6e37a606b047b0a29c7840d9a30897fc6968f4e98018f2b6d9a5d6c1e",
+      "size": 2425,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md",
+      "sha256": "c0d7a6b69678a04fe4dda48df36d4495044995bdef70e9e120b7891fe7f2fcea",
+      "size": 61548,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-review-package.md",
+      "sha256": "5944bc27be141612a77c15bc72395b92da2c1ca9bb36fa58d4a0f42b8ac54725",
+      "size": 4341,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-shared-defect.md",
+      "sha256": "598c74351dfa540cb82a5d346716d2b44b3170cdaf4e41b6bcca0a7914bd62ad",
+      "size": 948,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-9-brief.md",
+      "sha256": "489de49ec333fe265fb09e5886f14f3a538cc386b311f3ac50942c8bcb0d8854",
+      "size": 6942,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-9-fix-1-review-package.md",
+      "sha256": "d7f7edc149e01f7c2bcdc94f040d50bdde45ef3e071e470f7df0c064ea06466d",
+      "size": 4473,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-9-report.md",
+      "sha256": "d822b1330fefef0a0dbbda07887469ee3c1f96d5417a3d4887ce4d050a996459",
+      "size": 50667,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-9-review-package.md",
+      "sha256": "91e3fa5fc342e30b387e08e711818e8534bcfa439b697f7b2284ad2f419407a9",
+      "size": 4275,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/progress.md",
+      "sha256": "7da6890d24b98aa7a3d38421c2cc9abd564279bf7ba2282c5c4fe6620eb7f053",
+      "size": 2871,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-1-brief.md",
+      "sha256": "ba66bad68a4c5b0c88c26faaafa95e7f3b715802fe7ffc893679f95927f63f9f",
+      "size": 4573,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-1-report.md",
+      "sha256": "0a862147a33c182732068062975e39cc4f7d0c73ab8e41ac580a1382ce47fca2",
+      "size": 4249,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-1-review-package.md",
+      "sha256": "136f9e9adaa5c9e098ebd21623393fe9af26f6a286f18d36df6c2a59b13de53b",
+      "size": 5946,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-2-brief.md",
+      "sha256": "1e9fd4b6728a2b0f25d68a17bfbc5e731673bb4f39391f7ff26f77960ad9a8de",
+      "size": 3732,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-2-report.md",
+      "sha256": "3d13018204acb8455f32d6143e29bfc19a4d1bd31508c1e0a3a702ad0b78f636",
+      "size": 2897,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-2-review-package.md",
+      "sha256": "8f05d21f8e4f1ad10e6fa16f5448d0fc1adacf9360b644f12e4f13c1978ce85c",
+      "size": 3611,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-3-brief.md",
+      "sha256": "4704ece58f1b2c81aabee9d83058cf406d4aca8cf9d6dc0dbd744437227d60cf",
+      "size": 4247,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-3-report.md",
+      "sha256": "8e638d7599a04beed60b618dbdbf8d77c6fd3ffad193065c35565ffe51900966",
+      "size": 1884,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-3-review-package.md",
+      "sha256": "4327f9691858b755b3b3bc4f9cbf692cbc4c1bf4c3a6b246a0c75c0359d619bb",
+      "size": 5582,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-4-brief.md",
+      "sha256": "d6d53a693f0b73e4aeac24ed1b536eb9f1b5a0cca5c05125be273da3ba07b71c",
+      "size": 8267,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-4-fix-1-review-package.md",
+      "sha256": "3365ef264284cecb5432a208cbc88df571ff5572664c2797a073defd48ccfa42",
+      "size": 3390,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-4-report.md",
+      "sha256": "5aa80e413353887d8233e70e13d56f99d0913d13e5d63caa37730659d12b96a1",
+      "size": 3851,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-4-review-package.md",
+      "sha256": "6b9fc0e3c07adb3728e664f3bc5a39be230cd21bdfa8a473290bdae02471f3f6",
+      "size": 19290,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-5-brief.md",
+      "sha256": "b9f70dc3e8ff18dd6890f5a19a22262383007d7f42a87d0424ea8a5f6100cbc0",
+      "size": 3803,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-5-report.md",
+      "sha256": "ef8c4552824e0e9556acb5ed9eaee0660fde42f6563b79850b4426a0b79d5bc5",
+      "size": 2762,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-5-review-package.md",
+      "sha256": "370137f62f287db4e677ee6ae6611ef0868e70214a7c04b81c9a1c95f491a002",
+      "size": 8201,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-6-brief.md",
+      "sha256": "bd8b5fbbe0e10c646288e6ff8a1853250b67ad423b832c5c283007041a44e38b",
+      "size": 2980,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-6-report.md",
+      "sha256": "ba83d61b9444270b01d47f8302e67bea8616c2d98d7a0a766730828abb0785ed",
+      "size": 8714,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-6-review-package.md",
+      "sha256": "f68bf1cdd26712b0d2ab29c5dab5272eab83976bed9a6fcc074e11d2aa854e05",
+      "size": 8234,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-7-brief.md",
+      "sha256": "36542138d875d935c37b9e2f3ee0fb4c6d1c6c79876277cc8c034cc091aff964",
+      "size": 2488,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-7-report.md",
+      "sha256": "8ad7d52f6b5f8743b83b9e98549e20ed5ac95fd14c47a60a4a512181dd11940c",
+      "size": 5118,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-8-final-review-fixes-brief.md",
+      "sha256": "d6fed42aec07da2181666acf486015b83acd6888ce2898d96f2a005d9916d8fb",
+      "size": 5250,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/docs/sdd/2026-08-16-windows-fem-environment-implementation-plan/task-8-final-review-fixes-report.md",
+      "sha256": "95f4a02cfb5e6d33b48d236e750a06bd107bf257409c41ae9eafc2a886a12a3f",
+      "size": 4555,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/README.md",
+      "sha256": "51e24e1f2b19ffe99eede91afdf2c8e923d9571ba38a6e7a2467c880e9f6d06a",
+      "size": 1692,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/requirements-win.lock",
+      "sha256": "4fd4b04d48a8bae8b499ce117d16153f98e1d090323bd5da033e824f0cbda1cd",
+      "size": 1180,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/requirements-win.txt",
+      "sha256": "1b42fc88eeacd2633c5d08610147ac0dd8c2e1e8d596ee4433e1fb98d12f3783",
+      "size": 76,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/setup_environment.ps1",
+      "sha256": "3697cfadb3cee62e7c1a98f9e5d5dea2b77c8974c58c773d8bf35068c7ae69c9",
+      "size": 6506,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/test_verify_environment.py",
+      "sha256": "27ada3a3f998201024ad860c98bde03e1c09ffa34eabdfde921ae8965f035dd9",
+      "size": 3126,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/environment/verify_environment.py",
+      "sha256": "db15a021a1125ebf81faa4e76553b07328546cb2362d760c19d44cdb707092d5",
+      "size": 4792,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/test_accepted_experiments.py",
+      "sha256": "6da6fe1b550a6ba04a15dda8c6a69979e6399f49e60d70f0ccfead98e18e7db0",
+      "size": 55895,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/test_environment_structure.py",
+      "sha256": "fcb6a3c61c35616a0a290512dcb35ea1e01ffce28cfe0ec9125525e47126a268",
+      "size": 19016,
+      "source_mode": 511
+    },
+    {
+      "path": "experiments/test_notes_experiment_structure.py",
+      "sha256": "907f630ef622c9c1bea2e0ddfa880a88542e813dfb8d519cc8237f59474ae0e2",
+      "size": 5761,
+      "source_mode": 511
+    },
+    {
+      "path": "notes.md",
+      "sha256": "55c532404461896e13fc202c9c6d49fdc2088944a84517a27a41bf87396f5440",
+      "size": 19489,
+      "source_mode": 511
+    },
+    {
+      "path": "notes_experiment.md",
+      "sha256": "8f17d90d04b5ea620916d796b69ecf42ab8bd0d72604e37d0607ca1a25b7b386",
+      "size": 174401,
+      "source_mode": 511
+    }
+  ],
+  "exclusions": [
+    ".pytest_cache",
+    ".tmp",
+    ".venv",
+    "__pycache__",
+    "_temporary",
+    "tmp"
+  ],
+  "schema_version": 1,
+  "source_root": "/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss"
+}

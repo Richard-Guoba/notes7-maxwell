@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Unified mode-to-loss chain</title>
+  <desc id="desc">Six equal physical stages, linked by relationship-flow arrows, map one-to-one to six mathematical objects. The final stage distinguishes K as the environment-input map from L as the signal-to-loss output.</desc>
+  <defs>
+    <marker id="relationship-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#172033"/>
+    </marker>
+    <style>
+      text { fill: #172033; font-family: Arial, Helvetica, sans-serif; }
+      .title { font-size: 27px; font-weight: 700; }
+      .teaching { font-size: 14px; fill: #475569; }
+      .section-label { font-size: 14px; font-weight: 700; fill: #475569; letter-spacing: .4px; }
+      .stage { font-size: 15px; font-weight: 700; }
+      .math { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 700; }
+      .math-wide { font-family: Georgia, "Times New Roman", serif; font-size: 14px; font-weight: 700; }
+      .key { font-size: 14px; font-weight: 700; fill: #4c1d95; }
+      .key-detail { font-size: 14px; fill: #334155; }
+      .mapping-label { font-size: 13px; font-weight: 700; fill: #4f6278; letter-spacing: .3px; }
+      .strip-label { font-size: 14px; font-weight: 700; fill: #c1465b; }
+      .strip-text { font-size: 15px; font-weight: 700; fill: #172033; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="43" text-anchor="middle" class="title">One chain links available modes, occupied amplitudes, propagation, and loss channels</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="68" text-anchor="middle" class="teaching">Dark arrows show staged relationships between descriptions; they do not assert a photon trajectory.</text>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="36" y="105" class="section-label">PHYSICAL DESCRIPTION</text>
+  <g fill="#e8eef5" stroke="#5f7692" stroke-width="2">
+    <rect class="physical-card" x="36" y="128" width="163" height="132" rx="14"/>
+    <rect class="physical-card" x="229" y="128" width="163" height="132" rx="14"/>
+    <rect class="physical-card" x="422" y="128" width="163" height="132" rx="14"/>
+    <rect class="physical-card" x="615" y="128" width="163" height="132" rx="14"/>
+    <rect class="physical-card" x="808" y="128" width="163" height="132" rx="14"/>
+    <rect class="physical-card" x="1001" y="128" width="163" height="132" rx="14"/>
+  </g>
+  <g fill="none" stroke="#172033" stroke-width="3" marker-end="url(#relationship-arrow)">
+    <line x1="199" y1="194" x2="223" y2="194"/>
+    <line x1="392" y1="194" x2="416" y2="194"/>
+    <line x1="585" y1="194" x2="609" y2="194"/>
+    <line x1="778" y1="194" x2="802" y2="194"/>
+    <line x1="971" y1="194" x2="995" y2="194"/>
+  </g>
+
+  <g class="stage" text-anchor="middle">
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="118" y="177">geometry + materials</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="118" y="202">+ boundaries</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="311" y="164">complete Maxwell basis</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="311" y="190"><tspan font-family="Georgia, 'Times New Roman', serif">{eₘ, βₘ}</tspan></text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="504" y="164">source / preparation</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="504" y="190">amplitudes <tspan font-family="Georgia, 'Times New Roman', serif">fₘ(ω)</tspan></text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="697" y="177">interfaces: overlap</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="697" y="202">and scattering</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="890" y="151">uniform propagation</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="890" y="177">and coherent</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="890" y="203">interference</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1083" y="151">monitored output</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1083" y="177">+ orthogonal</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1083" y="203">loss channels</text>
+  </g>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="36" y="305" class="section-label">MATHEMATICAL OBJECT</text>
+  <g stroke="#4f6278" stroke-width="2.5" stroke-dasharray="7 6">
+    <line x1="118" y1="260" x2="118" y2="356"/>
+    <line x1="311" y1="260" x2="311" y2="356"/>
+    <line x1="504" y1="260" x2="504" y2="356"/>
+    <line x1="697" y1="260" x2="697" y2="356"/>
+    <line x1="890" y1="260" x2="890" y2="356"/>
+    <line x1="1083" y1="260" x2="1083" y2="356"/>
+  </g>
+  <rect x="516" y="278" width="168" height="27" rx="13" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="297" text-anchor="middle" class="mapping-label">ONE-TO-ONE MAPPING</text>
+
+  <g fill="#ffffff" stroke="#8da1b8" stroke-width="2">
+    <rect class="math-card" x="36" y="364" width="163" height="78" rx="12"/>
+    <rect class="math-card" x="229" y="364" width="163" height="78" rx="12"/>
+    <rect class="math-card" x="422" y="364" width="163" height="78" rx="12"/>
+    <rect class="math-card" x="615" y="364" width="163" height="78" rx="12"/>
+    <rect class="math-card" x="808" y="364" width="163" height="78" rx="12"/>
+    <rect class="math-card" x="1001" y="364" width="163" height="78" rx="12"/>
+  </g>
+  <g text-anchor="middle">
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="118" y="411" class="math">ε(r,ω)</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="311" y="400" class="math-wide">Maxwell</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="311" y="421" class="math-wide">eigenproblem</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="504" y="411" class="math">|Ψ⟩ and fₘ</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="697" y="411" class="math">S(ω) or cₘ</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="890" y="411" class="math">exp(iβₘz)</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1083" y="400" class="math-wide">T with K input</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1083" y="421" class="math-wide">and L loss output</text>
+  </g>
+
+  <g aria-label="K and L channel distinction">
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1001" y="469" class="key-detail">K: environment-input map</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1001" y="493" class="key-detail">L: signal-to-loss output</text>
+  </g>
+
+  <rect x="55" y="535" width="1090" height="70" rx="14" fill="#fff1f2" stroke="#c1465b" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="82" y="564" class="strip-label">OPERATIONAL LOSS</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="82" y="586" class="strip-text">Restricting attention to monitored outputs defines loss operationally.</text>
+</svg>

@@ -1,0 +1,107 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/run_1d.py experiments/ch01_single_waveguide/triangular/run_1d.py
+index ba7d513..9bb5468 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/run_1d.py
++++ experiments/ch01_single_waveguide/triangular/run_1d.py
+@@ -940,74 +940,92 @@ def _write_figures(
+         ],
+         projection["amplitudes"],
+         {
+             "guided": ledger["guided_probability"],
+             "unrepresented": ledger["radiation_or_unrepresented_probability"],
+             "closure error": ledger["numerical_closure_error"],
+         },
+         staging / "1d_photon_projection.png",
+         "Experiment 1D photon projection — all retained bound-mode amplitudes",
+     )
+     maximum_points = max(len(sweep["points"]) for sweep in sweeps.values())
+     # The common plot contract requires one finite abscissa shared by every
+     # series.  The reduced test profile deliberately has two-point device
+     # sweeps but all three required corner cases, so its figure shows the full
+     # corner series rather than inventing or padding a nonexistent device point.
+     sweep_series = {
+         name: [point["guided_probability"] for point in sweep["points"]]
+         for name, sweep in sweeps.items()
+         if len(sweep["points"]) == maximum_points
+     }
+     plot_sweep(
+         np.arange(maximum_points),
+         sweep_series,
+         "ordered sweep point (values recorded in JSON)",
+         "guided probability",
+         staging / "1d_corner_parameter_sweeps.png",
+         "Experiment 1D corner and parameter sweeps — rebuilt geometry versus reused source basis",
+     )
+     mesh_points = convergence[0]["points"]
+     domain_points = convergence[1]["points"]
++    order_points = convergence[2]["points"]
+     mesh_values = np.asarray([point["n_eff"] for point in mesh_points], dtype=complex)
+     domain_values = np.asarray([point["n_eff"] for point in domain_points], dtype=complex)
++    metrics = {
++        "mesh Δn_eff [1]": np.abs(mesh_values[-2:] - mesh_values[-1]),
++        "domain Δn_eff [1]": np.abs(domain_values[-2:] - domain_values[-1]),
++    }
++    thresholds = {
++        "mesh Δn_eff [1]": MESH_NEFF_DRIFT_THRESHOLD,
++        "domain Δn_eff [1]": DOMAIN_NEFF_DRIFT_THRESHOLD,
++    }
++    caption = (
++        "Experiment 1D convergence — final mesh and domain n_eff drift "
++        "(dimensionless); strict threshold 1e-3; order spot check not run in test profile"
++    )
++    if len(order_points) >= 2:
++        order_values = np.asarray(
++            [point["n_eff"] for point in order_points], dtype=complex
++        )
++        order_label = "order Δn_eff [1]"
++        metrics[order_label] = np.abs(order_values[-2:] - order_values[-1])
++        thresholds[order_label] = MESH_NEFF_DRIFT_THRESHOLD
++        caption = (
++            "Experiment 1D convergence — final mesh, domain, and order n_eff drift "
++            "(dimensionless); strict threshold 1e-3"
++        )
+     plot_convergence(
+-        [f"level {index}" for index in range(len(mesh_points))],
+-        {
+-            "mesh_neff_drift": np.abs(mesh_values - mesh_values[-1]),
+-            "domain_neff_drift": np.abs(domain_values - domain_values[-1]),
+-        },
+-        {
+-            "mesh_neff_drift": MESH_NEFF_DRIFT_THRESHOLD,
+-            "domain_neff_drift": DOMAIN_NEFF_DRIFT_THRESHOLD,
+-        },
++        ("comparison case", "family reference"),
++        metrics,
++        thresholds,
+         staging / "1d_convergence.png",
+-        "Experiment 1D convergence — mesh, distant domain, and order evidence",
++        caption,
+     )
+ 
+ 
+ def _execute_production_spectrum(
+     relative_frequencies: Sequence[float],
+     *,
+     accepted_beta_per_um: complex,
+     accepted_overlap_amplitude: complex,
+     solve_off_carrier,
+ ) -> list[dict[str, Any]]:
+     """Reuse the accepted carrier and rebuild exactly the off-carrier samples."""
+     samples: list[dict[str, Any]] = []
+     for index, relative_offset in enumerate(relative_frequencies):
+         offset = float(relative_offset)
+         if offset == 0.0:
+             samples.append(
+                 {
+                     "solve_token": "accepted",
+                     "basis_policy": "accepted_modal_basis_reused",
+                     "beta_per_um": complex(accepted_beta_per_um),
+                     "overlap_amplitude": complex(accepted_overlap_amplitude),
+                     "tracking": None,
+                 }
+             )
+             continue
+         token = f"spectral-{index}"
+         rebuilt = dict(solve_off_carrier(index, offset, token))
+         rebuilt.update(
+             {
+                 "solve_token": token,

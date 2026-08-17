@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Unitary coordinates for propagation eigenmodes and localized fields</title>
+  <desc id="desc">Equal cards show the propagation eigenbasis and the localized basis. Separate transformation arrows do not cross equations, and the warning states the orthonormal-basis condition for the unitary map.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4f6278"/></marker>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#17263a}.title{font-size:28px;font-weight:700}.subtitle{font-size:15px;fill:#4f6278}.cardtitle{font-size:19px;font-weight:700}.label{font-size:15px;fill:#4f6278}.math{font-family:Georgia,serif;font-size:20px}.arrowlabel{font-size:13px;fill:#4f6278}.warning{font-size:16px;font-weight:700}.warningcopy{font-size:14px;fill:#4f6278}
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="42" text-anchor="middle" class="title">One guided subspace, two useful coordinate systems</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="68" text-anchor="middle" class="subtitle">A unitary coordinate change describes the same field in propagation and path-oriented coordinates.</text>
+  <rect x="64" y="126" width="354" height="286" rx="16" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="241" y="161" text-anchor="middle" class="cardtitle">propagation eigenbasis</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="241" y="187" text-anchor="middle" class="label">diagonal propagation</text>
+  <rect x="100" y="218" width="282" height="62" rx="10" fill="#e8eef3" stroke="#2697bd" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="241" y="257" text-anchor="middle" class="math">{e₊, e₋}</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="241" y="314" text-anchor="middle" class="label">global even / odd fields</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="241" y="343" text-anchor="middle" class="label">coefficients gain phase independently</text>
+  <rect x="782" y="126" width="354" height="286" rx="16" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="959" y="161" text-anchor="middle" class="cardtitle">localized basis</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="959" y="187" text-anchor="middle" class="label">easy path interpretation</text>
+  <rect x="818" y="218" width="282" height="62" rx="10" fill="#e8eef3" stroke="#2697bd" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="959" y="257" text-anchor="middle" class="math">{uₐ, u<tspan baseline-shift="sub" font-size="13px">b</tspan>}</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="959" y="314" text-anchor="middle" class="label">fields centred on core a / core b</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="959" y="343" text-anchor="middle" class="label">coordinates expose path amplitudes</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="215" text-anchor="middle" class="arrowlabel">unitary coordinate change</text>
+  <path d="M430 238H770" fill="none" stroke="#4f6278" stroke-width="3" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="278" text-anchor="middle" class="math">e₊ = (uₐ + u<tspan baseline-shift="sub" font-size="13px">b</tspan>)/√2   e₋ = (uₐ − u<tspan baseline-shift="sub" font-size="13px">b</tspan>)/√2</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="321" text-anchor="middle" class="math">uₐ = (e₊ + e₋)/√2   u<tspan baseline-shift="sub" font-size="13px">b</tspan> = (e₊ − e₋)/√2</text>
+  <path d="M770 345H430" fill="none" stroke="#4f6278" stroke-width="3" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="369" text-anchor="middle" class="arrowlabel">inverse unitary coordinate change</text>
+  <rect x="126" y="468" width="948" height="108" rx="14" fill="#fff7ed" stroke="#ea6b19" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="507" text-anchor="middle" class="warning"><tspan font-family="STIX Two Text, Cambria Math, Georgia, serif">E = g₁ + g₂</tspan><tspan dx="5" font-family="Arial, Helvetica, sans-serif">alone does not define a modal basis.</tspan></text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="537" text-anchor="middle" class="warningcopy">The shown unitary map requires orthonormal bases under the declared inner product.</text>
+</svg>

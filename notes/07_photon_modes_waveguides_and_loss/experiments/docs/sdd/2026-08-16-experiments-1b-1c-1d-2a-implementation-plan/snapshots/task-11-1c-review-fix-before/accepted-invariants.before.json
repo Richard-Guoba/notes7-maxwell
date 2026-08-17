@@ -1,0 +1,16 @@
+{
+  "closure": 0.0,
+  "domain_drift": 2.358865684826128e-05,
+  "guided_probability": 0.9310523322653209,
+  "max_intensity_raw_femwell": 579.2963268806732,
+  "max_power_error": 1.1102230246251565e-16,
+  "max_principal_Ex_raw_femwell": 24.06857530502845,
+  "max_principal_Hx_raw_femwell": 0.007531999476705484,
+  "max_residual": 8.007260468247265e-14,
+  "max_source_Ex_si_v_per_m": 35124262.54272831,
+  "mesh_drift": 4.3791461938447185e-05,
+  "order_drift": 8.312615643624177e-05,
+  "principal_neff": 1.5129597347474177,
+  "tm_neff": 1.4744575845746204,
+  "tracking_min": 0.9938062687575109
+}

@@ -1,0 +1,66 @@
+{
+  "experiment_id": "1C",
+  "title": "rectangular dielectric waveguide",
+  "status": "planned",
+  "solver": {
+    "name": "femwell",
+    "version": "not-installed"
+  },
+  "geometry": {
+    "width": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "height": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "aspect_ratio": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "corner_radius": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "sidewall_angle": {"value": null, "unit": "deg", "selection_status": "unselected"}
+  },
+  "materials": {
+    "core_index": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "upper_cladding_index": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "lower_cladding_index": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "substrate_index": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "material_dispersion_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "anisotropy_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "absorption_imag_epsilon": {"value": null, "unit": "1", "selection_status": "unselected"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": null, "unit": "um", "selection_status": "unselected"}
+  },
+  "source": {
+    "waist_x": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "waist_y": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "offset_x": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "offset_y": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "jones_x": {"value": null, "unit": "complex-amplitude", "selection_status": "unselected"},
+    "jones_y": {"value": null, "unit": "complex-amplitude", "selection_status": "unselected"},
+    "relative_phase": {"value": null, "unit": "rad", "selection_status": "unselected"},
+    "spectral_bandwidth": {"value": null, "unit": "rad/s", "selection_status": "unselected"}
+  },
+  "numerical": {
+    "mesh_order": {"value": null, "unit": "count", "selection_status": "unselected"},
+    "mesh_size": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "corner_refinement_size": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "domain_width": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "domain_height": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "pml_thickness": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "eigenvalue_search_center": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "requested_mode_count": {"value": null, "unit": "count", "selection_status": "unselected"},
+    "eigensolver_tolerance": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "spectral_samples": {"value": null, "unit": "count", "selection_status": "unselected"}
+  },
+  "requested_outputs": [
+    "V",
+    "mode_count",
+    "beta",
+    "effective_index",
+    "complex_mode_fields",
+    "complex_overlap",
+    "guided_probability",
+    "convergence_records",
+    "group_index",
+    "polarization_fraction",
+    "effective_area",
+    "confinement",
+    "longitudinal_poynting_flux"
+  ]
+}
+

@@ -1,0 +1,120 @@
+warning: in the working copy of 'experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/run_1d.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments/ch01_single_waveguide/triangular/run_1d.py', LF will be replaced by CRLF the next time Git touches it
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/run_1d.py experiments/ch01_single_waveguide/triangular/run_1d.py
+index c2fecc6..7af7efb 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/run_1d.py
++++ experiments/ch01_single_waveguide/triangular/run_1d.py
+@@ -1,58 +1,113 @@
+ """Experiment 1D full-vector triangular dielectric-waveguide driver."""
+ 
+ from __future__ import annotations
+ 
+ import argparse
+ from copy import deepcopy
+ from dataclasses import asdict, replace
+ from datetime import datetime, timezone
+ import hashlib
+ from importlib import metadata
+ import json
+ import math
++import os
+ from pathlib import Path
+ import platform
+ import shutil
++import sys
+ import tempfile
+ from typing import Any, Mapping, Sequence
+ 
++
++def _absolute_path_key(value: object) -> str | None:
++    """Return a lexical key for an absolute path without following it."""
++    try:
++        raw_path = os.fspath(value)
++    except TypeError:
++        return None
++    if not isinstance(raw_path, str) or not raw_path:
++        return None
++    if not Path(raw_path).is_absolute():
++        return None
++    return os.path.normcase(os.path.normpath(raw_path))
++
++
++def _bootstrap_direct_execution_imports() -> None:
++    """Expose the validated Notes 7 package root for direct file execution."""
++    if __package__ not in {None, ""}:
++        return
++    driver_path = Path(__file__).resolve()
++    expected_ancestors = (
++        "triangular",
++        "ch01_single_waveguide",
++        "experiments",
++        "07_photon_modes_waveguides_and_loss",
++        "notes",
++    )
++    actual_ancestors = tuple(driver_path.parents[index].name for index in range(5))
++    notes_root = driver_path.parents[3]
++    expected_driver = (
++        notes_root
++        / "experiments"
++        / "ch01_single_waveguide"
++        / "triangular"
++        / "run_1d.py"
++    )
++    if actual_ancestors != expected_ancestors or driver_path != expected_driver:
++        raise RuntimeError(
++            "direct Experiment 1D entry point has an unexpected Notes 7 ancestry"
++        )
++    if not (notes_root / "experiments" / "__init__.py").is_file():
++        raise RuntimeError("validated Notes 7 experiments package is missing")
++    notes_root_text = str(notes_root)
++    notes_root_key = _absolute_path_key(notes_root_text)
++    sys.path[:] = [
++        entry
++        for entry in sys.path
++        if _absolute_path_key(entry) != notes_root_key
++    ]
++    sys.path.insert(0, notes_root_text)
++
++
++_bootstrap_direct_execution_imports()
++
+ import matplotlib
+ 
+ matplotlib.use("Agg")
+ import matplotlib as mpl
+ import numpy as np
+ import scipy
+ import skfem
+ from scipy.constants import c
+ from shapely.geometry import box
+ from skfem import Functional
+ 
+ from experiments.common.convergence import (
+     DOMAIN_NEFF_DRIFT_THRESHOLD,
+     EIGENPAIR_RESIDUAL_THRESHOLD,
+     MESH_NEFF_DRIFT_THRESHOLD,
+     TRACKED_OVERLAP_THRESHOLD,
+     ConvergenceError,
+     GateDecision,
+     evaluate_convergence,
+     require_all_gates,
+ )
+ from experiments.common.experiment_artifacts import (
+     RESULT_SCHEMA_VERSION,
+     canonical_scientific_parameter_hash,
+     staged_publication,
+     write_complex_npz,
+     write_results_json,
+ )
+ from experiments.common.experiment_plots import (
+     plot_convergence,
+     plot_geometry,
+     plot_mode_components,
+     plot_projection,
+     plot_sweep,
+ )
+ from experiments.common.fem_geometry import build_waveguide_mesh, triangle_core
+ from experiments.common.fem_modes import ModeSolve, SolvedMode, solve_modes
+ from experiments.common.modal_analysis import (
+     FEMWELL_FIELD_TO_SI,
+     classify_mode,

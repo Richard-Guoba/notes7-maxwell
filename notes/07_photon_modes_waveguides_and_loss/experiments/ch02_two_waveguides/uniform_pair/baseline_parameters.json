@@ -1,0 +1,82 @@
+{
+  "experiment_id": "2A",
+  "title": "uniform pair of straight waveguides",
+  "status": "implemented",
+  "solver": {
+    "name": "femwell",
+    "version": {"femwell": "0.1.12", "scikit-fem": "12.0.2", "gmsh": "4.15.2"}
+  },
+  "geometry": {
+    "guide_a_experiment": {"value": "1C", "unit": "experiment-id", "selection_status": "unselected"},
+    "guide_b_experiment": {"value": "1C", "unit": "experiment-id", "selection_status": "unselected"},
+    "edge_gap": {"value": 0.30, "unit": "um", "selection_status": "unselected"},
+    "lateral_offset": {"value": 0.0, "unit": "um", "selection_status": "unselected"},
+    "vertical_offset": {"value": 0.0, "unit": "um", "selection_status": "unselected"},
+    "orientation_difference": {"value": 0.0, "unit": "deg", "selection_status": "unselected"},
+    "width_mismatch": {"value": 0.0, "unit": "um", "selection_status": "unselected"},
+    "height_mismatch": {"value": 0.0, "unit": "um", "selection_status": "unselected"}
+  },
+  "materials": {
+    "guide_a_material_model": {"value": "SiN/SiO2", "unit": "label", "selection_status": "unselected"},
+    "guide_b_material_model": {"value": "SiN/SiO2", "unit": "label", "selection_status": "unselected"},
+    "index_mismatch": {"value": 0.0, "unit": "1", "selection_status": "unselected"},
+    "material_dispersion_model": {"value": "nondispersive", "unit": "label", "selection_status": "unselected"},
+    "anisotropy_model": {"value": "isotropic", "unit": "label", "selection_status": "unselected"},
+    "absorption_imag_epsilon": {"value": 0.0, "unit": "1", "selection_status": "unselected"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": 1.55, "unit": "um", "selection_status": "unselected"}
+  },
+  "source": {
+    "excited_guide": {"value": "A", "unit": "label", "selection_status": "unselected"},
+    "guide_a_amplitude": {"value": "1+0j", "unit": "complex-amplitude", "selection_status": "unselected"},
+    "guide_b_amplitude": {"value": "0+0j", "unit": "complex-amplitude", "selection_status": "unselected"},
+    "relative_phase": {"value": 0.0, "unit": "rad", "selection_status": "unselected"},
+    "polarization": {"value": "quasi-TE", "unit": "label", "selection_status": "unselected"},
+    "spectral_bandwidth": {"value": 1.215259e12, "unit": "rad/s", "selection_status": "unselected"}
+  },
+  "numerical": {
+    "mesh_order": {"value": 1, "unit": "count", "selection_status": "unselected"},
+    "core_mesh_size": {"value": 0.06, "unit": "um", "selection_status": "unselected"},
+    "gap_mesh_size": {"value": 0.03, "unit": "um", "selection_status": "unselected"},
+    "cladding_mesh_size": {"value": 0.20, "unit": "um", "selection_status": "unselected"},
+    "domain_width": {"value": 5.0, "unit": "um", "selection_status": "unselected"},
+    "domain_height": {"value": 4.0, "unit": "um", "selection_status": "unselected"},
+    "pml_thickness": {"value": 0.0, "unit": "um", "selection_status": "unselected"},
+    "eigenvalue_search_center": {"value": 1.70, "unit": "1", "selection_status": "unselected"},
+    "requested_mode_count": {"value": 8, "unit": "count", "selection_status": "unselected"},
+    "eigensolver_tolerance": {"value": 1e-8, "unit": "1", "selection_status": "unselected"},
+    "spectral_samples": {"value": 9, "unit": "count", "selection_status": "unselected"}
+  },
+  "requested_outputs": [
+    "isolated_mode_data",
+    "global_supermode_fields",
+    "global_mode_classification",
+    "global_propagation_constants",
+    "beta_plus",
+    "beta_minus",
+    "delta_beta",
+    "gram_matrix",
+    "projected_beta_matrix",
+    "onsite_beta_a",
+    "onsite_beta_b",
+    "kappa",
+    "detuning",
+    "generalized_rabi_frequency",
+    "isolated_to_onsite_discrepancy",
+    "basis_validity_residual",
+    "localized_basis_transformation",
+    "maximum_transfer",
+    "length_50_50",
+    "length_transfer",
+    "localized_complex_amplitudes",
+    "group_response",
+    "dispersion_bandwidth",
+    "desired_guide_power",
+    "unwanted_guided_power",
+    "leaky_radiative_power",
+    "absorption",
+    "numerical_residual",
+    "convergence_records"
+  ]
+}

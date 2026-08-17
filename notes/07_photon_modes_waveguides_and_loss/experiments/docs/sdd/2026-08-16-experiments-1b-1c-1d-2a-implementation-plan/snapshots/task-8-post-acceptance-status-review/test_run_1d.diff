@@ -1,0 +1,133 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/test_run_1d.py experiments/ch01_single_waveguide/triangular/test_run_1d.py
+index cd6b0e0..f801a3a 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/test_run_1d.py
++++ experiments/ch01_single_waveguide/triangular/test_run_1d.py
+@@ -207,39 +207,94 @@ class SpectralExecutionTest(TestCase):
+         carrier = samples[4]
+         self.assertEqual(carrier["solve_token"], "accepted")
+         self.assertEqual(carrier["basis_policy"], "accepted_modal_basis_reused")
+         self.assertEqual(carrier["beta_per_um"], 9.5 + 0.0j)
+         self.assertEqual(carrier["overlap_amplitude"], 0.75 + 0.25j)
+         self.assertIsNone(carrier["tracking"])
+         self.assertTrue(
+             all(
+                 sample["basis_policy"] == "mesh_and_modes_rebuilt"
+                 for index, sample in enumerate(samples)
+                 if index != 4
+             )
+         )
+ 
+ 
++class LifecycleStatusContractTest(TestCase):
++    def test_exact_planned_and_implemented_records_share_the_scientific_contract(self):
++        # Break caught: freezing the lifecycle status inside the scientific
++        # record makes the accepted implemented reproduction fail before FEM.
++        baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
++        for status in ("planned", "implemented"):
++            with self.subTest(status=status):
++                record = json.loads(json.dumps(baseline))
++                record["status"] = status
++                run_1d._validate_frozen_external_record(record)
++
++    def test_other_statuses_and_nonstatus_drift_reject_before_any_work(self):
++        # Break caught: broad status relaxation, missing/type-coerced status,
++        # or status normalization accidentally excluding a scientific field.
++        baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
++        variants = []
++        for status in ("test", "accepted", "smoke-test", "", 1):
++            record = json.loads(json.dumps(baseline))
++            record["status"] = status
++            variants.append((f"status {status!r}", record))
++        missing = json.loads(json.dumps(baseline))
++        del missing["status"]
++        variants.append(("missing status", missing))
++        scientific_drift = json.loads(json.dumps(baseline))
++        scientific_drift["materials"]["core_index"]["value"] = 2.1
++        variants.append(("non-status core-index drift", scientific_drift))
++
++        for label, parameters in variants:
++            with self.subTest(label=label), tempfile.TemporaryDirectory(
++                dir=NOTES_ROOT,
++                prefix="task8-1d-status-contract-",
++            ) as directory:
++                root = Path(directory)
++                parameter_path = root / "parameters.json"
++                parameter_path.write_text(json.dumps(parameters), encoding="utf-8")
++                output = root / "output"
++                output.mkdir()
++                with mock.patch.object(
++                    run_1d.tempfile,
++                    "TemporaryDirectory",
++                    side_effect=AssertionError("temporary work was reached"),
++                ), mock.patch.object(
++                    run_1d,
++                    "build_1d_case",
++                    side_effect=AssertionError("case building was reached"),
++                ), mock.patch.object(
++                    run_1d,
++                    "solve_modes",
++                    side_effect=AssertionError("solver was reached"),
++                ):
++                    with self.assertRaises(ValueError):
++                        run_1d.run(parameter_path, output, profile="test")
++                self.assertEqual(list(output.iterdir()), [])
++
++
+ class FrozenContractIsolationTest(TestCase):
+     def test_canonical_path_alias_cannot_redefine_the_approved_external_contract(self):
+         # Break caught: deriving the expected record by rereading the runtime
+         # canonical file makes a direct mutation tautologically equal to its
+         # own "expected" value, so unsupported physics reaches temporary work.
+         baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+         mutations = (
+             ("title", lambda record: record.__setitem__("title", "mutated title")),
+-            ("status", lambda record: record.__setitem__("status", "implemented")),
++            ("status", lambda record: record.__setitem__("status", "smoke-test")),
+             ("solver", lambda record: record["solver"].__setitem__("name", "comsol")),
+             (
+                 "core index",
+                 lambda record: record["materials"]["core_index"].__setitem__("value", 2.1),
+             ),
+             (
+                 "bulk size",
+                 lambda record: record["numerical"]["bulk_mesh_size"].__setitem__("value", 0.16),
+             ),
+             (
+                 "wavelength",
+                 lambda record: record["wavelength"]["vacuum_wavelength"].__setitem__("value", 1.56),
+             ),
+             (
+                 "source",
+@@ -738,31 +793,31 @@ class Run1DTest(TestCase):
+         # scientific baseline reaches temporary work because only a subset of
+         # the frozen record was preflighted by the experiment driver.
+         baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+         mutations = []
+ 
+         def changed(label, mutate):
+             record = json.loads(json.dumps(baseline))
+             mutate(record)
+             mutations.append((label, record))
+ 
+         changed("solver name", lambda record: record["solver"].__setitem__("name", "comsol"))
+         changed(
+             "solver version",
+             lambda record: record["solver"]["version"].__setitem__("femwell", "9.9.9"),
+         )
+-        changed("status", lambda record: record.__setitem__("status", "implemented"))
++        changed("status", lambda record: record.__setitem__("status", "smoke-test"))
+         changed("title", lambda record: record.__setitem__("title", "changed triangle"))
+         changed(
+             "selection status",
+             lambda record: record["source"]["waist_x"].__setitem__("selection_status", "selected"),
+         )
+         changed(
+             "zero bandwidth",
+             lambda record: record["source"]["spectral_bandwidth"].__setitem__("value", 0.0),
+         )
+         changed(
+             "zero Jones vector",
+             lambda record: (
+                 record["source"]["jones_x"].__setitem__("value", "0+0j"),
+                 record["source"]["jones_y"].__setitem__("value", "0+0j"),
+             ),

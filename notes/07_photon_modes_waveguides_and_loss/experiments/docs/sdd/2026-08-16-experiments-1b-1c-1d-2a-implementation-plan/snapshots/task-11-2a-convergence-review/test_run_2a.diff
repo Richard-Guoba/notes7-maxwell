@@ -1,0 +1,258 @@
+diff --git "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\test_run_2a.py" "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\test_run_2a.py"
+index f3cce2f..3cf054e 100644
+--- "a/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\docs\\sdd\\2026-08-16-experiments-1b-1c-1d-2a-implementation-plan\\snapshots\\task-11-2a-convergence-before\\test_run_2a.py"	
++++ "b/D:\\Desktop\\summer research\\notes\\07_photon_modes_waveguides_and_loss\\experiments\\ch02_two_waveguides\\uniform_pair\\test_run_2a.py"	
+@@ -461,80 +461,253 @@ class FrozenContractTest(TestCase):
+                 ):
+                     with self.assertRaises(ValueError):
+                         run_2a.run(parameters, output, profile="test")
+                 self.assertEqual(list(output.iterdir()), [])
+ 
+     def test_direct_build_order_requires_an_exact_integer_before_meshing(self):
+         # Break caught: bool/float equality with integers changes the finite-
+         # element order accepted by the public build API.
+         record = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+         for invalid in (True, False, 1.0, 2.0):
+             with self.subTest(order=invalid), tempfile.TemporaryDirectory(
+                 dir=NOTES_ROOT, prefix="task9-2a-order-"
+             ) as directory, mock.patch.object(
+                 run_2a,
+                 "build_waveguide_mesh",
+                 side_effect=AssertionError("meshing was reached"),
+             ):
+                 with self.assertRaisesRegex(ValueError, "order.*exact integer"):
+                     run_2a.build_2a_case(
+                         record,
+                         mesh_scale=2.0,
+                         domain_scale=0.8,
+                         order=invalid,
+                         work_dir=Path(directory),
+                     )
+ 
+     def test_absent_supermode_pair_is_rejected_without_eigenvalue_fallback(self):
+         # Break caught: inventing an even/odd pair from an empty or incomplete
+         # candidate list by relying only on expected eigenvalue order.
+         empty = ModeSolve(
+             modes=(),
+             wavelength_um=1.55,
+             mesh_order=1,
+             solver_name="femwell",
+             solver_version="0.1.12",
+         )
+         with self.assertRaisesRegex(ConvergenceError, "even/odd|supermode"):
+             run_2a.select_supermode_pair(empty)
+ 
+ 
++class ConvergenceFigureContractTest(TestCase):
++    @staticmethod
++    def _figure_inputs():
++        field = np.zeros((2, 2), dtype=complex)
++        accepted = {
++            "values": {"n_core": 2.0},
++            "cores": {"core_a": object(), "core_b": object()},
++            "domain": object(),
++        }
++        sampled = {
++            "x": np.asarray((0.0, 1.0)),
++            "y": np.asarray((0.0, 1.0)),
++            "fields": {
++                "global_even_Ex": field,
++                "global_odd_Ex": field,
++                "global_even_Hy": field,
++                "global_odd_Hy": field,
++                "localized_A_Ex": field,
++                "localized_B_Ex": field,
++                "localized_A_Hy": field,
++                "localized_B_Hy": field,
++            },
++        }
++        algebra = {
++            "z_um": np.asarray((0.0, 1.0)),
++            "power_A": np.asarray((1.0, 0.0)),
++            "power_B": np.asarray((0.0, 1.0)),
++            "gram_deviation": 2.5e-4,
++            "two_state_basis_residual": 4.0e-5,
++            "full_global_vs_reduced_discrepancy": 6.0e-6,
++        }
++        sweeps = {
++            "edge_gap_um": {
++                "points": [{"value": 0.3, "kappa_per_um": 0.1}],
++            },
++            "wavelength_um": {
++                "points": [
++                    {"value": 1.55, "maximum_transferable_power": 1.0}
++                ],
++            },
++        }
++        convergence = (
++            {
++                "family": "mesh_scale",
++                "points": [
++                    {"even_n_eff": 1.10 + 0.0j},
++                    {"even_n_eff": 1.20 + 0.0j},
++                    {"even_n_eff": 1.23 + 0.0j},
++                ],
++            },
++            {
++                "family": "domain_scale",
++                "points": [
++                    {"even_n_eff": 1.00 + 0.0j},
++                    {"even_n_eff": 1.10 + 0.0j},
++                    {"even_n_eff": 1.15 + 0.0j},
++                ],
++            },
++            {
++                "family": "order",
++                "points": [
++                    {"even_n_eff": 1.40 + 0.0j},
++                    {"even_n_eff": 1.4004 + 0.0j},
++                ],
++            },
++        )
++        return accepted, sampled, algebra, sweeps, convergence
++
++    def test_plot_receives_every_claimed_dimensionless_convergence_and_localized_gate(self):
++        # Break caught: a convergence caption can claim order and localized
++        # validation while the plotting call passes only mesh/domain series.
++        accepted, sampled, algebra, sweeps, convergence = self._figure_inputs()
++        with tempfile.TemporaryDirectory(
++            dir=NOTES_ROOT, prefix="task11-2a-convergence-args-"
++        ) as directory, mock.patch.object(run_2a, "plot_geometry"), mock.patch.object(
++            run_2a, "plot_mode_components"
++        ), mock.patch.object(run_2a, "plot_sweep"), mock.patch.object(
++            run_2a, "_save_pair_figure"
++        ), mock.patch.object(run_2a, "plot_convergence") as plot:
++            run_2a._write_figures(
++                Path(directory),
++                accepted=accepted,
++                sampled=sampled,
++                algebra=algebra,
++                sweeps=sweeps,
++                convergence=convergence,
++            )
++
++        levels, metrics, thresholds = plot.call_args.args[:3]
++        self.assertEqual(tuple(levels), ("accepted metric", "ideal zero"))
++        self.assertEqual(
++            tuple(metrics),
++            (
++                "mesh Δn_eff [1]",
++                "domain Δn_eff [1]",
++                "order Δn_eff [1]",
++                "global Gram ||G-I||_F [1]",
++                "FEM two-state residual [1]",
++                "full/reduced max ΔP [1]",
++            ),
++        )
++        expected = {
++            "mesh Δn_eff [1]": (0.03, 0.0),
++            "domain Δn_eff [1]": (0.05, 0.0),
++            "order Δn_eff [1]": (0.0004, 0.0),
++            "global Gram ||G-I||_F [1]": (2.5e-4, 0.0),
++            "FEM two-state residual [1]": (4.0e-5, 0.0),
++            "full/reduced max ΔP [1]": (6.0e-6, 0.0),
++        }
++        for name, values in expected.items():
++            np.testing.assert_allclose(metrics[name], values, rtol=0.0, atol=1e-12)
++        self.assertEqual(thresholds, {name: 1e-3 for name in expected})
++
++    def test_rendered_convergence_metadata_names_every_series_units_and_threshold(self):
++        # Break caught: the accepted PNG can visually contain a generic curve
++        # while its metadata still overclaims unnamed order/localized evidence.
++        accepted, sampled, algebra, sweeps, convergence = self._figure_inputs()
++        with tempfile.TemporaryDirectory(
++            dir=NOTES_ROOT, prefix="task11-2a-convergence-content-"
++        ) as directory, mock.patch.object(run_2a, "plot_geometry"), mock.patch.object(
++            run_2a, "plot_mode_components"
++        ), mock.patch.object(run_2a, "plot_sweep"), mock.patch.object(
++            run_2a,
++            "_save_pair_figure",
++            side_effect=lambda figure, *_: run_2a.plt.close(figure),
++        ):
++            root = Path(directory)
++            run_2a._write_figures(
++                root,
++                accepted=accepted,
++                sampled=sampled,
++                algebra=algebra,
++                sweeps=sweeps,
++                convergence=convergence,
++            )
++            with Image.open(root / "2a_convergence.png") as image:
++                image.load()
++                description = image.info["Description"]
++                self.assertIn("mesh, domain, order", description)
++                self.assertIn("global Gram", description)
++                self.assertIn("FEM two-state", description)
++                self.assertIn("full-vs-reduced", description)
++                self.assertIn("dimensionless", description)
++                self.assertIn("strict threshold 1e-3", description)
++                self.assertNotEqual(image.getextrema()[0], (255, 255))
++
++    def test_single_order_point_does_not_invent_order_evidence_in_test_profile(self):
++        # Break caught: the reduced real-solver profile has one order point,
++        # so plotting a zero order drift would manufacture an unrun comparison.
++        accepted, sampled, algebra, sweeps, convergence = self._figure_inputs()
++        convergence = (*convergence[:2], {**convergence[2], "points": convergence[2]["points"][:1]})
++        with tempfile.TemporaryDirectory(
++            dir=NOTES_ROOT, prefix="task11-2a-convergence-test-profile-"
++        ) as directory, mock.patch.object(run_2a, "plot_geometry"), mock.patch.object(
++            run_2a, "plot_mode_components"
++        ), mock.patch.object(run_2a, "plot_sweep"), mock.patch.object(
++            run_2a, "_save_pair_figure"
++        ), mock.patch.object(run_2a, "plot_convergence") as plot:
++            run_2a._write_figures(
++                Path(directory),
++                accepted=accepted,
++                sampled=sampled,
++                algebra=algebra,
++                sweeps=sweeps,
++                convergence=convergence,
++            )
++
++        metrics = plot.call_args.args[1]
++        caption = plot.call_args.args[4]
++        self.assertNotIn("order Δn_eff [1]", metrics)
++        self.assertIn("order spot check not run in test profile", caption)
++
++
+ class RealUniformPairTest(TestCase):
+     REQUIRED = (
+         "2a_geometry.png",
+         "2a_global_supermodes.png",
+         "2a_localized_basis.png",
+         "2a_transfer.png",
+         "2a_gap_wavelength_sweeps.png",
+         "2a_convergence.png",
+         "2a_results.json",
+         "2a_fields.npz",
+         "2a_mesh.msh",
+     )
+ 
+     @classmethod
+     def setUpClass(cls):
+         cls.real_inventory = tuple(
+             sorted(path.name for path in REAL_ASSET_DIRECTORY.iterdir() if path.is_file())
+         )
+         cls.asset_hashes_before = cls.hashes(REAL_ASSET_DIRECTORY, cls.real_inventory)
+         cls.temporary = tempfile.TemporaryDirectory(
+             dir=NOTES_ROOT,
+             prefix="task9-2a-real-",
+         )
+         cls.output = Path(cls.temporary.name)
+         environment = os.environ.copy()
+         environment.pop("PYTHONPATH", None)
+         cls.cli_result = subprocess.run(
+             [
+                 sys.executable,
+                 str((PAIR_DIRECTORY / "run_2a.py").resolve()),
+                 "--parameters",
+                 str(PARAMETERS_PATH),
+                 "--output-dir",
+                 str(cls.output),
+                 "--profile",
+                 "test",
+             ],
+             cwd=WORKSPACE_ROOT,
+             env=environment,
+             capture_output=True,

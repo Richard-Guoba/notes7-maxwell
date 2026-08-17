@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Even and odd global eigenmodes of two coupled waveguides</title>
+  <desc id="desc">Each global even or odd mode has one intensity maximum within each neutral material core. Purple dashed lines indicate the centroid and symmetry plane; a separate red solid line marks the odd-field node.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#17263a}.title{font-size:28px;font-weight:700}.subtitle{font-size:15px;fill:#4f6278}.row{font-size:18px;font-weight:700}.label{font-size:13px;fill:#4f6278}.callout{font-size:13px}.purple{fill:#7657d5}.red{fill:#dc2626}.math{font-family:Georgia,serif;font-size:20px}.key{font-size:15px;fill:#4f6278}
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="42" text-anchor="middle" class="title">Two guides form global even and odd eigenmodes</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="68" text-anchor="middle" class="subtitle">The shared permittivity distribution supports global fields; field sign and nonnegative intensity are shown separately.</text>
+  <rect x="64" y="94" width="1072" height="412" rx="18" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="94" y="148" class="row">even eigenmode e₊</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="94" y="171" class="label">same signed field in both cores</text>
+  <rect x="325" y="128" width="170" height="158" rx="10" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+  <rect x="705" y="128" width="170" height="158" rx="10" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="150" text-anchor="middle" class="label">core a</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="150" text-anchor="middle" class="label">core b</text>
+  <path d="M300 210 C338 168 372 166 410 210 C448 166 482 168 520 210" fill="none" stroke="#2697bd" stroke-width="20" stroke-linecap="round"/>
+  <path d="M520 210 C550 207 572 207 600 210 C628 207 650 207 680 210" fill="none" stroke="#2697bd" stroke-width="4" stroke-linecap="round" opacity=".52"/>
+  <path d="M680 210 C718 168 752 166 790 210 C828 166 862 168 900 210" fill="none" stroke="#2697bd" stroke-width="20" stroke-linecap="round"/>
+  <ellipse cx="410" cy="210" rx="48" ry="25" fill="#2697bd" opacity=".33"/>
+  <ellipse cx="790" cy="210" rx="48" ry="25" fill="#2697bd" opacity=".33"/>
+  <path d="M398 210h24M410 198v24M778 210h24M790 198v24" fill="none" stroke="#17263a" stroke-width="3"/>
+  <line x1="600" y1="128" x2="600" y2="286" stroke="#7657d5" stroke-width="3" stroke-dasharray="8 7"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="117" text-anchor="middle" class="callout purple">purple dashed: centroid / symmetry</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="262" text-anchor="middle" class="label">material-core centre</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="279" text-anchor="middle" class="label">cross: intensity maximum</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="262" text-anchor="middle" class="label">material-core centre</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="279" text-anchor="middle" class="label">cross: intensity maximum</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="228" text-anchor="middle" class="label">weak continuous gap field</text>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="94" y="342" class="row">odd eigenmode e₋</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="94" y="365" class="label">opposite signs; red node at x=600</text>
+  <rect x="325" y="322" width="170" height="158" rx="10" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+  <rect x="705" y="322" width="170" height="158" rx="10" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="344" text-anchor="middle" class="label">core a</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="344" text-anchor="middle" class="label">core b</text>
+  <path d="M300 404 C338 362 372 360 410 404 C448 446 482 444 520 404" fill="none" stroke="#2697bd" stroke-width="20" stroke-linecap="round"/>
+  <path d="M520 404 C550 408 575 406 600 404" fill="none" stroke="#2697bd" stroke-width="4" stroke-linecap="round" opacity=".52"/>
+  <path d="M600 404 C625 402 650 400 680 404" fill="none" stroke="#e68a00" stroke-width="4" stroke-linecap="round" opacity=".52"/>
+  <path d="M680 404 C718 362 752 360 790 404 C828 362 862 360 900 404" fill="none" stroke="#e68a00" stroke-width="20" stroke-linecap="round"/>
+  <ellipse cx="410" cy="404" rx="48" ry="25" fill="#2697bd" opacity=".33"/>
+  <ellipse cx="790" cy="404" rx="48" ry="25" fill="#2697bd" opacity=".33"/>
+  <path d="M398 404h24M410 392v24M778 404h24M790 392v24" fill="none" stroke="#17263a" stroke-width="3"/>
+  <line x1="600" y1="322" x2="600" y2="448" stroke="#7657d5" stroke-width="3" stroke-dasharray="8 7"/>
+  <line x1="600" y1="390" x2="600" y2="418" stroke="#dc2626" stroke-width="4"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="311" text-anchor="middle" class="callout purple">purple dashed: centroid / symmetry</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="473" text-anchor="middle" class="callout red">red solid: odd-field node</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="456" text-anchor="middle" class="label">material-core centre</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="410" y="476" text-anchor="middle" class="label">cross: intensity maximum</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="456" text-anchor="middle" class="label">material-core centre</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="790" y="476" text-anchor="middle" class="label">cross: intensity maximum</text>
+
+  <rect x="166" y="532" width="868" height="64" rx="12" fill="#f8fafc" stroke="#b9c8d6"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="559" text-anchor="middle" class="math">e₊≈(uₐ+u<tspan baseline-shift="sub" font-size="13px">b</tspan>)/√2       e₋≈(uₐ−u<tspan baseline-shift="sub" font-size="13px">b</tspan>)/√2</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="581" text-anchor="middle" class="key">blue = positive field / nonnegative intensity · orange = negative signed field only</text>
+</svg>

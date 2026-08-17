@@ -1,0 +1,201 @@
+warning: in the working copy of 'experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/task-8-report.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md', LF will be replaced by CRLF the next time Git touches it
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/task-8-report.md experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+index 85a3810..fcc7554 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-production-entry-fix-before/task-8-report.md
++++ experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+@@ -792,40 +792,194 @@ Compilation:
+ python -m py_compile \
+   experiments/ch01_single_waveguide/triangular/run_1d.py \
+   experiments/ch01_single_waveguide/triangular/test_run_1d.py
+ TASK8_FIX2_PYCOMPILE_EXIT_CODE=0
+ ```
+ 
+ Current changed-source hashes before this report's final hash are:
+ 
+ ```text
+ run_1d.py      7A3540E55F846358BBFC832E53FD3D2C5D9A4961899FEB14EE8DC949AA0095EB
+ test_run_1d.py A98CB2F2AE2D1B7107484A66E1E27C812E9D2B9A2BB552C97F0660E658F7C3D8
+ ```
+ 
+ The four Important Fix Round 1 corrections remain closed.  Their shared
+ source hashes are unchanged:
+ 
+ ```text
+ modal_analysis.py FCD97A0CE7B41D4F07C6F90863E53D0CF3514B578D7D4B8830E2CA7AFD9CAFFA
+ fem_geometry.py   BB5B34E93ED43088E10C12A7E88E181BCF025BDC21523B090AC2CAE43173ED39
+ ```
+ 
+ The real 1D suite continues to exercise SI modal fields/integrated Poynting,
+ normalized projection-quality gating, distinct bulk/interface mesh controls,
+ and accepted carrier reuse.  No implementation for those closed findings was
+ changed in Fix Round 2.
+ 
+ ### Deferred Minors after Fix Round 2
+ 
+ All earlier and newly reported Minor findings remain deliberately deferred;
+ none was fixed incidentally:
+ 
+ 1. `validate_1d_result_semantics` rejects only exact corner status `converged` and only a source-level `propagation_loss` key; tighter status vocabulary/global loss-label scan would better enforce semantics.
+ 2. final MSH artifact validation reopens cells but does not directly assert named `core`, `cladding`, `core___cladding` physical tags; add artifact-level regression later.
+ 3. tracking list has eight unlabeled entries while aligned arrays have nine.
+ 4. requested bulk/cladding sizes are not realized hard maximums (observed max edges .1031 vs .08 and .2637 vs .20), so terminology could mislead.
+ 
+ Fix Round 2 changes only the external approved-record trust boundary and its
+ regression.  It does not relabel spectral tracking, reinterpret requested mesh
+ sizes as hard maxima, tighten the result semantic vocabulary, or extend final
+ artifact physical-tag validation.
++
++## Production-entry fix — direct `run_1d.py` execution
++
++Task 10's exact direct file-path launch of `run_1d.py` failed before numerical
++work at line 30:
++
++```text
++ModuleNotFoundError: No module named 'experiments'
++exit code 1
++```
++
++Package imports already worked.  The defect was limited to Python's direct
++file execution rule: `sys.path[0]` was the `triangular` source directory, not
++the Notes 7 root that contains the `experiments` package.
++
++### Pre-edit snapshots
++
++Before production, test, or report edits, exact normalized snapshots were
++created with `apply_patch` under:
++
++```text
++snapshots/task-8-production-entry-fix-before/run_1d.py
++snapshots/task-8-production-entry-fix-before/test_run_1d.py
++snapshots/task-8-production-entry-fix-before/task-8-report.md
++```
++
++Normalized live/snapshot equality was `True` for all three files.  Both sides
++had these SHA-256 values:
++
++```text
++run_1d.py        7A3540E55F846358BBFC832E53FD3D2C5D9A4961899FEB14EE8DC949AA0095EB
++test_run_1d.py   A98CB2F2AE2D1B7107484A66E1E27C812E9D2B9A2BB552C97F0660E658F7C3D8
++task-8-report.md B02CE64910A660688BB021E190E4FC0C5EFB3C7710579D21843A1EE7B3A2890F
++```
++
++### Strict RED evidence
++
++Three behavioral regressions were written before the bootstrap.
++
++Clean `PYTHONPATH` direct help:
++
++```text
++python run_1d.py --help
++ModuleNotFoundError: No module named 'experiments'
++TASK8_ENTRY_CLEAN_RED_EXIT_CODE=1
++```
++
++Shadow-first direct help, with a hostile `experiments/__init__.py` ahead of two
++lexically equivalent Notes roots:
++
++```text
++RuntimeError: shadow experiments package imported
++TASK8_ENTRY_SHADOW_RED_EXIT_CODE=1
++```
++
++Package/no-op, ancestry, marker, and lexical de-duplication contract:
++
++```text
++AttributeError: run_1d has no attribute '_bootstrap_direct_execution_imports'
++TASK8_ENTRY_BOOTSTRAP_UNIT_RED_EXIT_CODE=1
++```
++
++These REDs exercise real subprocess import behavior and the direct-entry
++contract.  They do not grep source or replace the project imports with mocks.
++
++### Minimal direct-only bootstrap
++
++The implementation copies the independently approved Task 6/Task 7 pattern
++with the exact Experiment 1D ancestry substituted.  It runs before Matplotlib,
++NumPy, FEMWELL, or any `experiments.*` import and does nothing when
++`__package__` is populated.
++
++For direct execution it:
++
++1. resolves `__file__` and requires exact ancestors
++   `triangular/ch01_single_waveguide/experiments/07_photon_modes_waveguides_and_loss/notes`;
++2. requires the resolved file to equal the exact canonical
++   `experiments/ch01_single_waveguide/triangular/run_1d.py` path;
++3. requires the canonical `experiments/__init__.py` package marker;
++4. computes only lexical normalized/case-normalized keys for absolute
++   `sys.path` entries, without resolving or following arbitrary entries;
++5. removes all lexically equivalent absolute Notes-root entries, inserts the
++   validated canonical Notes root at `sys.path[0]`, and preserves the order of
++   every relative or unrelated entry.
++
++The result is independent of current working directory.  A hostile absolute
++shadow root remains in its original relative order, but only after the
++validated canonical Notes root, so it cannot win the `experiments` import.
++
++### GREEN and real CLI evidence
++
++Package/no-op and direct validation:
++
++```text
++Ran 1 test in 0.001s
++OK
++TASK8_ENTRY_BOOTSTRAP_UNIT_GREEN_EXIT_CODE=0
++```
++
++Shadow-first real subprocess:
++
++```text
++Ran 1 test in 0.907s
++OK
++TASK8_ENTRY_SHADOW_GREEN_EXIT_CODE=0
++```
++
++Clean-`PYTHONPATH` direct `--help` plus a temporary real FEM test-profile CLI:
++
++```text
++Ran 1 test in 10.648s
++OK
++TASK8_ENTRY_CLEAN_GREEN_EXIT_CODE=0
++```
++
++The latter invokes the absolute driver from the workspace root with no
++`PYTHONPATH`, reopens the exact nine required artifacts, and verifies result
++`status=test` with input `parameter_status=planned`.  Its temporary directory
++is context-managed and removed; nothing is copied to the real asset directory.
++
++Full focused Task 8 verification:
++
++```text
++Ran 17 tests in 22.767s
++OK
++TASK8_ENTRY_FOCUSED_GREEN_EXIT_CODE=0
++```
++
++Relevant approved-pattern compatibility produced five passing bootstrap tests.
++The 1C direct real-CLI test reached and reopened its output but then expected
++the obsolete `parameter_status=planned`; the protected 1C record is now
++legitimately `implemented`, so that known Task 10 transient assertion failed:
++
++```text
++Ran 6 tests in 20.506s
++FAILED (failures=1)
++actual parameter_status='implemented', expected 'planned'
++TASK8_ENTRY_BOOTSTRAP_COMPAT_EXIT_CODE=1
++```
++
++No 1B/1C test, status, asset, or source was changed to hide that unrelated
++transient failure.
++
++Current Task 8 source hashes before this report's final hash are:
++
++```text
++run_1d.py      A5B60B9583A2825464A2A5238EA9B9BA6B5E357947864EF210CF7523E1610F34
++test_run_1d.py F433D132CD1A7037BA26FA5BEB74408A6C9488C78A984BD37135DAEB9938302B
++```
++
++The scientific solver, immutable planned input contract, SI field/Poynting
++convention, projection-quality gate, separate mesh controls, carrier reuse,
++four deferred Minors, and README-only production state are unchanged by this
++entrypoint-only fix.

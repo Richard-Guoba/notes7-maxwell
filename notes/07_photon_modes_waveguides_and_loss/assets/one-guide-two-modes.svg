@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">One waveguide, two individually confined bound modes</title>
+  <desc id="desc">A neutral material core in cladding supports a fundamental mode with one intensity maximum and a higher-order mode with two intensity maxima, opposite field signs, a field node, and evanescent cladding tails.</desc>
+  <defs>
+    <linearGradient id="tailLeft" x1="0" x2="1"><stop offset="0" stop-color="#2697bd" stop-opacity="0"/><stop offset="1" stop-color="#2697bd" stop-opacity=".30"/></linearGradient>
+    <linearGradient id="tailRight" x1="0" x2="1"><stop offset="0" stop-color="#2697bd" stop-opacity=".30"/><stop offset="1" stop-color="#2697bd" stop-opacity="0"/></linearGradient>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#17263a}
+      .title{font-family:Arial,sans-serif;font-size:28px;font-weight:700}
+      .lead{font-family:Arial,sans-serif;font-size:16px;fill:#4f6278}
+      .row{font-family:Arial,sans-serif;font-size:19px;font-weight:700}
+      .label{font-family:Arial,sans-serif;font-size:15px;font-weight:700;fill:#17263a}
+      .note{font-family:Arial,sans-serif;font-size:14px;fill:#4f6278}
+      .math{font-family:Georgia,serif;font-size:18px;fill:#17263a}
+      .key{font-family:Arial,sans-serif;font-size:17px;font-weight:700;fill:#17263a}
+      .red{fill:#dc2626}
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="42" text-anchor="middle" class="title">One material guide can support several bound modes</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="70" text-anchor="middle" class="lead">Read the signed field and the nonnegative intensity as different views of the same bound mode.</text>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="44" y="190" class="row">mode 0</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="44" y="212" class="note">one field lobe</text>
+  <g aria-label="Mode 0 signed field and intensity">
+    <rect x="188" y="126" width="420" height="166" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <rect x="652" y="126" width="360" height="166" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="208" y="151" class="label">signed field e₀</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="672" y="151" class="math">|e₀|²</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="672" y="171" class="note">nonnegative intensity</text>
+    <path d="M214 221 C236 205 250 205 272 218 L272 243 C250 256 236 256 214 240Z" fill="url(#tailLeft)"/>
+    <path d="M524 218 C546 205 560 205 582 221 L582 240 C560 256 546 256 524 243Z" fill="url(#tailRight)"/>
+    <rect x="272" y="181" width="252" height="99" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="398" cy="230" rx="105" ry="34" fill="#2697bd" opacity=".86"/>
+    <path d="M675 221 C685 209 696 209 706 219 L706 242 C696 251 685 251 675 239Z" fill="url(#tailLeft)"/>
+    <path d="M958 219 C968 209 979 209 989 221 L989 239 C979 251 968 251 958 242Z" fill="url(#tailRight)"/>
+    <rect x="706" y="181" width="252" height="99" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="832" cy="230" rx="84" ry="33" fill="#2697bd" opacity=".86"/>
+  </g>
+
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="44" y="384" class="row">mode 1</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="44" y="406" class="note">one sign change</text>
+  <g aria-label="Mode 1 signed field and intensity">
+    <rect x="188" y="320" width="420" height="166" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <rect x="652" y="320" width="360" height="166" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="208" y="345" class="label">signed field e₁</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="672" y="345" class="math">|e₁|²</text>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="672" y="365" class="note">nonnegative intensity</text>
+    <path d="M214 415 C236 399 250 399 272 412 L272 437 C250 450 236 450 214 434Z" fill="url(#tailLeft)"/>
+    <path d="M524 412 C546 399 560 399 582 415 L582 434 C560 450 546 450 524 437Z" fill="url(#tailRight)"/>
+    <rect x="272" y="375" width="252" height="99" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <path d="M292 425 C322 387 360 387 396 425 C360 463 322 463 292 425Z" fill="#2697bd" opacity=".92"/>
+    <path d="M400 425 C436 387 474 387 504 425 C474 463 436 463 400 425Z" fill="#e68a00" opacity=".92"/>
+    <line x1="398" y1="389" x2="398" y2="461" stroke="#dc2626" stroke-width="3"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="398" y="480" text-anchor="middle" class="note red">zero / node</text>
+    <path d="M675 415 C685 403 696 403 706 413 L706 436 C696 446 685 446 675 434Z" fill="url(#tailLeft)"/>
+    <path d="M958 413 C968 403 979 403 989 415 L989 434 C979 446 968 446 958 436Z" fill="url(#tailRight)"/>
+    <rect x="706" y="375" width="252" height="99" rx="5" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="777" cy="425" rx="39" ry="31" fill="#2697bd" opacity=".86"/>
+    <ellipse cx="887" cy="425" rx="39" ry="31" fill="#2697bd" opacity=".86"/>
+  </g>
+
+  <rect x="188" y="538" width="824" height="54" rx="12" fill="#f8fafc" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="572" text-anchor="middle" class="key">Each bound mode is individually confined.</text>
+</svg>

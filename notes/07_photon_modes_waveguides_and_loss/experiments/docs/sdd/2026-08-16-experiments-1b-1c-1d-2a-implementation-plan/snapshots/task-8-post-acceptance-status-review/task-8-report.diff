@@ -1,0 +1,125 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/task-8-report.md experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+index 0a7474a..88b8039 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/task-8-report.md
++++ experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/task-8-report.md
+@@ -1064,10 +1064,120 @@ TASK8_ENTRY_FINAL_DIRECT_TESTS_EXIT_CODE=0
+ TASK8_ENTRY_FINAL_PYCOMPILE_EXIT_CODE=0
+ ```
+ 
+ The final preservation audit found no `task8-entry-*`, `.work-1d-*`,
+ `.staging-*`, or `.backup-*` directory.  The triangular real-asset inventory
+ remains exactly `README.md` at 178 bytes; the 1D parameter hash remains
+ `6BA5DC428CE6B50DF6BE6B2DB3E2FDE97A1BBED4C80251C847E6AA8AFD67448D`
+ and its status remains `planned`.  Root notes, 1A files, and the Fix Round 1
+ shared modal/geometry hashes remain identical to their recorded protected
+ values.  No real 1D output or status transition was published.
++
++## Post-acceptance lifecycle-status contract correction
++
++This section records a later, narrowly scoped correction after the independent
++Task 10 controller legitimately accepted Experiment 1D, published its reviewed
++production artifacts, and transitioned the canonical input record from
++`planned` to `implemented`.  The earlier README-only inventories and `planned`
++status statements above are historical evidence from their respective Task 8
++boundaries; they do not describe the now-accepted workspace.  This correction
++did not republish production results, edit the canonical record, or change any
++accepted artifact.
++
++### Before-edit snapshots
++
++Before editing, normalized byte-equal copies were created with `apply_patch`
++under:
++
++```text
++snapshots/task-8-post-acceptance-status-before/run_1d.py
++snapshots/task-8-post-acceptance-status-before/test_run_1d.py
++snapshots/task-8-post-acceptance-status-before/task-8-report.md
++```
++
++The live and snapshot SHA-256 values at that boundary were:
++
++```text
++run_1d.py        A5B60B9583A2825464A2A5238EA9B9BA6B5E357947864EF210CF7523E1610F34
++test_run_1d.py   F2348CE54D07E47F203064FD58BB6FD00BFFD4A0322CA322DD0F9413D413F7A7
++task-8-report.md 558867660D7D5479A960027BFE7D53F7126F7A6602A0B797A0B29F9780FD845C
++```
++
++### Authentic RED
++
++The lifecycle regressions were written before production code changed.  They
++exercise the immutable validator directly for both exact lifecycle states and
++exercise `run()` with patched tripwires to prove rejected inputs cannot create
++temporary work, build a case, solve FEM, or write output.
++
++```text
++LifecycleStatusContractTest
++exact planned record       passed
++exact implemented record   ERROR: external parameters must exactly match the frozen planned baseline
++invalid/missing status and scientific drift rejected before work  passed
++Ran 2 tests in 0.148s
++FAILED (errors=1)
++TASK8_STATUS_CONTRACT_RED_EXIT_CODE=1
++```
++
++This isolates the defect: the immutable JSON correctly prevented circular
++trust in the runtime file, but it incorrectly treated the pre-acceptance
++lifecycle value as part of the immutable scientific fields.
++
++### Minimal correction
++
++`_validate_frozen_external_record` now requires the top-level status to have
++exact built-in type `str` and value exactly `planned` or `implemented`.  It
++then copies the caller's mapping, normalizes only that copied status to the
++approved JSON's lifecycle value, and compares the complete remaining record
++against the same immutable in-code contract.  The caller's record is not
++mutated.  No scientific field, unit, nested structure, solver identity,
++version, count, tolerance, source value, or mesh value is removed or relaxed.
++
++The regression matrix proves that exact planned and implemented records pass;
++`test`, `accepted`, `smoke-test`, an empty string, a non-string status, a
++missing status, and non-status core-index drift all reject before temporary
++work.  The pre-existing complete immutable mutation matrix additionally keeps
++title, solver, bulk size, wavelength, source, and count/type drift guarded.
++
++### GREEN and accepted-workspace compatibility
++
++```text
++LifecycleStatusContractTest: Ran 2 tests in 0.022s, OK
++TASK8_STATUS_CONTRACT_TARGETED_GREEN_EXIT_CODE=0
++
++full Task 8 focused: Ran 19 tests in 23.739s, OK
++TASK8_STATUS_CONTRACT_FOCUSED_GREEN_EXIT_CODE=0
++
++accepted artifact contract: Ran 3 tests in 0.606s, OK
++TASK8_STATUS_CONTRACT_ACCEPTED_COMPAT_EXIT_CODE=0
++
++environment structure: 14/14 passed
++Python compilation: run_1d.py and test_run_1d.py, exit 0
++TASK8_STATUS_CONTRACT_PYCOMPILE_EXIT_CODE=0
++```
++
++The focused direct-entry regression invokes clean-`PYTHONPATH` `--help` and a
++temporary real-FEM `--profile test` CLI, reopens the exact nine-artifact
++inventory, and verifies `inputs.parameter_status=implemented`.  It therefore
++proves the accepted baseline reaches numerical work without republishing the
++real production directory.
++
++One out-of-scope shared test remains stale at this boundary:
++`experiments.common.test_baseline_parameters` still asserts `status=planned`
++for every baseline and consequently fails for the accepted implemented 1B,
++1C, 1D, and 2A records (four subcases).  This Task 10 transition-test issue was
++reported to the controller and was not edited here.  It does not represent a
++Task 8 solver, lifecycle validator, asset, or environment-structure failure.
++
++Current changed-file hashes before this report's final hash are:
++
++```text
++run_1d.py      2BC1B259203C25E9855327DF76B48ED9C470167BBA411507A6A2B9283AE1E79D
++test_run_1d.py BEA8C7EBB54C3ED423B94204344742F358FABB8AD8F320395819F9F8F6BFF54B
++```
++
++The accepted canonical 1D baseline remains byte-preserved at
++`7AB5802AAB680764BE5775BBD648F8C244CF62B41E49334FADCFE961109F4014`.
++The accepted-artifact compatibility suite independently reopened the exact
++production inventory, verified its recorded hashes and formats, and passed;
++no production command or publication step was run by this correction.

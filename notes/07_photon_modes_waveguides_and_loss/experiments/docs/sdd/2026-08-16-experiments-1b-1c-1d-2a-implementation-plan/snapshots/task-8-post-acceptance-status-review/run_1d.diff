@@ -1,0 +1,159 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/run_1d.py experiments/ch01_single_waveguide/triangular/run_1d.py
+index 7af7efb..ba7d513 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-8-post-acceptance-status-before/run_1d.py
++++ experiments/ch01_single_waveguide/triangular/run_1d.py
+@@ -137,63 +137,64 @@ REQUIRED_ARTIFACTS = (
+     "1d_photon_projection.png",
+     "1d_corner_parameter_sweeps.png",
+     "1d_convergence.png",
+     "1d_results.json",
+     "1d_fields.npz",
+     "1d_mesh.msh",
+ )
+ PRODUCTION_RELATIVE_FREQUENCIES = np.asarray(
+     [-5.00e-4, -3.75e-4, -2.50e-4, -1.25e-4, 0.0, 1.25e-4, 2.50e-4, 3.75e-4, 5.00e-4],
+     dtype=float,
+ )
+ PRODUCTION_SWEEPS = {
+     "base_width_um": (0.70, 0.80, 0.90),
+     "height_um": (0.40, 0.50, 0.60),
+     "orientation_deg": (-10.0, 0.0, 10.0),
+     "source_offset_x_um": (-0.25, 0.0, 0.25),
+     "corner_radius_um": (0.0, 0.02, 0.05),
+ }
+ TEST_SWEEPS = {
+     "base_width_um": (0.80, 0.90),
+     "height_um": (0.50, 0.60),
+     "orientation_deg": (0.0, 10.0),
+     "source_offset_x_um": (0.0, 0.25),
+     # All three values are retained because corner behavior, unlike the other
+     # reduced sweeps, is itself a required test-profile numerical gate.
+     "corner_radius_um": PRODUCTION_SWEEPS["corner_radius_um"],
+ }
+ PRODUCTION_MESH_SCALES = (1.50, 1.00, 0.75)
+ PRODUCTION_DOMAIN_SCALES = (0.80, 1.00, 1.25)
+ COMMON_BASIS_RETAINED_POWER_THRESHOLD = 0.80
+-# Immutable approved input contract.  This deliberately does not read the
+-# runtime parameter file: the frozen planned baseline is the value being
+-# authenticated, so that file cannot also be its own source of truth.
++# Immutable approved scientific input contract.  This deliberately does not
++# read the runtime parameter file: that file cannot also be its own source of
++# truth.  The lifecycle status is validated separately below because the same
++# reviewed science is valid both before and after its production transition.
+ APPROVED_EXTERNAL_RECORD_JSON = r"""
+ {
+   "experiment_id": "1D",
+   "title": "triangular dielectric waveguide",
+   "status": "planned",
+   "solver": {
+     "name": "femwell",
+     "version": {"femwell": "0.1.12", "scikit-fem": "12.0.2", "gmsh": "4.15.2"}
+   },
+   "geometry": {
+     "base_width": {"value": 0.80, "unit": "um", "selection_status": "unselected"},
+     "height": {"value": 0.50, "unit": "um", "selection_status": "unselected"},
+     "apex_angle": {"value": 77.3196, "unit": "deg", "selection_status": "unselected"},
+     "sidewall_angle": {"value": 51.3402, "unit": "deg", "selection_status": "unselected"},
+     "orientation_angle": {"value": 0.0, "unit": "deg", "selection_status": "unselected"},
+     "corner_radius": {"value": 0.0, "unit": "um", "selection_status": "unselected"},
+     "exact_vertices": {"value": [[-0.4, -0.25], [0.4, -0.25], [0.0, 0.25]], "unit": "coordinate-list", "selection_status": "unselected"}
+   },
+   "materials": {
+     "core_index": {"value": 2.0, "unit": "1", "selection_status": "unselected"},
+     "cladding_index": {"value": 1.44, "unit": "1", "selection_status": "unselected"},
+     "substrate_index": {"value": 1.44, "unit": "1", "selection_status": "unselected"},
+     "material_dispersion_model": {"value": "nondispersive", "unit": "label", "selection_status": "unselected"},
+     "absorption_imag_epsilon": {"value": 0.0, "unit": "1", "selection_status": "unselected"}
+   },
+   "wavelength": {
+     "vacuum_wavelength": {"value": 1.55, "unit": "um", "selection_status": "unselected"}
+   },
+   "source": {
+     "waist_x": {"value": 0.45, "unit": "um", "selection_status": "unselected"},
+@@ -300,76 +301,83 @@ def _validate_supported_1d_physics(record: Mapping[str, Any]) -> None:
+     if not np.isfinite(orientation):
+         raise ValueError("Experiment 1D orientation_angle must be finite")
+     if not np.isfinite(radius) or radius < 0:
+         raise ValueError("Experiment 1D corner_radius must be finite and nonnegative")
+     if _q(record, "materials", "material_dispersion_model") != "nondispersive":
+         raise ValueError("Experiment 1D supports the nondispersive material model only")
+     if not math.isclose(
+         float(_q(record, "materials", "absorption_imag_epsilon")),
+         0.0,
+         rel_tol=0.0,
+         abs_tol=0.0,
+     ):
+         raise ValueError("Experiment 1D requires zero absorption_imag_epsilon")
+     if not math.isclose(
+         float(_q(record, "numerical", "pml_thickness")),
+         0.0,
+         rel_tol=0.0,
+         abs_tol=0.0,
+     ):
+         raise ValueError("Experiment 1D requires zero PML thickness")
+     if not math.isclose(
+         float(_q(record, "numerical", "eigensolver_tolerance")),
+         EIGENPAIR_RESIDUAL_THRESHOLD,
+         rel_tol=0.0,
+         abs_tol=0.0,
+     ):
+         raise ValueError("Experiment 1D eigensolver_tolerance must be 1e-8")
+ 
+ 
+ def _validate_frozen_external_record(record: Mapping[str, Any]) -> None:
+-    """Require the exact reviewed 1D record before creating temporary work."""
++    """Require the exact reviewed 1D science and lifecycle before temp work."""
+     for name, expected in (("mesh_order", 1), ("requested_mode_count", 6), ("spectral_samples", 9)):
+         _require_frozen_integer(record, name, expected)
+     bandwidth = float(_q(record, "source", "spectral_bandwidth"))
+     if not np.isfinite(bandwidth) or bandwidth <= 0:
+         raise ValueError("Experiment 1D spectral_bandwidth must be finite and nonzero")
+     jones = np.asarray(
+         [complex(_q(record, "source", "jones_x")), complex(_q(record, "source", "jones_y"))],
+         dtype=complex,
+     )
+     if not np.all(np.isfinite(jones)) or float(np.linalg.norm(jones)) == 0.0:
+         raise ValueError("Experiment 1D Jones vector must be finite and nonzero")
++    status = record.get("status")
++    if type(status) is not str or status not in {"planned", "implemented"}:
++        raise ValueError(
++            "Experiment 1D status must be exactly 'planned' or 'implemented'"
++        )
+     approved = json.loads(APPROVED_EXTERNAL_RECORD_JSON)
+-    if record != approved:
++    comparable = dict(record)
++    comparable["status"] = approved["status"]
++    if comparable != approved:
+         raise ValueError(
+-            "Experiment 1D external parameters must exactly match the frozen planned baseline"
++            "Experiment 1D external parameters must exactly match the approved scientific baseline"
+         )
+ 
+ 
+ def _baseline_values(record: Mapping[str, Any]) -> dict[str, Any]:
+     _validate_supported_1d_physics(record)
+     n_clad = float(_q(record, "materials", "cladding_index"))
+     substrate = float(_q(record, "materials", "substrate_index"))
+     if n_clad != substrate:
+         raise ValueError("Experiment 1D requires the frozen uniform cladding indices")
+     return {
+         "base_width_um": float(_q(record, "geometry", "base_width")),
+         "height_um": float(_q(record, "geometry", "height")),
+         "apex_angle_deg": float(_q(record, "geometry", "apex_angle")),
+         "sidewall_angle_deg": float(_q(record, "geometry", "sidewall_angle")),
+         "orientation_deg": float(_q(record, "geometry", "orientation_angle")),
+         "corner_radius_um": float(_q(record, "geometry", "corner_radius")),
+         "vertices_um": [[float(value) for value in point] for point in _q(record, "geometry", "exact_vertices")],
+         "n_core": float(_q(record, "materials", "core_index")),
+         "n_clad": n_clad,
+         "wavelength_um": float(_q(record, "wavelength", "vacuum_wavelength")),
+         "waist_x_um": float(_q(record, "source", "waist_x")),
+         "waist_y_um": float(_q(record, "source", "waist_y")),
+         "offset_x_um": float(_q(record, "source", "offset_x")),
+         "offset_y_um": float(_q(record, "source", "offset_y")),
+         "jones": (complex(_q(record, "source", "jones_x")), complex(_q(record, "source", "jones_y"))),
+         "phase_rad": float(_q(record, "source", "relative_phase")),
+         "spectral_bandwidth_rad_s": float(_q(record, "source", "spectral_bandwidth")),
+         "bulk_mesh_size_um": float(_q(record, "numerical", "bulk_mesh_size")),
+         "corner_refinement_um": float(_q(record, "numerical", "corner_refinement_size")),
+         "cladding_mesh_size_um": float(_q(record, "numerical", "cladding_mesh_size")),

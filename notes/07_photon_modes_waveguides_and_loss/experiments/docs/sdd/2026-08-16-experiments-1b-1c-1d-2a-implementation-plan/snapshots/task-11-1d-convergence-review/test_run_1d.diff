@@ -1,0 +1,162 @@
+diff --git experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/test_run_1d.py experiments/ch01_single_waveguide/triangular/test_run_1d.py
+index f801a3a..09d4327 100644
+--- experiments/docs/sdd/2026-08-16-experiments-1b-1c-1d-2a-implementation-plan/snapshots/task-11-1d-convergence-before/test_run_1d.py
++++ experiments/ch01_single_waveguide/triangular/test_run_1d.py
+@@ -207,30 +207,157 @@ class SpectralExecutionTest(TestCase):
+         carrier = samples[4]
+         self.assertEqual(carrier["solve_token"], "accepted")
+         self.assertEqual(carrier["basis_policy"], "accepted_modal_basis_reused")
+         self.assertEqual(carrier["beta_per_um"], 9.5 + 0.0j)
+         self.assertEqual(carrier["overlap_amplitude"], 0.75 + 0.25j)
+         self.assertIsNone(carrier["tracking"])
+         self.assertTrue(
+             all(
+                 sample["basis_policy"] == "mesh_and_modes_rebuilt"
+                 for index, sample in enumerate(samples)
+                 if index != 4
+             )
+         )
+ 
+ 
++class ConvergencePublicationTest(TestCase):
++    @staticmethod
++    def _figure_inputs():
++        accepted = {
++            "values": {"n_core": 2.0, "n_clad": 1.44},
++            "cores": {},
++            "domain": None,
++            "classifications": {},
++            "bound_modes": [],
++        }
++        sampled = {
++            "x": np.asarray((0.0, 1.0)),
++            "y": np.asarray((0.0, 1.0)),
++            "fields": {
++                "principal_Ex": np.zeros((2, 2), dtype=complex),
++                "principal_Ey": np.zeros((2, 2), dtype=complex),
++                "principal_Ez": np.zeros((2, 2), dtype=complex),
++                "electric_intensity": np.zeros((2, 2), dtype=float),
++                "poynting_z": np.zeros((2, 2), dtype=float),
++            },
++        }
++        projection = {
++            "amplitudes": np.asarray([], dtype=complex),
++            "ledger": {
++                "guided_probability": 0.8,
++                "radiation_or_unrepresented_probability": 0.2,
++                "numerical_closure_error": 0.0,
++            },
++        }
++        sweeps = {"corner_radius_um": {"points": [{"guided_probability": 0.8}]}}
++        convergence = (
++            {
++                "family": "mesh_scale",
++                "points": [
++                    {"n_eff": 1.0 + 0.0j},
++                    {"n_eff": 1.1 + 0.0j},
++                    {"n_eff": 1.15 + 0.0j},
++                ],
++            },
++            {
++                "family": "domain_scale",
++                "points": [
++                    {"n_eff": 1.0 + 0.0j},
++                    {"n_eff": 1.2 + 0.0j},
++                    {"n_eff": 1.23 + 0.0j},
++                ],
++            },
++            {
++                "family": "order",
++                "points": [
++                    {"n_eff": 1.1 + 0.0j},
++                    {"n_eff": 1.1004 + 0.0j},
++                ],
++            },
++        )
++        return accepted, sampled, projection, sweeps, convergence
++
++    def test_accepted_order_drift_is_passed_with_units_and_same_threshold(self):
++        # Break caught: a caption claiming order evidence while the plot call
++        # passes only mesh and domain drift series.
++        accepted, sampled, projection, sweeps, convergence = self._figure_inputs()
++        with tempfile.TemporaryDirectory(
++            dir=NOTES_ROOT, prefix="task11-1d-convergence-args-"
++        ) as directory, mock.patch.object(run_1d, "plot_geometry"), mock.patch.object(
++            run_1d, "plot_mode_components"
++        ), mock.patch.object(run_1d, "plot_projection"), mock.patch.object(
++            run_1d, "plot_sweep"
++        ), mock.patch.object(run_1d, "plot_convergence") as plot:
++            run_1d._write_figures(
++                Path(directory),
++                accepted=accepted,
++                sampled=sampled,
++                projection=projection,
++                sweeps=sweeps,
++                convergence=convergence,
++            )
++
++        levels, metrics, thresholds = plot.call_args.args[:3]
++        self.assertEqual(tuple(levels), ("comparison case", "family reference"))
++        self.assertEqual(
++            tuple(metrics),
++            (
++                "mesh Δn_eff [1]",
++                "domain Δn_eff [1]",
++                "order Δn_eff [1]",
++            ),
++        )
++        np.testing.assert_allclose(metrics["mesh Δn_eff [1]"], (0.05, 0.0))
++        np.testing.assert_allclose(metrics["domain Δn_eff [1]"], (0.03, 0.0))
++        np.testing.assert_allclose(metrics["order Δn_eff [1]"], (0.0004, 0.0))
++        self.assertEqual(
++            thresholds,
++            {
++                "mesh Δn_eff [1]": 1e-3,
++                "domain Δn_eff [1]": 1e-3,
++                "order Δn_eff [1]": 1e-3,
++            },
++        )
++
++    def test_rendered_convergence_metadata_states_order_units_and_threshold(self):
++        # Break caught: the accepted PNG can claim generic order evidence
++        # without identifying the plotted dimensionless metric or its gate.
++        accepted, sampled, projection, sweeps, convergence = self._figure_inputs()
++        with tempfile.TemporaryDirectory(
++            dir=NOTES_ROOT, prefix="task11-1d-convergence-content-"
++        ) as directory, mock.patch.object(run_1d, "plot_geometry"), mock.patch.object(
++            run_1d, "plot_mode_components"
++        ), mock.patch.object(run_1d, "plot_projection"), mock.patch.object(
++            run_1d, "plot_sweep"
++        ):
++            root = Path(directory)
++            run_1d._write_figures(
++                root,
++                accepted=accepted,
++                sampled=sampled,
++                projection=projection,
++                sweeps=sweeps,
++                convergence=convergence,
++            )
++            with Image.open(root / "1d_convergence.png") as image:
++                image.load()
++                description = image.info["Description"]
++                self.assertIn("order n_eff drift (dimensionless)", description)
++                self.assertIn("strict threshold 1e-3", description)
++                self.assertNotEqual(image.getextrema()[0], (255, 255))
++
++
+ class LifecycleStatusContractTest(TestCase):
+     def test_exact_planned_and_implemented_records_share_the_scientific_contract(self):
+         # Break caught: freezing the lifecycle status inside the scientific
+         # record makes the accepted implemented reproduction fail before FEM.
+         baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
+         for status in ("planned", "implemented"):
+             with self.subTest(status=status):
+                 record = json.loads(json.dumps(baseline))
+                 record["status"] = status
+                 run_1d._validate_frozen_external_record(record)
+ 
+     def test_other_statuses_and_nonstatus_drift_reject_before_any_work(self):
+         # Break caught: broad status relaxation, missing/type-coerced status,
+         # or status normalization accidentally excluding a scientific field.
+         baseline = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))

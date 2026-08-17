@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Ledger of monitored forward-guide outcomes</title>
+  <desc id="desc">One forward guided input is classified into six outcomes. Unwanted guided-mode conversion is conditional on the monitored set; reflection, radiation and absorption are physical loss; post-selection rejection is not physical photon loss.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#17263a"/></marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #17263a; }
+      .title { font-size: 26px; font-weight: 700; }
+      .label { font-size: 16px; font-weight: 700; }
+      .body { font-size: 14px; }
+      .small { font-size: 13px; fill: #4f6278; }
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="39" text-anchor="middle" class="title">Loss means transfer outside the monitored forward guided-port set</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="63" text-anchor="middle" class="body" fill="#4f6278">Arrows classify channel relationships, not photon paths; physical loss and selection are separate bookkeeping statements.</text>
+
+  <rect x="54" y="256" width="238" height="100" rx="14" fill="#e8eef3" stroke="#4f6278" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="173" y="291" text-anchor="middle" class="label">one input branch</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="173" y="316" text-anchor="middle" class="body">forward guided amplitude</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="173" y="338" text-anchor="middle" class="small">chosen input port</text>
+  <line x1="292" y1="306" x2="385" y2="306" stroke="#17263a" stroke-width="3.5" marker-end="url(#arrow)"/>
+  <line x1="398" y1="136" x2="398" y2="506" stroke="#17263a" stroke-width="3"/>
+
+  <line x1="398" y1="136" x2="510" y2="136" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="104" width="390" height="64" rx="10" fill="#e8f5fa" stroke="#2697bd" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="130" text-anchor="middle" class="label">desired guided success</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="151" text-anchor="middle" class="small">inside the chosen monitored forward set</text>
+
+  <line x1="398" y1="210" x2="510" y2="210" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="178" width="390" height="64" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="204" text-anchor="middle" class="label">unwanted guided-mode conversion</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="226" text-anchor="middle" class="small">loss only if excluded from the monitored set</text>
+
+  <line x1="398" y1="284" x2="510" y2="284" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="252" width="390" height="64" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="278" text-anchor="middle" class="label">backward reflection</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="300" text-anchor="middle" class="small">physical channel leaving the forward guided port</text>
+
+  <line x1="398" y1="358" x2="510" y2="358" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="326" width="390" height="64" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="352" text-anchor="middle" class="label">radiation / substrate leakage</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="374" text-anchor="middle" class="small">physical channel outside the guided-mode set</text>
+
+  <line x1="398" y1="432" x2="510" y2="432" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="400" width="390" height="64" rx="10" fill="#ffffff" stroke="#b9c8d6" stroke-width="2"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="426" text-anchor="middle" class="label">absorption / material environment</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="448" text-anchor="middle" class="small">physical transfer to environmental degrees of freedom</text>
+
+  <line x1="398" y1="506" x2="510" y2="506" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="520" y="474" width="390" height="64" rx="10" fill="#ffffff" stroke="#4f6278" stroke-width="2" stroke-dasharray="7 5"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="497" text-anchor="middle" class="label">post-selection rejection</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="516" text-anchor="middle" class="body">after surviving propagation</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="715" y="533" text-anchor="middle" class="small">not physical photon loss</text>
+
+  <path d="M970 252 h-18 v212 h18 M952 252 h-18 M952 464 h-18" fill="none" stroke="#c1465b" stroke-width="3"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1052" y="338" text-anchor="middle" class="label" fill="#c1465b">physical loss</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1052" y="360" text-anchor="middle" class="body" fill="#4f6278">reflection, radiation,</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1052" y="379" text-anchor="middle" class="body" fill="#4f6278">and absorption only</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1052" y="510" text-anchor="middle" class="small">post-selection stays</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="1052" y="528" text-anchor="middle" class="small">outside this brace</text>
+
+  <rect x="54" y="574" width="1098" height="42" rx="10" fill="#ffffff" stroke="#b9c8d6"/>
+  <rect x="78" y="588" width="21" height="13" rx="3" fill="#2697bd"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="109" y="600" class="small">desired / monitored outcome</text>
+  <line x1="408" y1="595" x2="445" y2="595" stroke="#17263a" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="458" y="600" class="small">channel relationship</text>
+  <line x1="750" y1="595" x2="788" y2="595" stroke="#4f6278" stroke-width="2" stroke-dasharray="6 4"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="801" y="600" class="small">selection-only branch</text>
+</svg>

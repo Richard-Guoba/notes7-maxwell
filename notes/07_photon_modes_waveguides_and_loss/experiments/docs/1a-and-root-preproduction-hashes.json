@@ -1,0 +1,22 @@
+{
+  "algorithm": "SHA256",
+  "captured_at_local": "2026-08-17T04:43:51.6580814+01:00",
+  "files": [
+    {
+      "path": "notes/07_photon_modes_waveguides_and_loss/notes.md",
+      "sha256": "55C532404461896E13FC202C9C6D49FDC2088944A84517A27A41BF87396F5440"
+    },
+    {
+      "path": "notes/07_photon_modes_waveguides_and_loss/notes_experiment.md",
+      "sha256": "AE7AE01976796090F7029B513F3373A8FF188F8A447E5FDC37F38571A4C7FCA1"
+    },
+    {
+      "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/circular/generate_1a_figures.py",
+      "sha256": "7AD7F0C62425BE133F086074B215A7EF4807BE89C45999E3C0C0243ED4606E50"
+    },
+    {
+      "path": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch01/circular/1a_results.json",
+      "sha256": "C6E8CEC5470CCA3719A01EDFCE9B9FF77550492474712B66D35D94D8814989F6"
+    }
+  ]
+}

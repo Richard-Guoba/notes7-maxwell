@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Localized beating through a single relative phase coordinate</title>
+  <desc id="desc">Relative phase Delta phi equals Delta beta z. Four stations show probability transfer from core a to equal sharing to core b and back to core a at a full relative phase cycle.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#17263a}.title{font-size:28px;font-weight:700}.subtitle{font-size:15px;fill:#4f6278}.station{font-family:Georgia,"Times New Roman",serif;font-size:17px;font-weight:700}.label{font-size:13px;fill:#4f6278}.prob{font-family:Georgia,"Times New Roman",serif;font-size:16px;font-weight:700}.math{font-family:Georgia,"Times New Roman",serif;font-size:20px}.tracklabel{font-size:13px;fill:#4f6278}
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="42" text-anchor="middle" class="title">Localized beating is interference between two eigenmode phases</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="68" text-anchor="middle" class="subtitle">One station coordinate: Δφ = Δβz. Relative phase changes the localized intensities, not the eigenmode amplitudes.</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="36" y="127" class="tracklabel">even-mode phase</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="36" y="157" class="tracklabel">odd-mode phase</text>
+  <path d="M180 122H1080" fill="none" stroke="#4f6278" stroke-width="4"/>
+  <path d="M180 152H1080" fill="none" stroke="#7657d5" stroke-width="4" stroke-dasharray="10 6"/>
+  <g stroke="#7657d5" stroke-width="3" stroke-dasharray="8 7">
+    <line x1="170" y1="102" x2="170" y2="198"/><line x1="455" y1="102" x2="455" y2="198"/><line x1="740" y1="102" x2="740" y2="198"/><line x1="1025" y1="102" x2="1025" y2="198"/>
+  </g>
+  <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="170" y="218" text-anchor="middle" class="station">Δφ=0</text>
+  <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="455" y="218" text-anchor="middle" class="station">Δφ=π/2</text>
+  <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="740" y="218" text-anchor="middle" class="station">Δφ=π</text>
+  <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="1025" y="218" text-anchor="middle" class="station">Δφ=2π</text>
+
+  <g transform="translate(100 246)">
+    <rect width="140" height="204" rx="14" fill="#f8fafc" stroke="#b9c8d6"/>
+    <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="38" y="29" text-anchor="middle" class="label">core a</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="102" y="29" text-anchor="middle" class="label">core b</text>
+    <rect x="18" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/><rect x="82" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="38" cy="88" rx="14" ry="29" fill="#2697bd" opacity=".85"/><path d="M31 88h14M38 81v14" stroke="#17263a" stroke-width="3"/>
+    <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="70" y="163" text-anchor="middle" class="prob">Pₐ=1, P<tspan baseline-shift="sub" font-size="13px" font-family="Georgia, 'Times New Roman', serif">b</tspan>=0</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="70" y="187" text-anchor="middle" class="label">localized in core a</text>
+  </g>
+  <g transform="translate(385 246)">
+    <rect width="140" height="204" rx="14" fill="#f8fafc" stroke="#b9c8d6"/>
+    <rect x="18" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/><rect x="82" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="38" cy="88" rx="14" ry="20" fill="#2697bd" opacity=".68"/><ellipse cx="102" cy="88" rx="14" ry="20" fill="#2697bd" opacity=".68"/><path d="M31 88h14M38 81v14M95 88h14M102 81v14" stroke="#17263a" stroke-width="3"/>
+    <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="70" y="163" text-anchor="middle" class="prob">Pₐ=P<tspan baseline-shift="sub" font-size="13px" font-family="Georgia, 'Times New Roman', serif">b</tspan>=1/2</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="70" y="187" text-anchor="middle" class="label">equal sharing</text>
+  </g>
+  <g transform="translate(670 246)">
+    <rect width="140" height="204" rx="14" fill="#f8fafc" stroke="#b9c8d6"/>
+    <rect x="18" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/><rect x="82" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="102" cy="88" rx="14" ry="29" fill="#2697bd" opacity=".85"/><path d="M95 88h14M102 81v14" stroke="#17263a" stroke-width="3"/>
+    <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="70" y="163" text-anchor="middle" class="prob">Pₐ=0, P<tspan baseline-shift="sub" font-size="13px" font-family="Georgia, 'Times New Roman', serif">b</tspan>=1</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="70" y="187" text-anchor="middle" class="label">localized in core b</text>
+  </g>
+  <g transform="translate(955 246)">
+    <rect width="140" height="204" rx="14" fill="#f8fafc" stroke="#b9c8d6"/>
+    <rect x="18" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/><rect x="82" y="43" width="40" height="90" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+    <ellipse cx="38" cy="88" rx="14" ry="29" fill="#2697bd" opacity=".85"/><path d="M31 88h14M38 81v14" stroke="#17263a" stroke-width="3"/>
+    <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="70" y="163" text-anchor="middle" class="prob">Pₐ=1, P<tspan baseline-shift="sub" font-size="13px" font-family="Georgia, 'Times New Roman', serif">b</tspan>=0</text><text font-size="13" font-family="Arial, Helvetica, sans-serif" x="70" y="187" text-anchor="middle" class="label">returned to core a</text>
+  </g>
+  <rect x="175" y="496" width="850" height="70" rx="12" fill="#f8fafc" stroke="#b9c8d6"/>
+  <text font-size="13" font-family="Georgia, 'Times New Roman', serif" x="600" y="525" text-anchor="middle" class="math">Pₐ(z)=cos²(Δφ/2)       P<tspan baseline-shift="sub" font-size="13px" font-family="Georgia, 'Times New Roman', serif">b</tspan>(z)=sin²(Δφ/2)</text>
+  <text font-size="13" font-family="Arial, Helvetica, sans-serif" x="600" y="549" text-anchor="middle" class="label">purple dashed lines are phase stations; blue intensity stays nonnegative in both cores.</text>
+</svg>

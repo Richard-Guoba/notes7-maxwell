@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">Available electromagnetic modes and the enlarged loss model</title>
+  <desc id="desc">A complete electromagnetic Maxwell-mode subset contains a small guided subspace and other available electromagnetic regions. An environment and material card is outside that subset but within an enlarged loss model. Dark dots mark selected occupied amplitudes.</desc>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text x="600" y="43" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="29" font-weight="700" fill="#17263a">Available electromagnetic modes and the enlarged loss model</text>
+  <text x="600" y="70" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" fill="#4f6278">Maxwell eigenmodes are distinct from environment and material degrees of freedom.</text>
+
+  <rect x="38" y="98" width="1124" height="414" rx="20" fill="#e8eef3" stroke="#b9c8d6" stroke-width="2"/>
+  <text x="66" y="126" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#17263a">enlarged Maxwell + environment loss model</text>
+
+  <rect x="68" y="140" width="710" height="318" rx="16" fill="#ffffff" stroke="#2697bd" stroke-width="2.5"/>
+  <text x="94" y="170" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="700" fill="#17263a">complete Maxwell-mode subset</text>
+  <text x="94" y="193" font-family="Inter, Arial, sans-serif" font-size="14" fill="#4f6278">available electromagnetic solutions</text>
+
+  <rect x="96" y="218" width="165" height="204" rx="13" fill="#e8eef3" stroke="#4f6278" stroke-width="1.5"/>
+  <text x="178" y="246" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="#17263a">small guided</text>
+  <text x="178" y="266" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="#17263a">subspace</text>
+  <rect x="122" y="290" width="42" height="82" rx="7" fill="#e8eef3" stroke="#b9c8d6"/>
+  <rect x="190" y="290" width="42" height="82" rx="7" fill="#e8eef3" stroke="#b9c8d6"/>
+  <path d="M129 339 C139 306 148 306 158 339" fill="none" stroke="#2697bd" stroke-width="4"/>
+  <path d="M197 339 C207 306 216 306 226 339" fill="none" stroke="#2697bd" stroke-width="4"/>
+  <circle cx="143" cy="391" r="8" fill="#17263a"/>
+  <circle cx="211" cy="391" r="8" fill="#17263a"/>
+  <text x="178" y="407" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" fill="#4f6278">discrete bound set</text>
+
+  <rect x="284" y="218" width="220" height="90" rx="13" fill="#ffffff" stroke="#b9c8d6" stroke-width="1.5"/>
+  <text x="394" y="250" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#17263a">radiation / substrate</text>
+  <text x="394" y="273" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" fill="#4f6278">continuum</text>
+  <path d="M312 286 C335 265 356 300 379 277 S424 298 476 276" fill="none" stroke="#2697bd" stroke-width="3"/>
+  <circle cx="448" cy="258" r="8" fill="#17263a"/>
+
+  <rect x="284" y="332" width="220" height="90" rx="13" fill="#ffffff" stroke="#b9c8d6" stroke-width="1.5"/>
+  <text x="394" y="364" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#17263a">backward / reflected</text>
+  <text x="394" y="387" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" fill="#4f6278">electromagnetic modes</text>
+  <path d="M315 401 H467" fill="none" stroke="#17263a" stroke-width="2"/>
+  <path d="M315 401 l12 -7 v14 z" fill="#17263a"/>
+
+  <rect x="528" y="218" width="218" height="204" rx="13" fill="#ffffff" stroke="#b9c8d6" stroke-width="1.5"/>
+  <text x="637" y="250" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#17263a">polarization /</text>
+  <text x="637" y="272" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#17263a">higher-order modes</text>
+  <path d="M566 324 C590 288 613 288 637 324 S684 360 708 324" fill="none" stroke="#2697bd" stroke-width="5"/>
+  <path d="M566 362 C590 326 613 326 637 362 S684 398 708 362" fill="none" stroke="#2697bd" stroke-width="5" stroke-dasharray="9 6"/>
+  <circle cx="682" cy="300" r="8" fill="#17263a"/>
+  <text x="637" y="407" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" fill="#4f6278">additional electromagnetic solutions</text>
+
+  <path d="M778 310 H830" fill="none" stroke="#c1465b" stroke-width="3" stroke-dasharray="8 6"/>
+  <rect x="838" y="190" width="286" height="214" rx="16" fill="#ffffff" stroke="#c1465b" stroke-width="2.5"/>
+  <text x="981" y="229" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="700" fill="#17263a">environment / material</text>
+  <text x="981" y="254" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" fill="#4f6278">external degrees of freedom</text>
+  <line x1="870" y1="282" x2="1092" y2="282" stroke="#b9c8d6" stroke-width="1.5"/>
+  <text x="981" y="314" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" fill="#4f6278">absorption and loss accounting</text>
+  <text x="981" y="348" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#c1465b">not Maxwell eigenmodes</text>
+  <text x="981" y="381" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" fill="#4f6278">outside the Maxwell subset</text>
+
+  <rect x="38" y="530" width="1124" height="38" rx="10" fill="#e8eef3" stroke="#b9c8d6" stroke-width="1.5"/>
+  <text x="600" y="555" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="700" fill="#17263a">available does not mean occupied</text>
+  <circle cx="350" cy="600" r="8" fill="#17263a"/>
+  <text x="366" y="605" font-family="Inter, Arial, sans-serif" font-size="13" fill="#4f6278">occupied amplitude</text>
+  <rect x="630" y="592" width="18" height="16" rx="3" fill="#e8eef3" stroke="#2697bd"/>
+  <text x="659" y="605" font-family="Inter, Arial, sans-serif" font-size="13" fill="#4f6278">available electromagnetic region</text>
+</svg>

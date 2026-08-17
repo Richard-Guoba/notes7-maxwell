@@ -1,0 +1,53 @@
+{
+  "experiment_id": "1B",
+  "title": "symmetric slab validation",
+  "status": "planned",
+  "solver": {
+    "name": "analytic-and-femwell",
+    "version": "not-installed"
+  },
+  "geometry": {
+    "half_width": {"value": 0.25, "unit": "um"}
+  },
+  "materials": {
+    "core_index": {"value": 2.0, "unit": "1"},
+    "cladding_index": {"value": 1.44, "unit": "1"},
+    "material_dispersion_model": {"value": null, "unit": "label", "selection_status": "unselected"},
+    "absorption_imag_epsilon": {"value": 0.0, "unit": "1"}
+  },
+  "wavelength": {
+    "vacuum_wavelength": {"value": 1.55, "unit": "um"}
+  },
+  "source": {
+    "polarization": {"value": "TE", "unit": "label"},
+    "gaussian_width": {"value": 0.4, "unit": "um"},
+    "lateral_offset": {"value": 0.0, "unit": "um"},
+    "relative_phase": {"value": null, "unit": "rad", "selection_status": "unselected"},
+    "spectral_bandwidth": {"value": null, "unit": "rad/s", "selection_status": "unselected"}
+  },
+  "numerical": {
+    "domain_half_width": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "grid_spacing": {"value": null, "unit": "um", "selection_status": "unselected"},
+    "quadrature_order": {"value": null, "unit": "count", "selection_status": "unselected"},
+    "root_tolerance": {"value": null, "unit": "1", "selection_status": "unselected"},
+    "spectral_samples": {"value": null, "unit": "count", "selection_status": "unselected"}
+  },
+  "requested_outputs": [
+    "V",
+    "mode_count",
+    "parity",
+    "cutoff",
+    "beta",
+    "effective_index",
+    "group_index",
+    "complex_mode_fields",
+    "complex_overlap",
+    "spectral_amplitude",
+    "guided_probability",
+    "radiation_residual",
+    "material_absorption",
+    "reconstructed_space_time_amplitude",
+    "convergence_records"
+  ]
+}
+
