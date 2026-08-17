@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -24,7 +25,9 @@ from experiments.maxwell_solver.artifacts.records import (  # noqa: E402
     write_json_record,
 )
 from experiments.maxwell_solver.artifacts.publication import (  # noqa: E402
+    find_cached_result,
     publish_accepted,
+    publish_smoke,
 )
 from experiments.maxwell_solver.backends.femwell_2d import solve  # noqa: E402
 from experiments.maxwell_solver.schema import load_case  # noqa: E402
@@ -203,10 +206,48 @@ def _preserve_unaccepted(
     return destination
 
 
+def _cached_accepted_record(
+    case_id: str, case: Any, output_root: Path
+) -> dict | None:
+    """Return a manifest-verified accepted record for this exact case input."""
+    case_directory = output_root / case_id
+    if case_directory.is_symlink() or not case_directory.is_dir():
+        return None
+    for candidate in sorted(case_directory.iterdir(), key=lambda path: path.name):
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        result_path = candidate / "result.json"
+        regression_path = candidate / "regression.json"
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            versions = result["backend"]["versions"]
+            fingerprint = case_fingerprint(case, versions)
+            if candidate.name != fingerprint:
+                continue
+            if find_cached_result(output_root, case_id, fingerprint) != candidate:
+                continue
+            record = json.loads(regression_path.read_text(encoding="utf-8"))
+        except (KeyError, OSError, TypeError, json.JSONDecodeError):
+            continue
+        if (
+            record.get("status") == "accepted"
+            and record.get("case_id") == case_id
+            and record.get("case_fingerprint") == fingerprint
+            and record.get("artifact_directory")
+            == (Path(case_id) / fingerprint).as_posix()
+        ):
+            return record
+    return None
+
+
 def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
     """Solve, render, compare, and persist one case qualification record."""
     declaration = _CASES[case_id]
     case = load_case(declaration["case"])
+    if profile == "production":
+        cached = _cached_accepted_record(case_id, case, output_root)
+        if cached is not None:
+            return cached
     output = Path(tempfile.mkdtemp(dir=output_root, prefix=f".{case_id}-"))
     result = solve(case, output, profile=profile)
     reference_root = declaration["reference"]
@@ -252,7 +293,9 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
     status = qualification_status(profile, comparison.accepted)
     relative_artifact_directory = (
         Path(case_id) / fingerprint
-        if status in {"accepted", "smoke-test"}
+        if status == "accepted"
+        else Path("_smoke") / case_id / fingerprint
+        if status == "smoke-test"
         else Path("_unaccepted") / case_id / fingerprint
     )
     reference_result = reference_root / f"{prefix}_results.json"
@@ -331,8 +374,10 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
         descriptions=_artifact_descriptions(output, rendered),
     )
     write_json_record(manifest, output / "manifest.json")
-    if status in {"accepted", "smoke-test"}:
+    if status == "accepted":
         publish_accepted(output, output_root, case_id, fingerprint)
+    elif status == "smoke-test":
+        publish_smoke(output, output_root, case_id, fingerprint)
     else:
         _preserve_unaccepted(output, output_root, case_id, fingerprint)
     return record
@@ -357,8 +402,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     output_root = validate_output_root(
         arguments.output_root, profile=arguments.profile
     )
-    if next(output_root.iterdir(), None) is not None:
-        raise ValueError(f"output root must be an empty regular directory: {output_root}")
     case_ids = arguments.cases or list(_CASES)
     records = [
         qualify_case(case_id, output_root, profile=arguments.profile)

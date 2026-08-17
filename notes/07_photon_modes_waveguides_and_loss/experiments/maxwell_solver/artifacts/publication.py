@@ -95,7 +95,7 @@ def _verify_manifest(directory: Path, fingerprint: str) -> None:
         )
 
 
-def _validate_staging(staging: Path, fingerprint: str) -> None:
+def _validate_staging(staging: Path, fingerprint: str, *, status: str) -> None:
     if staging.is_symlink() or not staging.is_dir():
         raise PublicationError(f"staging directory is invalid: {staging}")
     _flat_regular_files(staging)
@@ -103,9 +103,11 @@ def _validate_staging(staging: Path, fingerprint: str) -> None:
     if not result_path.is_file() or result_path.is_symlink():
         raise PublicationError("result.json is missing or invalid")
     result = _strict_json(result_path)
-    if result.get("status") not in _PUBLISHABLE_STATUSES:
+    if status not in _PUBLISHABLE_STATUSES:
+        raise ValueError(f"status is not publishable: {status}")
+    if result.get("status") != status:
         raise PublicationError(
-            f"result status is not publishable: {result.get('status')}"
+            f"result status is not publishable as {status}: {result.get('status')}"
         )
     _verify_manifest(staging, fingerprint)
 
@@ -121,7 +123,7 @@ def publish_accepted(
     fingerprint = _safe_component(fingerprint, "fingerprint")
     if root.is_symlink() or not root.is_dir():
         raise PublicationError(f"publication root is invalid: {root}")
-    _validate_staging(staging, fingerprint)
+    _validate_staging(staging, fingerprint, status="accepted")
 
     root = root.resolve(strict=True)
     case_directory = root / case_id
@@ -131,6 +133,38 @@ def publish_accepted(
     destination = case_directory / fingerprint
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"accepted destination already exists: {destination}")
+    if os.stat(staging).st_dev != os.stat(case_directory).st_dev:
+        raise PublicationError("staging and publication root are on different filesystems")
+
+    os.replace(staging, destination)
+    return destination
+
+
+def publish_smoke(
+    staging: Path,
+    root: Path,
+    case_id: str,
+    fingerprint: str,
+) -> Path:
+    """Atomically publish smoke-only evidence outside the accepted cache."""
+    case_id = _safe_component(case_id, "case_id")
+    fingerprint = _safe_component(fingerprint, "fingerprint")
+    if root.is_symlink() or not root.is_dir():
+        raise PublicationError(f"publication root is invalid: {root}")
+    _validate_staging(staging, fingerprint, status="smoke-test")
+
+    root = root.resolve(strict=True)
+    smoke_root = root / "_smoke"
+    smoke_root.mkdir(exist_ok=True)
+    if smoke_root.is_symlink() or smoke_root.resolve().parent != root:
+        raise PublicationError("smoke publication directory escaped the root")
+    case_directory = smoke_root / case_id
+    case_directory.mkdir(exist_ok=True)
+    if case_directory.is_symlink() or case_directory.resolve().parent != smoke_root:
+        raise PublicationError("smoke case directory escaped the root")
+    destination = case_directory / fingerprint
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"smoke destination already exists or is unsafe: {destination}")
     if os.stat(staging).st_dev != os.stat(case_directory).st_dev:
         raise PublicationError("staging and publication root are on different filesystems")
 
@@ -149,7 +183,7 @@ def find_cached_result(
         destination = root / case_id / fingerprint
         if destination.is_symlink() or not destination.is_dir():
             return None
-        _validate_staging(destination, fingerprint)
+        _validate_staging(destination, fingerprint, status="accepted")
     except (OSError, ValueError, PublicationError):
         return None
     return destination

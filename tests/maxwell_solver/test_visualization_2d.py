@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+import pytest
 
 from experiments.maxwell_solver.model import BackendResult
 
@@ -41,6 +42,8 @@ def _synthetic_result() -> BackendResult:
             "mesh_neff_drift": 2e-4,
             "domain_neff_drift": 4e-5,
             "tracked_overlap": 0.99,
+            "overlap_amplitude": 0.8,
+            "guided_probability": 0.64,
         },
         arrays={
             "x_um": x.astype(complex),
@@ -141,5 +144,79 @@ def test_source_projection_figure_contains_channel_values():
     try:
         heights = [patch.get_height() for patch in figure.axes[2].patches]
         np.testing.assert_allclose(heights, [0.8, 0.64, 0.36])
+    finally:
+        plt.close(figure)
+
+
+def test_source_projection_rejects_missing_explicit_source_fields():
+    from experiments.maxwell_solver.visualization.fields_2d import _source_figure
+
+    result = _synthetic_result()
+    arrays = dict(result.arrays)
+    arrays.pop("source_Ex")
+    arrays.pop("source_Ey")
+
+    with pytest.raises(ValueError, match="source"):
+        _source_figure(replace(result, arrays=arrays), (-2.0, 2.0, -2.0, 2.0))
+
+
+def test_source_projection_rejects_localized_fields_for_a_single_guide_case():
+    from experiments.maxwell_solver.visualization.fields_2d import _source_figure
+
+    result = _synthetic_result()
+    arrays = dict(result.arrays)
+    arrays.pop("source_Ex")
+    arrays.pop("source_Ey")
+    arrays["localized_A_Ex"] = 0.25 * arrays["principal_Ex"]
+    arrays["localized_A_Ey"] = 0.25 * arrays["principal_Ey"]
+
+    with pytest.raises(ValueError, match="source"):
+        _source_figure(replace(result, arrays=arrays), (-2.0, 2.0, -2.0, 2.0))
+
+
+@pytest.mark.parametrize(
+    ("metrics", "match"),
+    [
+        ({"guided_probability": 0.64}, "overlap_amplitude"),
+        ({"overlap_amplitude": 0.8}, "guided_probability"),
+        ({"overlap_amplitude": 1.01, "guided_probability": 0.64}, "overlap"),
+        ({"overlap_amplitude": 0.8, "guided_probability": 1.01}, "probability"),
+    ],
+)
+def test_source_projection_rejects_missing_or_out_of_range_channels(metrics, match):
+    from experiments.maxwell_solver.visualization.fields_2d import _source_figure
+
+    result = _synthetic_result()
+    with pytest.raises(ValueError, match=match):
+        _source_figure(
+            replace(result, metrics=metrics), (-2.0, 2.0, -2.0, 2.0)
+        )
+
+
+def test_source_projection_uses_localized_a_for_the_two_guide_launch_state():
+    import matplotlib.pyplot as plt
+
+    from experiments.maxwell_solver.visualization.fields_2d import _source_figure
+
+    result = _synthetic_result()
+    arrays = dict(result.arrays)
+    arrays.pop("source_Ex")
+    arrays.pop("source_Ey")
+    arrays["localized_A_Ex"] = 0.25 * arrays["principal_Ex"]
+    arrays["localized_A_Ey"] = 0.25 * arrays["principal_Ey"]
+    two_guide = replace(
+        result,
+        case_id="2a_uniform_pair",
+        analysis_type="coupled_waveguide_mode_2d",
+        arrays=arrays,
+    )
+
+    figure = _source_figure(two_guide, (-2.0, 2.0, -2.0, 2.0))
+    try:
+        np.testing.assert_allclose(
+            figure.axes[0].images[0].get_array(),
+            np.abs(arrays["localized_A_Ex"]) ** 2
+            + np.abs(arrays["localized_A_Ey"]) ** 2,
+        )
     finally:
         plt.close(figure)

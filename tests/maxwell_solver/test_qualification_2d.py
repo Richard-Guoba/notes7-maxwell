@@ -69,9 +69,18 @@ def test_test_profile_publishes_a_manifest_verified_smoke_result(tmp_path):
     summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     case_record = summary["cases"][0]
     destination = tmp_path / case_record["artifact_directory"]
-    assert find_cached_result(
-        tmp_path, case_record["case_id"], case_record["case_fingerprint"]
-    ) == destination
+    assert destination == (
+        tmp_path
+        / "_smoke"
+        / case_record["case_id"]
+        / case_record["case_fingerprint"]
+    )
+    assert (
+        find_cached_result(
+            tmp_path, case_record["case_id"], case_record["case_fingerprint"]
+        )
+        is None
+    )
     assert {
         "input.json",
         "result.json",
@@ -80,6 +89,48 @@ def test_test_profile_publishes_a_manifest_verified_smoke_result(tmp_path):
         "solver.log",
         "manifest.json",
     } <= {path.name for path in destination.iterdir()}
+
+
+def test_production_main_reuses_a_verified_cache_in_a_populated_root(
+    tmp_path, monkeypatch
+):
+    from experiments.maxwell_solver.artifacts.publication import find_cached_result
+    from scripts import qualify_maxwell_2d
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "validate_output_root",
+        lambda path, **kwargs: tmp_path,
+    )
+    arguments = [
+        "--profile",
+        "production",
+        "--case",
+        "1b_slab_fem",
+        "--output-root",
+        str(tmp_path),
+    ]
+    assert qualify_maxwell_2d.main(arguments) == 0
+    first_summary = json.loads((tmp_path / "summary.json").read_text())
+    first_case = first_summary["cases"][0]
+    accepted = tmp_path / first_case["artifact_directory"]
+    result_before = (accepted / "result.json").read_bytes()
+    assert find_cached_result(
+        tmp_path, first_case["case_id"], first_case["case_fingerprint"]
+    ) == accepted
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "solve",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("a verified accepted cache must be reused")
+        ),
+    )
+
+    assert qualify_maxwell_2d.main(arguments) == 0
+    second_case = json.loads((tmp_path / "summary.json").read_text())["cases"][0]
+    assert second_case == first_case
+    assert (accepted / "result.json").read_bytes() == result_before
 
 
 def test_unaccepted_qualification_never_occupies_the_accepted_path(

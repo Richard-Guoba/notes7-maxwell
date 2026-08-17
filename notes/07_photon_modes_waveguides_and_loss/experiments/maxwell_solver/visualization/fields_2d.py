@@ -204,8 +204,17 @@ def _source_figure(
     result: BackendResult,
     extent: tuple[float, float, float, float],
 ) -> plt.Figure:
-    source_x = _array(result, "source_Ex", "localized_A_Ex", "principal_Ex")
-    source_y = _array(result, "source_Ey", "localized_A_Ey", "principal_Ey")
+    if "source_Ex" in result.arrays or "source_Ey" in result.arrays:
+        source_x = _array(result, "source_Ex")
+        source_y = _array(result, "source_Ey")
+    elif (
+        result.case_id == "2a_uniform_pair"
+        and result.analysis_type == "coupled_waveguide_mode_2d"
+    ):
+        source_x = _array(result, "localized_A_Ex")
+        source_y = _array(result, "localized_A_Ey")
+    else:
+        raise ValueError("result is missing explicit source field arrays")
     source_intensity = np.abs(source_x) ** 2 + np.abs(source_y) ** 2
     modal = np.abs(_component(result, "E", "x")) ** 2 + np.abs(
         _component(result, "E", "y")
@@ -213,9 +222,18 @@ def _source_figure(
     figure, axes = plt.subplots(1, 3, figsize=(15.5, 5.4), constrained_layout=True)
     _image(axes[0], source_intensity, extent, title="Source intensity", cmap="viridis")
     _image(axes[1], modal, extent, title="Selected-mode transverse intensity", cmap="magma")
-    overlap = float(result.metrics.get("overlap_amplitude", 0.0))
-    guided = float(result.metrics.get("guided_probability", overlap**2))
-    remainder = max(0.0, 1.0 - guided)
+    try:
+        overlap = float(result.metrics["overlap_amplitude"])
+        guided = float(result.metrics["guided_probability"])
+    except KeyError as error:
+        raise ValueError(f"result is missing {error.args[0]}") from error
+    if not np.isfinite(overlap) or not 0.0 <= overlap <= 1.0:
+        raise ValueError("overlap_amplitude must be finite and within [0, 1]")
+    if not np.isfinite(guided) or not 0.0 <= guided <= 1.0:
+        raise ValueError("guided_probability must be finite and within [0, 1]")
+    if not np.isclose(guided, overlap**2, rtol=1e-6, atol=1e-9):
+        raise ValueError("projection amplitude and probability violate closure")
+    remainder = 1.0 - guided
     axes[2].bar(
         ("|amplitude|", "guided P", "remainder P"),
         (overlap, guided, remainder),

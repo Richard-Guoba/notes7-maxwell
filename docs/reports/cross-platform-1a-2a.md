@@ -99,9 +99,12 @@ bash scripts/bootstrap_maxwell_2d.sh --refresh-lock
 
 This command generated the committed evidence directly. The qualifier publishes
 accepted or smoke-test output atomically as
-`{output-root}/{case-id}/{case-fingerprint}/`, refuses to replace an existing
-destination, and preserves rejected evidence separately under
-`{output-root}/_unaccepted/`.
+`{output-root}/{case-id}/{case-fingerprint}/` for accepted production evidence
+and `{output-root}/_smoke/{case-id}/{case-fingerprint}/` for reduced smoke
+evidence. A populated production root is safe to re-run: a matching
+manifest-verified accepted fingerprint is reused, only an absent fingerprint
+is published atomically, and no existing accepted destination is replaced.
+Rejected evidence remains separately preserved under `{output-root}/_unaccepted/`.
 
 ## Portable Linux provenance correction
 
