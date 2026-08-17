@@ -149,9 +149,23 @@ def test_petsc_is_complex(environment_audit):
 
 
 def test_dolfinx_and_slepc_share_petsc(environment_audit):
-    assert environment_audit["petsc"]["version"][:2] == environment_audit["slepc"]["version"][:2]
-    assert environment_audit["petsc"]["version"] != environment_audit["slepc"]["version"]
+    petsc_version = environment_audit["petsc"]["version"]
+    slepc_version = environment_audit["slepc"]["version"]
+    assert petsc_version[:2] == slepc_version[:2]
     assert environment_audit["dolfinx"]["has_petsc4py"] is True
+
+
+def test_probe_validation_accepts_equal_full_petsc_and_slepc_versions():
+    from scripts import verify_maxwell_3d
+
+    report = {
+        "petsc": {"version": [3, 25, 4], "scalar_type": "complex128"},
+        "slepc": {"version": [3, 25, 4]},
+        "module_paths": {"petsc4py": str(ENVIRONMENT_ROOT / "site-packages/petsc4py.py")},
+        "mpi_packages": [{"name": "mpich", "build_string": "h6f9170e_1"}],
+        "python": {"prefix": str(ENVIRONMENT_ROOT.resolve())},
+    }
+    verify_maxwell_3d._validate_mpi_probe(report, size=2, ranks=[0, 1])
 
 
 def test_two_rank_mpich_probe_reports_each_rank():
