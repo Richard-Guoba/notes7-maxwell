@@ -111,6 +111,12 @@ def _changed_case(cavity_case, change):
             lambda raw: raw["solver"].update({"element_family": "Lagrange"}),
             "Nedelec",
         ),
+        (
+            lambda raw: raw["source"].update(
+                {"target_mode": {"family": "TM", "indices": [9, 9, 9]}}
+            ),
+            "source.*TE101",
+        ),
     ],
 )
 def test_locked_mesh_rejects_unsupported_case_variants(

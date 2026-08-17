@@ -91,8 +91,16 @@ def _parameters(case: MaxwellCase, level: str) -> tuple[CavityGeometry, float]:
         "element_order"
     ) != 1:
         raise ValueError("cavity mesh requires first-kind Nedelec order one")
-    if case.solver.get("target_mode") != _LOCKED_TARGET_MODE:
-        raise ValueError("cavity mesh requires the locked TE101 target mode")
+    solver_target = case.solver.get("target_mode")
+    source_target = case.source.get("target_mode")
+    if (
+        solver_target != _LOCKED_TARGET_MODE
+        or source_target != _LOCKED_TARGET_MODE
+        or source_target != solver_target
+    ):
+        raise ValueError(
+            "cavity mesh requires matching solver and source TE101 target modes"
+        )
     mesh_levels = case.solver.get("mesh_levels")
     if not isinstance(mesh_levels, Mapping) or level not in mesh_levels:
         raise ValueError(f"unknown cavity mesh level: {level}")
