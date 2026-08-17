@@ -59,6 +59,22 @@ def test_case_fingerprint_invalidates_physical_and_backend_changes() -> None:
     )
 
 
+def test_case_fingerprint_invalidates_environment_lock_changes() -> None:
+    case = case_record()
+    versions = {"femwell": "0.1.12"}
+
+    original = _records().case_fingerprint(
+        case, versions, environment_lock_sha256="a" * 64
+    )
+
+    assert (
+        _records().case_fingerprint(
+            case, versions, environment_lock_sha256="b" * 64
+        )
+        != original
+    )
+
+
 def test_json_record_serializes_complex_values_explicitly(tmp_path: Path) -> None:
     path = tmp_path / "result.json"
 
@@ -113,4 +129,3 @@ def test_build_manifest_requires_metadata_for_every_file(tmp_path: Path) -> None
 
     with pytest.raises(ValueError, match="missing artifact description"):
         _records().build_manifest(tmp_path, "a" * 64, descriptions={})
-

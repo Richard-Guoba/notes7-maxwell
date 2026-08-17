@@ -1,0 +1,111 @@
+{
+  "acceptance": {
+    "domain_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "mesh_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    }
+  },
+  "analysis_type": "waveguide_mode_2d",
+  "boundary_conditions": {
+    "longitudinal": "modal_ansatz",
+    "outer": "finite_cladding_dirichlet"
+  },
+  "case_id": "1c_rectangular",
+  "geometry": {
+    "corner_radius": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "height": {
+      "unit": "um",
+      "value": 0.3
+    },
+    "kind": "rectangular_waveguide",
+    "width": {
+      "unit": "um",
+      "value": 0.66
+    }
+  },
+  "materials": {
+    "core_index": {
+      "unit": "1",
+      "value": 2.0
+    },
+    "lower_cladding_index": {
+      "unit": "1",
+      "value": 1.44
+    },
+    "substrate_index": {
+      "unit": "1",
+      "value": 1.44
+    },
+    "upper_cladding_index": {
+      "unit": "1",
+      "value": 1.44
+    }
+  },
+  "outputs": {
+    "fields": true,
+    "mesh": true,
+    "plots": true
+  },
+  "schema_version": 1,
+  "solver": {
+    "accepted_parameter_sha256": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10",
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 6
+  },
+  "source": {
+    "jones_x": {
+      "imag": 0.0,
+      "real": 1.0
+    },
+    "jones_y": {
+      "imag": 0.0,
+      "real": 0.0
+    },
+    "offset_x": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "offset_y": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "waist_x": {
+      "unit": "um",
+      "value": 0.45
+    },
+    "waist_y": {
+      "unit": "um",
+      "value": 0.3
+    }
+  },
+  "wavelength": {
+    "vacuum_wavelength": {
+      "unit": "um",
+      "value": 1.55
+    }
+  }
+}

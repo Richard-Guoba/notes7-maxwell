@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -224,7 +225,7 @@ def test_full_identical_production_run_does_not_write_existing_canonical_summary
         canonical.chmod(0o644)
 
 
-def test_cache_rejects_candidate_when_current_versions_or_lock_change(
+def test_version_only_stale_cache_publishes_a_distinct_current_identity(
     tmp_path, monkeypatch
 ):
     from scripts import qualify_maxwell_2d
@@ -244,30 +245,81 @@ def test_cache_rejects_candidate_when_current_versions_or_lock_change(
     ]
     assert qualify_maxwell_2d.main(arguments) == 0
 
+    first = json.loads(
+        next((tmp_path / "_summaries").glob("*.json")).read_text()
+    )["cases"][0]
+    old_destination = tmp_path / first["artifact_directory"]
+    changed_versions = dict(
+        qualify_maxwell_2d._current_backend_versions("1b_slab_fem")
+    )
+    changed_versions["python"] = "different"
+    original_solve = qualify_maxwell_2d.solve
+
+    def solve_with_changed_versions(*args, **kwargs):
+        result = original_solve(*args, **kwargs)
+        return replace(
+            result,
+            metadata={**result.metadata, "backend_versions": changed_versions},
+        )
+
     monkeypatch.setattr(
         qualify_maxwell_2d,
         "_current_backend_versions",
-        lambda case_id: {"python": "different"},
-        raising=False,
-    )
-    monkeypatch.setattr(
-        qualify_maxwell_2d,
-        "_current_environment_lock_sha256",
-        lambda: "different-lock",
+        lambda case_id: changed_versions,
         raising=False,
     )
     monkeypatch.setattr(
         qualify_maxwell_2d,
         "solve",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("stale cache must proceed to a fresh solve")
-        ),
+        solve_with_changed_versions,
     )
 
-    with pytest.raises(AssertionError, match="stale cache"):
-        qualify_maxwell_2d.qualify_case(
-            "1b_slab_fem", tmp_path, profile="production"
-        )
+    current = qualify_maxwell_2d.qualify_case(
+        "1b_slab_fem", tmp_path, profile="production"
+    )
+
+    assert current["case_fingerprint"] != first["case_fingerprint"]
+    assert old_destination.is_dir()
+    assert (tmp_path / current["artifact_directory"]).is_dir()
+
+
+def test_lock_only_stale_cache_publishes_a_distinct_current_identity(
+    tmp_path, monkeypatch
+):
+    from scripts import qualify_maxwell_2d
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "validate_output_root",
+        lambda path, **kwargs: tmp_path,
+    )
+    arguments = [
+        "--profile",
+        "production",
+        "--case",
+        "1b_slab_fem",
+        "--output-root",
+        str(tmp_path),
+    ]
+    assert qualify_maxwell_2d.main(arguments) == 0
+    first = json.loads(
+        next((tmp_path / "_summaries").glob("*.json")).read_text()
+    )["cases"][0]
+    old_destination = tmp_path / first["artifact_directory"]
+
+    monkeypatch.setattr(
+        qualify_maxwell_2d,
+        "_current_environment_lock_sha256",
+        lambda: "b" * 64,
+        raising=False,
+    )
+    current = qualify_maxwell_2d.qualify_case(
+        "1b_slab_fem", tmp_path, profile="production"
+    )
+
+    assert current["case_fingerprint"] != first["case_fingerprint"]
+    assert old_destination.is_dir()
+    assert (tmp_path / current["artifact_directory"]).is_dir()
 
 
 def test_unaccepted_qualification_never_occupies_the_accepted_path(

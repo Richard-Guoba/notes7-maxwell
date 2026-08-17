@@ -1,0 +1,5 @@
+case_id=2a_uniform_pair
+profile=production
+status=accepted
+backend=femwell-2d
+fingerprint=254f99eca590d4bf889c33dda03ed873557f395ccf1449ffe617e7d76e601958

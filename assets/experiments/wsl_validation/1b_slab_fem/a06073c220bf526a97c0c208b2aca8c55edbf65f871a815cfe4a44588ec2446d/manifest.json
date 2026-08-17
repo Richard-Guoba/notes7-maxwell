@@ -1,0 +1,132 @@
+{
+  "artifacts": [
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_allowed_modes.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "da70a94797fb057dc8679aa2cd2dd65814633d8f729d8e5c6b7090b5f343a6bc",
+      "size": 51863,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_convergence.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "7e30874df94e12ba139ae6439c9428784faac1196b3abd2e5a0aefd9192e6207",
+      "size": 44957,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "npz",
+      "path": "1b_fields.npz",
+      "physical_meaning": "portable sampled complex field arrays",
+      "sha256": "4af26c3c3ed0215de257ba428db7883f8e5402e116f7431d0dd4fcbea7728aa9",
+      "size": 674254,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_geometry.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "dcecc09f0872c5b789a4719b3f968689ba7022891a8752ccff18b48a1ee73084",
+      "size": 27942,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_parameter_sweeps.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "381e7f1423663e4228933323059ecefe99c37f3c051adb2a63a463a1e23a7877",
+      "size": 105856,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_photon_projection.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "b5bace5e0215bf1f756fe79a3730444d6b40d2b2dee48edf85cce8e4bfa0445f",
+      "size": 66356,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "1b_results.json",
+      "physical_meaning": "accepted frozen-driver result",
+      "sha256": "60624bf7c0569925c86d84e3e6e879b3084ad8760950aeab8f2d1433d6589b34",
+      "size": 36089,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "png",
+      "path": "1b_spatial_amplitude.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "e6c31b3bead70e0639b7db8aa6e2fbd56b681de157ac95d449321a1e612112ec",
+      "size": 67231,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "environment.json",
+      "physical_meaning": "resolved backend and environment identity",
+      "sha256": "98fa69d9f9f6e3fb59986b0ca4e330beedb0478c08e6aadffc5f4d445c128d11",
+      "size": 348,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "input.json",
+      "physical_meaning": "materialized Maxwell case",
+      "sha256": "2e348ff413bf9ac1be5f4d8dd0cc2791093884326eb2964347dd36ae9ea058ec",
+      "size": 1448,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "regression.json",
+      "physical_meaning": "cross-platform regression record",
+      "sha256": "eedc05d1a44c926ad15cd947ce631c1fba5248a5fea19061c6bb8d952674b3af",
+      "size": 11912,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "result.json",
+      "physical_meaning": "backend result and qualification status",
+      "sha256": "ada3a78e606f9a3f6f1d9e1290ccf8d506428863ce2b6240ca7eac8f443ea9ec",
+      "size": 1815,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "log",
+      "path": "solver.log",
+      "physical_meaning": "qualification execution log",
+      "sha256": "e1a91e1a45b75d1d71e22d83ab3c7645a2ff07d300dfd8b1c7fea8515fc99862",
+      "size": 151,
+      "units": "text"
+    },
+    {
+      "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+      "format": "json",
+      "path": "validation.json",
+      "physical_meaning": "metric-by-metric acceptance decisions",
+      "sha256": "c717fbe2e352b07bd093f4deb24af60dfb47689f801413386b5e1dfe8224ffc5",
+      "size": 10748,
+      "units": "mixed"
+    }
+  ],
+  "case_fingerprint": "a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d",
+  "schema_version": 1
+}

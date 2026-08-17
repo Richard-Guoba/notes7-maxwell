@@ -244,7 +244,11 @@ def _cached_accepted_record(
     environment_lock_sha256: str,
 ) -> dict | None:
     """Return a manifest-verified accepted record for this exact case input."""
-    fingerprint = case_fingerprint(case, backend_versions)
+    fingerprint = case_fingerprint(
+        case,
+        backend_versions,
+        environment_lock_sha256=environment_lock_sha256,
+    )
     candidate = find_cached_result(output_root, case_id, fingerprint)
     if candidate is None:
         return None
@@ -333,7 +337,11 @@ def qualify_case(case_id: str, output_root: Path, *, profile: str) -> dict:
     rendered = render_2d(result, output) if declaration["render"] else ()
     if result.metadata["backend_versions"] != backend_versions:
         raise RuntimeError("driver backend versions differ from the active environment")
-    fingerprint = case_fingerprint(case, backend_versions)
+    fingerprint = case_fingerprint(
+        case,
+        backend_versions,
+        environment_lock_sha256=environment_lock_sha256,
+    )
     status = qualification_status(profile, comparison.accepted)
     relative_artifact_directory = (
         Path(case_id) / fingerprint

@@ -1,0 +1,1262 @@
+{
+  "acceptance": [
+    {
+      "name": "V_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 2.0505706377349497e-07
+    },
+    {
+      "name": "te0_u_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.934710542883522e-07
+    },
+    {
+      "name": "te0_w_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 4.114505451902062e-07
+    },
+    {
+      "name": "te0_neff_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.001124276811538e-07
+    },
+    {
+      "name": "te0_overlap_amplitude_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.3269388621228728e-07
+    },
+    {
+      "name": "te0_probability_target",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 3.699604017581848e-07
+    },
+    {
+      "name": "te_interface_continuity",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "name": "tm_interface_continuity",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 4.608795567406787e-10
+    },
+    {
+      "name": "normalization",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 4.332910565452153e-06
+    },
+    {
+      "name": "orthogonality",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 9.05504872611429e-08
+    },
+    {
+      "name": "parity",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 2.4424906541753444e-15
+    },
+    {
+      "name": "exponential_decay",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "name": "root_tolerance_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 8.90199025604943e-12
+    },
+    {
+      "name": "projection_grid_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 4.1541892148444504e-10
+    },
+    {
+      "name": "quadrature_projection_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-05,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "name": "analytic_numeric_neff",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 1.7436510122426085e-06
+    },
+    {
+      "name": "mesh_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 5.2310084592832595e-06
+    },
+    {
+      "name": "domain_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 1.7985612998927536e-14
+    },
+    {
+      "name": "power_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-06,
+      "value": 0.0
+    },
+    {
+      "name": "eigenpair_residual",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-08,
+      "value": 1.3287542015840991e-12
+    },
+    {
+      "name": "tracked_overlap",
+      "operator": ">=",
+      "passed": true,
+      "threshold": 0.8,
+      "value": 0.9980779449759468
+    },
+    {
+      "name": "probability_closure_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.0
+    },
+    {
+      "name": "spectral_sampling_group_index_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 3.3905962482094765e-09
+    }
+  ],
+  "artifacts": {
+    "1b_allowed_modes.png": "1b_allowed_modes.png",
+    "1b_convergence.png": "1b_convergence.png",
+    "1b_fields.npz": "1b_fields.npz",
+    "1b_geometry.png": "1b_geometry.png",
+    "1b_parameter_sweeps.png": "1b_parameter_sweeps.png",
+    "1b_photon_projection.png": "1b_photon_projection.png",
+    "1b_results.json": "1b_results.json",
+    "1b_spatial_amplitude.png": "1b_spatial_amplitude.png"
+  },
+  "command": [
+    "python",
+    "run_1b.py",
+    "--parameters",
+    "<adapter-staging>/materialized-parameters.json",
+    "--output-dir",
+    "<adapter-staging>/driver-output",
+    "--profile",
+    "production"
+  ],
+  "convergence": [
+    {
+      "analytic_n_eff": 1.7979471001124276,
+      "analytic_numeric_neff_discrepancy": 1.7436510122426085e-06,
+      "domain_half_widths_um": [
+        3.2,
+        4.0,
+        5.0
+      ],
+      "domain_n_eff": [
+        1.7979192005872895,
+        1.7979192005888835,
+        1.7979192005888656
+      ],
+      "maximum_eigenpair_residual": 1.3287542015840991e-12,
+      "mesh_grid_spacings_um": [
+        0.01,
+        0.005,
+        0.0025
+      ],
+      "mesh_n_eff": [
+        1.7979192005888835,
+        1.7979401254529561,
+        1.7979453564614154
+      ],
+      "numerical_domain_half_width_um": 4.0,
+      "numerical_grid_spacing_um": 0.0024999999999999467,
+      "numerical_n_eff": 1.7979453564614154,
+      "numerical_residual": 1.3287542015840991e-12,
+      "projection_grid_amplitudes": [
+        {
+          "imag": 0.0,
+          "real": 0.9719981256312888
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981322784673
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981326938862
+        }
+      ],
+      "projection_grid_spacings_um": [
+        0.01,
+        0.005,
+        0.0025
+      ],
+      "quadrature_amplitudes": [
+        {
+          "imag": 0.0,
+          "real": 0.9719981327215805
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981327215806
+        }
+      ],
+      "quadrature_orders": [
+        4,
+        8
+      ],
+      "root_tolerance_n_eff": [
+        1.7979471001035257,
+        1.7979471001124276
+      ],
+      "root_tolerances": [
+        1e-08,
+        1e-12
+      ],
+      "spectral_group_indices": [
+        2.0206426270779048,
+        2.020642630468501
+      ],
+      "spectral_sample_counts": [
+        5,
+        9
+      ]
+    }
+  ],
+  "experiment_id": "1B",
+  "generated_at_utc": "2026-08-17T14:47:50.046597+00:00",
+  "input_parameter_file_sha256": "69a3490ca9b021eeaab7aeadc8e17d20ad9324d30c21b12a2a56d7eff0eff5a9",
+  "inputs": {
+    "cladding_index": 1.44,
+    "core_index": 2.0,
+    "domain_half_width_um": 4.0,
+    "grid_spacing_um": 0.0025,
+    "half_width_um": 0.25,
+    "normalized_frequency_V": 1.4065702050570639,
+    "parameter_status": "implemented",
+    "profile": "production",
+    "quadrature_order": 8,
+    "root_tolerance": 1e-12,
+    "spectral_samples": 9,
+    "vacuum_wavelength_um": 1.55
+  },
+  "limitations": [
+    "TE E_y and TM H_y use separate scalar unit-L2 conventions; they are not compared as electromagnetic powers.",
+    "The independent 1D FEM check applies to the scalar TE equation with distant Dirichlet truncation.",
+    "Radiation residual is unrepresented source probability, not measured propagation loss.",
+    "Reflection is not determined by this uniform-guide eigenmode/projection calculation.",
+    "Material absorption is zero in the frozen lossless baseline."
+  ],
+  "modes": [
+    {
+      "beta_per_um": 7.2882805177500325,
+      "characteristic_residual": 0.0,
+      "cutoff_v": 0.0,
+      "effective_residual_tolerance": 1e-12,
+      "field_quantity": "E_y",
+      "machine_residual_floor": 2.5439479787338016e-15,
+      "n_eff": 1.7979471001124276,
+      "order": 0,
+      "parity": "even",
+      "polarization": "TE",
+      "requested_root_tolerance": 1e-12,
+      "scalar_normalization": "unit_L2_over_infinite_x",
+      "u": 0.8877591934710543,
+      "w": 1.0910194114505452
+    },
+    {
+      "beta_per_um": 6.9420980078773225,
+      "characteristic_residual": 1.5543122344752192e-15,
+      "cutoff_v": 0.0,
+      "effective_residual_tolerance": 1e-12,
+      "field_quantity": "H_y",
+      "machine_residual_floor": 4.7462770153194445e-15,
+      "n_eff": 1.7125472807422166,
+      "order": 0,
+      "parity": "even",
+      "polarization": "TM",
+      "requested_root_tolerance": 1e-12,
+      "scalar_normalization": "unit_L2_over_infinite_x",
+      "u": 1.0469052704256014,
+      "w": 0.9393769725245393
+    }
+  ],
+  "projections": [
+    {
+      "complex_amplitude": {
+        "imag": 0.0,
+        "real": 0.9719981326938862
+      },
+      "mode": "TE_even_0",
+      "probability": 0.9447803699604017
+    }
+  ],
+  "schema_version": 1,
+  "scientific_parameter_sha256": "18e6dfe7413baef4d8a32eeb84b3d2c339302738d16c3e38b558003d7bffe35e",
+  "source": {
+    "gaussian_width_um": 0.4,
+    "lateral_offset_um": 0.0,
+    "normalization": "unit_L2_on_declared_transverse_window",
+    "normalization_error": 0.0,
+    "polarization": "TE",
+    "probability_ledger": {
+      "guided_probability": 0.9447803699604017,
+      "material_absorption": 0.0,
+      "probability_closure_error": 0.0,
+      "radiation_or_unrepresented_probability": 0.05521963003959829,
+      "reflection": "not modelled"
+    },
+    "relative_phase_rad": 0.0,
+    "spectral_bandwidth_rad_per_s": 1215259000000.0,
+    "spectral_response": {
+      "angular_frequencies_rad_per_s": [
+        1214651446145289.5,
+        1214803353529749.8,
+        1214955260914210.2,
+        1215107168298670.5,
+        1215259075683131.0,
+        1215410983067591.2,
+        1215562890452052.0,
+        1215714797836512.2,
+        1215866705220972.5
+      ],
+      "central_group_index": 2.020642630468501,
+      "fundamental_te_beta_per_um": [
+        7.284185064378824,
+        7.285208917637243,
+        7.286232777620879,
+        7.287256644326287,
+        7.2882805177500325,
+        7.289304397888676,
+        7.290328284738789,
+        7.29135217829693,
+        7.292376078559671
+      ],
+      "modal_spectral_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.3122572532075197
+        },
+        {
+          "imag": 0.0,
+          "real": 0.32090837039432235
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3272326495145113
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33108483276702755
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33237550986586956
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3310745678041767
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3272123587713202
+        },
+        {
+          "imag": 0.0,
+          "real": 0.32087852297128466
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3122185300951524
+        }
+      ],
+      "overlap_amplitude_c_m": [
+        {
+          "imag": 0.0,
+          "real": 0.972058392626768
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9720433300311183
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9720282658421369
+        },
+        {
+          "imag": 0.0,
+          "real": 0.972013200062251
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981326938862
+        },
+        {
+          "imag": 0.0,
+          "real": 0.971983063739467
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719679932014149
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719529210821503
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719378473840921
+        }
+      ],
+      "relative_frequency_offsets": [
+        -0.0005,
+        -0.000375,
+        -0.00025,
+        -0.000125,
+        0.0,
+        0.000125,
+        0.00025,
+        0.000375,
+        0.0005
+      ],
+      "sigma_omega_over_omega0": 0.001,
+      "sigma_omega_rad_per_s": 1215259075683.131,
+      "source_spectral_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.3212330201313473
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792747700765
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493146482798
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763023981956
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3419507699512684
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763023981956
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493146482798
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792747700765
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3212330201313473
+        }
+      ],
+      "source_spectral_envelope": [
+        {
+          "imag": 0.0,
+          "real": 0.9394130628134758
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9654545521978378
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9844964370054085
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9961013694701175
+        },
+        {
+          "imag": 0.0,
+          "real": 1.0
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9961013694701175
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9844964370054085
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9654545521978378
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9394130628134758
+        }
+      ],
+      "spectral_amplitude_convention": "raw f_source envelope exp[-(omega-omega0)^2/(4 sigma_omega^2)]; normalized discrete source sum |f_source|^2=1; f_m=c_m f_source"
+    }
+  },
+  "status": "accepted",
+  "sweeps": {
+    "cladding_index": {
+      "basis_policy": "modes_reenumerated_at_every_point",
+      "fundamental_te_n_eff": [
+        1.7949528687141727,
+        1.7979471001124276,
+        1.8010582172923408
+      ],
+      "guided_probability": [
+        0.9413097545610843,
+        0.9447803699604017,
+        0.9483142363821604
+      ],
+      "mode_count_te_tm": [
+        2,
+        2,
+        2
+      ],
+      "points": [
+        {
+          "V": 1.4272998779960209,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9702111907008104
+            }
+          },
+          "guided_probability": 0.9413097545610843,
+          "modes": [
+            {
+              "beta_per_um": 7.276142897925639,
+              "characteristic_residual": 1.9984014443252818e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.5897164651065566e-15,
+              "n_eff": 1.7949528687141727,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8939602760979862,
+              "w": 1.1126634560756763
+            },
+            {
+              "beta_per_um": 6.908892649497472,
+              "characteristic_residual": 3.574918139293004e-14,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.9702030257882594e-15,
+              "n_eff": 1.7043558455111152,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0605451850526137,
+              "w": 0.9552114175349735
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.058690245438915656,
+          "value": 1.42
+        },
+        {
+          "V": 1.4065702050570639,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9719981326938862
+            }
+          },
+          "guided_probability": 0.9447803699604017,
+          "modes": [
+            {
+              "beta_per_um": 7.2882805177500325,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.5439479787338016e-15,
+              "n_eff": 1.7979471001124276,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8877591934710543,
+              "w": 1.0910194114505452
+            },
+            {
+              "beta_per_um": 6.9420980078773225,
+              "characteristic_residual": 1.5543122344752192e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.7462770153194445e-15,
+              "n_eff": 1.7125472807422166,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0469052704256014,
+              "w": 0.9393769725245393
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05521963003959829,
+          "value": 1.44
+        },
+        {
+          "V": 1.385233890212281,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9738142720160556
+            }
+          },
+          "guided_probability": 0.9483142363821604,
+          "modes": [
+            {
+              "beta_per_um": 7.300891953720191,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.4969373567820904e-15,
+              "n_eff": 1.8010582172923408,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8812587501337397,
+              "w": 1.068763746533989
+            },
+            {
+              "beta_per_um": 6.9753669255931054,
+              "characteristic_residual": 4.440892098500626e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.5312080509073234e-15,
+              "n_eff": 1.7207543954361824,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0329917511842275,
+              "w": 0.9229306434277673
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05168576361783961,
+          "value": 1.46
+        }
+      ],
+      "tracked_principal_overlap": [
+        0.9999704324943162,
+        0.9999999999003015,
+        0.9999670629457756
+      ],
+      "values": [
+        1.42,
+        1.44,
+        1.46
+      ]
+    },
+    "core_index": {
+      "basis_policy": "modes_reenumerated_at_every_point",
+      "fundamental_te_n_eff": [
+        1.710054178593105,
+        1.7979471001124276,
+        1.8897157114053051
+      ],
+      "guided_probability": [
+        0.9682774653348197,
+        0.9447803699604017,
+        0.920551208742931
+      ],
+      "mode_count_te_tm": [
+        2,
+        2,
+        2
+      ],
+      "points": [
+        {
+          "V": 1.2561466026669192,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9840109071218772
+            }
+          },
+          "guided_probability": 0.9682774653348197,
+          "modes": [
+            {
+              "beta_per_um": 6.9319917996240346,
+              "characteristic_residual": 1.1102230246251565e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.219789511977166e-15,
+              "n_eff": 1.710054178593105,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8391892476907327,
+              "w": 0.934700858003193
+            },
+            {
+              "beta_per_um": 6.662449727660568,
+              "characteristic_residual": 6.439293542825908e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 3.168701721071597e-15,
+              "n_eff": 1.6435608012505685,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.9660516106647167,
+              "w": 0.8029001014595463
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.03172253466518027,
+          "value": 1.9
+        },
+        {
+          "V": 1.4065702050570639,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9719981326938862
+            }
+          },
+          "guided_probability": 0.9447803699604017,
+          "modes": [
+            {
+              "beta_per_um": 7.2882805177500325,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.5439479787338016e-15,
+              "n_eff": 1.7979471001124276,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8877591934710543,
+              "w": 1.0910194114505452
+            },
+            {
+              "beta_per_um": 6.9420980078773225,
+              "characteristic_residual": 1.5543122344752192e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.7462770153194445e-15,
+              "n_eff": 1.7125472807422166,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0469052704256014,
+              "w": 0.9393769725245393
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05521963003959829,
+          "value": 2.0
+        },
+        {
+          "V": 1.5490369510853519,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9594535990567397
+            }
+          },
+          "guided_probability": 0.920551208742931,
+          "modes": [
+            {
+              "beta_per_um": 7.660279995256925,
+              "characteristic_residual": 6.661338147750939e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.860241338286642e-15,
+              "n_eff": 1.8897157114053051,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.9282448900457181,
+              "w": 1.2401116481719763
+            },
+            {
+              "beta_per_um": 7.247774650350412,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 6.269795695454292e-15,
+              "n_eff": 1.7879547011300723,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.1162400458068815,
+              "w": 1.0740221766634308
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.07944879125706905,
+          "value": 2.1
+        }
+      ],
+      "tracked_principal_overlap": [
+        0.9980779449759468,
+        0.9999999999003015,
+        0.9987859043583003
+      ],
+      "values": [
+        1.9,
+        2.0,
+        2.1
+      ]
+    },
+    "half_width_um": {
+      "basis_policy": "modes_reenumerated_at_every_point",
+      "fundamental_te_n_eff": [
+        1.745798435420104,
+        1.7979471001124276,
+        1.8364235028999525
+      ],
+      "guided_probability": [
+        0.9412550201053647,
+        0.9447803699604017,
+        0.9551646741370684
+      ],
+      "mode_count_te_tm": [
+        2,
+        2,
+        4
+      ],
+      "points": [
+        {
+          "V": 1.125256164045651,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9701829827951862
+            }
+          },
+          "guided_probability": 0.9412550201053647,
+          "modes": [
+            {
+              "beta_per_um": 7.076887147566908,
+              "characteristic_residual": 4.440892098500626e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.1773724149384196e-15,
+              "n_eff": 1.745798435420104,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.7911147420063672,
+              "w": 0.800211784281469
+            },
+            {
+              "beta_per_um": 6.654230690085713,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.836050784500768e-15,
+              "n_eff": 1.6415332455414493,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.9262852475995529,
+              "w": 0.6389030245680235
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05874497989463534,
+          "value": 0.2
+        },
+        {
+          "V": 1.4065702050570639,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9719981326938862
+            }
+          },
+          "guided_probability": 0.9447803699604017,
+          "modes": [
+            {
+              "beta_per_um": 7.2882805177500325,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.5439479787338016e-15,
+              "n_eff": 1.7979471001124276,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8877591934710543,
+              "w": 1.0910194114505452
+            },
+            {
+              "beta_per_um": 6.9420980078773225,
+              "characteristic_residual": 1.5543122344752192e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.7462770153194445e-15,
+              "n_eff": 1.7125472807422166,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0469052704256014,
+              "w": 0.9393769725245393
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05521963003959829,
+          "value": 0.25
+        },
+        {
+          "V": 1.6878842460684766,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9773252652710194
+            },
+            "TE_odd_1": {
+              "imag": 0.0,
+              "real": 5.551115123125783e-17
+            }
+          },
+          "guided_probability": 0.9551646741370684,
+          "modes": [
+            {
+              "beta_per_um": 7.444251078180807,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 3.1720416705303085e-15,
+              "n_eff": 1.8364235028999525,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.9633700672071426,
+              "w": 1.385955028756509
+            },
+            {
+              "beta_per_um": 5.868336821773923,
+              "characteristic_residual": 3.0531133177191805e-16,
+              "cutoff_v": 1.5707963267948966,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 3.409663711349174e-15,
+              "n_eff": 1.4476609600159291,
+              "order": 1,
+              "parity": "odd",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.6781646587565398,
+              "w": 0.18087732369397827
+            },
+            {
+              "beta_per_um": 7.175177971954242,
+              "characteristic_residual": 8.881784197001252e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 6.585792819660475e-15,
+              "n_eff": 1.7700458147909275,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.132304929385534,
+              "w": 1.2517343068780094
+            },
+            {
+              "beta_per_um": 5.84681255120803,
+              "characteristic_residual": 8.326672684688674e-17,
+              "cutoff_v": 1.5707963267948966,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 3.4242667236918857e-15,
+              "n_eff": 1.4423511342275648,
+              "order": 1,
+              "parity": "odd",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.6849127650812092,
+              "w": 0.10011094941385448
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.044835325862931596,
+          "value": 0.3
+        }
+      ],
+      "tracked_principal_overlap": [
+        0.9994389132319318,
+        0.9999999999003015,
+        0.9992467214345873
+      ],
+      "values": [
+        0.2,
+        0.25,
+        0.3
+      ]
+    },
+    "source_offset_um": {
+      "basis_policy": "accepted_basis_reused",
+      "guided_probability": [
+        0.7350651065849576,
+        0.9447803699604017,
+        0.7350651065849574
+      ],
+      "principal_te_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.857359380064718
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981326938862
+        },
+        {
+          "imag": 0.0,
+          "real": 0.8573593800647179
+        }
+      ],
+      "values": [
+        -0.25,
+        0.0,
+        0.25
+      ]
+    },
+    "source_width_um": {
+      "basis_policy": "accepted_basis_reused",
+      "guided_probability": [
+        0.9937260481669828,
+        0.9447803699604017,
+        0.869454726317557
+      ],
+      "principal_te_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.9968580882788597
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9719981326938862
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9324455621201471
+        }
+      ],
+      "values": [
+        0.3,
+        0.4,
+        0.5
+      ]
+    },
+    "wavelength_um": {
+      "basis_policy": "modes_reenumerated_at_every_point",
+      "fundamental_te_n_eff": [
+        1.805185308515514,
+        1.7979471001124276,
+        1.790819152872015
+      ],
+      "guided_probability": [
+        0.9368901398116409,
+        0.9447803699604017,
+        0.9520080439501108
+      ],
+      "mode_count_te_tm": [
+        2,
+        2,
+        2
+      ],
+      "points": [
+        {
+          "V": 1.4534558785589657,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9679308548711736
+            }
+          },
+          "guided_probability": 0.9368901398116409,
+          "modes": [
+            {
+              "beta_per_um": 7.561542538134083,
+              "characteristic_residual": 2.4202861936828413e-14,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.6475942370383205e-15,
+              "n_eff": 1.805185308515514,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.901627970771704,
+              "w": 1.1400004356313704
+            },
+            {
+              "beta_per_um": 7.217809280515959,
+              "characteristic_residual": 8.881784197001252e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 5.008471378322301e-15,
+              "n_eff": 1.7231250379330074,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0632227750145822,
+              "w": 0.9910052076593271
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.06310986018835907,
+          "value": 1.5
+        },
+        {
+          "V": 1.4065702050570639,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9719981326938862
+            }
+          },
+          "guided_probability": 0.9447803699604017,
+          "modes": [
+            {
+              "beta_per_um": 7.2882805177500325,
+              "characteristic_residual": 0.0,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.5439479787338016e-15,
+              "n_eff": 1.7979471001124276,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8877591934710543,
+              "w": 1.0910194114505452
+            },
+            {
+              "beta_per_um": 6.9420980078773225,
+              "characteristic_residual": 1.5543122344752192e-15,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.7462770153194445e-15,
+              "n_eff": 1.7125472807422166,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.0469052704256014,
+              "w": 0.9393769725245393
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.05521963003959829,
+          "value": 1.55
+        },
+        {
+          "V": 1.3626148861490306,
+          "complex_projections": {
+            "TE_even_0": {
+              "imag": 0.0,
+              "real": 0.9757089955258744
+            }
+          },
+          "guided_probability": 0.9520080439501108,
+          "modes": [
+            {
+              "beta_per_um": 7.032530368213274,
+              "characteristic_residual": 6.661338147750939e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 2.4472117827490034e-15,
+              "n_eff": 1.790819152872015,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TE",
+              "requested_root_tolerance": 1e-12,
+              "u": 0.8742333829907266,
+              "w": 1.0451963069297199
+            },
+            {
+              "beta_per_um": 6.684813069580705,
+              "characteristic_residual": 8.881784197001252e-16,
+              "cutoff_v": 0.0,
+              "effective_residual_tolerance": 1e-12,
+              "machine_residual_floor": 4.5041102727433384e-15,
+              "n_eff": 1.7022736698705205,
+              "order": 0,
+              "parity": "even",
+              "polarization": "TM",
+              "requested_root_tolerance": 1e-12,
+              "u": 1.030724918794155,
+              "w": 0.8912493869460546
+            }
+          ],
+          "radiation_or_unrepresented_probability": 0.04799195604988915,
+          "value": 1.6
+        }
+      ],
+      "tracked_principal_overlap": [
+        0.9998533247548167,
+        0.9999999999003015,
+        0.9998563265901874
+      ],
+      "values": [
+        1.5,
+        1.55,
+        1.6
+      ]
+    }
+  },
+  "versions": {
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  }
+}

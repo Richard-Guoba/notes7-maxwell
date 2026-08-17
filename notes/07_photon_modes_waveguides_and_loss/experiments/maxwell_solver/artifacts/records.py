@@ -46,15 +46,20 @@ def canonical_json_bytes(value: Any) -> bytes:
 
 
 def case_fingerprint(
-    case: Any, backend_versions: Mapping[str, str]
+    case: Any,
+    backend_versions: Mapping[str, str],
+    *,
+    environment_lock_sha256: str | None = None,
 ) -> str:
-    """Hash every materialized case input together with backend versions."""
+    """Hash every materialized case input and its execution identity."""
     materialize = getattr(case, "materialized_record", None)
     case_record = materialize() if callable(materialize) else case
     payload = {
         "case": case_record,
         "backend_versions": dict(backend_versions),
     }
+    if environment_lock_sha256 is not None:
+        payload["environment_lock_sha256"] = environment_lock_sha256
     return hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
@@ -109,4 +114,3 @@ def build_manifest(
         "case_fingerprint": fingerprint,
         "artifacts": artifacts,
     }
-

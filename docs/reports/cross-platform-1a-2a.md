@@ -17,6 +17,9 @@ Its accepted audit is `environments/linux-2d-audit.json` (SHA-256
 `5c0aa1febadcad71b7501598b445a3685df0aebec31d3837cf13951170bdc91e`).
 The numerical backend versions were FEMWELL 0.1.12, Gmsh 4.15.2,
 scikit-fem 12.0.2, NumPy 2.5.2, SciPy 1.18.0, and Matplotlib 3.11.1.
+The current accepted publication identity hashes this lock together with the
+materialized case and backend versions; earlier backend-only identities remain
+retained as immutable legacy evidence and cannot satisfy the current cache.
 
 ## Analytic regressions
 
@@ -44,10 +47,10 @@ eigenpair residual `<1e-8`, probability closure `<1e-3`, tracked overlap
 
 | Case | Fingerprint | n_eff absolute error | max other scalar relative error | min field overlap | power error | eigen residual | tracked overlap | Decision |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1B FEM slab | `4b5916a83403…b6fc` | 0 | 0 | 1.000000 | 0 | 1.33e-12 | 0.998078 | accepted |
-| 1C rectangular | `cfc9d1f85d15…265b` | 4.44e-16 | 9.20e-15 | 1.000000 | 4.44e-16 | 2.35e-13 | 0.993806 | accepted |
-| 1D triangular | `a25061ce12fc…74e0` | 1.11e-15 | 7.28e-15 | 1.000000 | 4.44e-16 | 2.51e-13 | 0.984917 | accepted |
-| 2A uniform pair | `9e4f7d177e15…5b38` | 6.66e-16 | 9.30e-15 | 1.000000 | 4.44e-16 | 1.73e-13 | 0.916794 | accepted |
+| 1B FEM slab | `a06073c220bf…446d` | 0 | 0 | 1.000000 | 0 | 1.33e-12 | 0.998078 | accepted |
+| 1C rectangular | `c1a5676a6425…ded9` | 4.44e-16 | 9.20e-15 | 1.000000 | 4.44e-16 | 2.35e-13 | 0.993806 | accepted |
+| 1D triangular | `9b11a635a18e…892d3` | 1.11e-15 | 7.28e-15 | 1.000000 | 4.44e-16 | 2.51e-13 | 0.984917 | accepted |
+| 2A uniform pair | `254f99eca590…1958` | 6.66e-16 | 9.30e-15 | 1.000000 | 4.44e-16 | 1.73e-13 | 0.916794 | accepted |
 
 The 1C and 1D comparisons covered n_eff, beta, confinement, effective area,
 source-overlap amplitude, guided probability, all Ex/Ey/Ez/Hx/Hy/Hz complex
@@ -68,10 +71,10 @@ and empty failure lists are stored in each `regression.json` below.
 
 | Case | Windows result SHA-256 | Windows fields SHA-256 | Linux evidence directory |
 | --- | --- | --- | --- |
-| 1B | `8557bb81a1f4f8038c3b93be5e0d704b52eccf805ab6ef2c2e9750306f86ac81` | `afa85532e8b656a773247829ed8f1316f712fa12120cb977335efa039e6865b0` | `assets/experiments/wsl_validation/1b_slab_fem/4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc/` |
-| 1C | `eb52046d74956c1b11a83c2524b857ffd4a3f0306f65437d166147f3380bfd11` | `6a7def0c45a50f3e17ed304bd7f6599174274760db12e8376d36c439159e7645` | `assets/experiments/wsl_validation/1c_rectangular/cfc9d1f85d156c63f59c8b7188a59b78a675c24526b24eba99f1c55047ca265b/` |
-| 1D | `f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01` | `75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8` | `assets/experiments/wsl_validation/1d_triangular/a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0/` |
-| 2A | `b29865a25fc90c1440c2ec96c34c5f09f8d0cee53588d3053bb5ce2705b29f66` | `5be52b222f62db9302bb52df9f43155d6761438c65d1fe8c25927f2b901d4774` | `assets/experiments/wsl_validation/2a_uniform_pair/9e4f7d177e15251f48db56e5cf9d38dc9069d9630e7ffe8634e8a63b70fb5b38/` |
+| 1B | `8557bb81a1f4f8038c3b93be5e0d704b52eccf805ab6ef2c2e9750306f86ac81` | `afa85532e8b656a773247829ed8f1316f712fa12120cb977335efa039e6865b0` | `assets/experiments/wsl_validation/1b_slab_fem/a06073c220bf526a97c0c208b2aca8c55edbf65f871a815cfe4a44588ec2446d/` |
+| 1C | `eb52046d74956c1b11a83c2524b857ffd4a3f0306f65437d166147f3380bfd11` | `6a7def0c45a50f3e17ed304bd7f6599174274760db12e8376d36c439159e7645` | `assets/experiments/wsl_validation/1c_rectangular/c1a5676a642571a043e865a595d6843d567f7d7767220d60f6537161fee9ded9/` |
+| 1D | `f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01` | `75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8` | `assets/experiments/wsl_validation/1d_triangular/9b11a635a18ef2954138da88af5b9daa89b5ca6c4ce5eb4004b2c3661b4892d3/` |
+| 2A | `b29865a25fc90c1440c2ec96c34c5f09f8d0cee53588d3053bb5ce2705b29f66` | `5be52b222f62db9302bb52df9f43155d6761438c65d1fe8c25927f2b901d4774` | `assets/experiments/wsl_validation/2a_uniform_pair/254f99eca590d4bf889c33dda03ed873557f395ccf1449ffe617e7d76e601958/` |
 
 Each two-dimensional vector case includes the frozen driver plots and portable
 NPZ/mesh data plus common geometry, mesh, signed real/imaginary E and H,
@@ -81,6 +84,8 @@ one-dimensional and retains its eight accepted driver artifacts instead of
 being presented as a 2D field. Every case also contains canonical input,
 result, validation, environment, solver-log, and SHA-256 manifest records; the
 four records contain 32, 26, 26, and 43 acceptance decisions respectively.
+The current lock-aware full-batch invocation summary is
+`assets/experiments/wsl_validation/_summaries/75f7fb32bb098a6386cf60594319ac41b15b53f288532dd822027d123651a761.json`.
 
 ## Commands
 

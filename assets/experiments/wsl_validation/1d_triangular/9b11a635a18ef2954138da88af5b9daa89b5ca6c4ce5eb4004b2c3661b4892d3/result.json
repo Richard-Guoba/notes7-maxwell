@@ -1,0 +1,36 @@
+{
+  "analysis_type": "waveguide_mode_2d",
+  "backend": {
+    "name": "femwell-2d",
+    "versions": {
+      "femwell": "0.1.12",
+      "gmsh": "4.15.2",
+      "matplotlib": "3.11.1",
+      "numpy": "2.5.2",
+      "python": "3.12.3",
+      "scikit-fem": "12.0.2",
+      "scipy": "1.18.0"
+    }
+  },
+  "case_fingerprint": "9b11a635a18ef2954138da88af5b9daa89b5ca6c4ce5eb4004b2c3661b4892d3",
+  "case_id": "1d_triangular",
+  "metrics": {
+    "beta_per_um": 6.102801601370224,
+    "core_confinement": 0.40669750989076203,
+    "domain_neff_drift": 3.9091109369282506e-05,
+    "effective_area_um2": 1.2804907019654221,
+    "eigenpair_residual": 2.5099256916869237e-13,
+    "guided_probability": 0.8833482328943303,
+    "mesh_neff_drift": 0.00020700750583468874,
+    "mode_count": 2,
+    "n_eff": 1.5055011144291688,
+    "order_spot_neff_drift": 0.00043794412491982015,
+    "overlap_amplitude": 0.9398660717859382,
+    "power_error": 4.440892098500626e-16,
+    "power_w": 1.0,
+    "probability_closure_error": 0.0,
+    "tracked_overlap": 0.9849167982350999
+  },
+  "schema_version": 1,
+  "status": "accepted"
+}
