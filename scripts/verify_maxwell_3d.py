@@ -10,12 +10,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CONDA = Path("/home/guoba/anaconda3/bin/conda")
 DIRECT_IMPORTS = (
     "dolfinx",
     "petsc4py",
@@ -42,16 +42,38 @@ def _module_paths() -> dict[str, str]:
 
 def _assert_isolated(module_paths: dict[str, str]) -> None:
     environment_root = Path(sys.prefix).resolve()
-    project_root = PROJECT_ROOT.resolve()
     for name, raw_path in module_paths.items():
         path = Path(raw_path).resolve()
-        if not (path.is_relative_to(environment_root) or path.is_relative_to(project_root)):
+        if not path.is_relative_to(environment_root):
             raise RuntimeError(f"Dependency escaped isolated environment: {name}={path}")
 
 
+def _project_provenance() -> str:
+    import experiments.maxwell_solver
+
+    module_file = getattr(experiments.maxwell_solver, "__file__", None)
+    if module_file is None:
+        raise RuntimeError("Installed experiments.maxwell_solver has no inspectable path")
+    path = Path(module_file).resolve()
+    if not path.is_relative_to(PROJECT_ROOT.resolve()):
+        raise RuntimeError(f"Local project escaped project root: {path}")
+    return str(path)
+
+
+def _conda_executable() -> str:
+    configured = os.environ.get("CONDA_EXE")
+    if configured and os.access(configured, os.X_OK):
+        return configured
+    discovered = shutil.which("conda")
+    if discovered:
+        return discovered
+    raise RuntimeError("Conda executable not found; set CONDA_EXE or add conda to PATH")
+
+
 def _conda_inventory(environment_root: Path) -> list[dict[str, str]]:
+    conda = _conda_executable()
     completed = subprocess.run(
-        [str(CONDA), "list", "--prefix", str(environment_root), "--json"],
+        [conda, "list", "--prefix", str(environment_root), "--json"],
         text=True,
         capture_output=True,
         check=False,
@@ -61,6 +83,25 @@ def _conda_inventory(environment_root: Path) -> list[dict[str, str]]:
         raise RuntimeError(f"conda list failed: {completed.stderr.strip()}")
     packages = json.loads(completed.stdout)
     return sorted(packages, key=lambda package: package["name"])
+
+
+def _validate_mpi_probe(report: dict[str, object], *, size: int, ranks: list[int]) -> None:
+    if size != 2 or ranks != [0, 1]:
+        raise RuntimeError(f"MPI probe requires exactly two ranks [0, 1], got size={size}, ranks={ranks}")
+    petsc = report["petsc"]
+    slepc = report["slepc"]
+    if not str(petsc["scalar_type"]).startswith("complex"):
+        raise RuntimeError(f"PETSc must use complex scalars, found {petsc['scalar_type']}")
+    if petsc["version"][:2] != slepc["version"][:2]:
+        raise RuntimeError(
+            f"PETSc/SLEPc feature versions differ: {petsc['version']} vs {slepc['version']}"
+        )
+    _assert_isolated(report["module_paths"])
+    serialized = json.dumps(report["mpi_packages"]).lower()
+    if "openmpi" in serialized:
+        raise RuntimeError("Open MPI package found in MPI probe")
+    if "mpich" not in serialized:
+        raise RuntimeError("MPICH evidence is missing from MPI probe")
 
 
 def _assert_mpich_only(packages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -119,7 +160,6 @@ def verify_environment(serial: bool) -> dict[str, object]:
     """Return the accepted environment audit; raise when any invariant fails."""
     import dolfinx
     import numpy as np
-    from mpi4py import MPI
     from petsc4py import PETSc
     from slepc4py import SLEPc
 
@@ -140,6 +180,7 @@ def verify_environment(serial: bool) -> dict[str, object]:
 
     module_paths = _module_paths()
     _assert_isolated(module_paths)
+    project_module_path = _project_provenance()
     environment_root = Path(sys.prefix).resolve()
     packages = _conda_inventory(environment_root)
     mpi_packages = _assert_mpich_only(packages)
@@ -175,6 +216,7 @@ def verify_environment(serial: bool) -> dict[str, object]:
             "petsc_version": list(petsc_version),
         },
         "module_paths": module_paths,
+        "project_provenance": project_module_path,
         "packages": packages,
         "mpi_packages": mpi_packages,
         "complex_core_builds": complex_builds,
@@ -190,26 +232,26 @@ def verify_environment(serial: bool) -> dict[str, object]:
                 "scripts/verify_maxwell_3d.py",
                 "--mpi-probe",
             ],
+            "conda_executable": _conda_executable(),
         },
     }
 
 
 def _run_mpi_probe() -> int:
     from mpi4py import MPI
-    from petsc4py import PETSc
-    from slepc4py import SLEPc
-    import numpy as np
 
+    report = verify_environment(serial=False)
     communicator = MPI.COMM_WORLD
     ranks = communicator.gather(communicator.rank, root=0)
     if communicator.rank == 0:
+        _validate_mpi_probe(report, size=communicator.size, ranks=ranks)
         print(
             json.dumps(
                 {
                     "size": communicator.size,
-                    "petsc_version": list(PETSc.Sys.getVersion()),
-                    "slepc_version": list(SLEPc.Sys.getVersion()),
-                    "scalar_type": np.dtype(PETSc.ScalarType).name,
+                    "petsc_version": report["petsc"]["version"],
+                    "slepc_version": report["slepc"]["version"],
+                    "scalar_type": report["petsc"]["scalar_type"],
                     "gathered_ranks": ranks,
                 },
                 sort_keys=True,
@@ -224,7 +266,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mpi-probe", action="store_true")
     arguments = parser.parse_args(argv)
     if arguments.mpi_probe:
-        return _run_mpi_probe()
+        try:
+            return _run_mpi_probe()
+        except Exception as error:
+            print(f"3D MPI probe failed: {error}", file=sys.stderr)
+            return 1
     if arguments.output is None:
         parser.error("--output is required unless --mpi-probe is selected")
     try:
