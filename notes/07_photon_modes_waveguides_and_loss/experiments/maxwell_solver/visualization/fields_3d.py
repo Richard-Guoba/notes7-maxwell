@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import errno
+import json
 import math
 import os
 from pathlib import Path
+import stat
 import tempfile
 from typing import Any, Mapping
 import warnings
@@ -22,6 +24,7 @@ from PIL import Image
 import pyvista as pv
 
 from ..backends.dolfinx_3d import CavityConvergence, CavityResult
+from ..artifacts.path_safety import validate_native_directory
 from .fields_2d import ArtifactRecord
 
 
@@ -45,11 +48,15 @@ _INVENTORY: Mapping[str, tuple[str, str]] = {
     "convergence.png": ("mesh convergence and acceptance thresholds", "mixed"),
     "fields.xdmf": (
         "cell-discontinuous complex electric field on a duplicated tetrahedral mesh",
-        _FIELD_UNITS,
+        "mixed",
     ),
     "fields.h5": (
         "XDMF companion arrays for the cell-discontinuous electric field",
-        _FIELD_UNITS,
+        "mixed",
+    ),
+    "field_metadata.json": (
+        "portable field units and plotting-only topology audit",
+        "mixed",
     ),
 }
 
@@ -95,7 +102,66 @@ def _discontinuous_arrays(field: Any) -> tuple[np.ndarray, np.ndarray, np.ndarra
         raise ValueError("DG1 visualization mesh is not cell-discontinuous")
     if not np.all(np.isfinite(points)) or not np.all(np.isfinite(values)):
         raise ValueError("DG1 visualization arrays must be finite")
+    cells = _orient_tetrahedra(points, cells)
     return points, cells, values
+
+
+def _signed_tetra_volumes(points: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    vertices = points[cells]
+    edges = vertices[:, 1:] - vertices[:, :1]
+    return np.linalg.det(edges) / 6.0
+
+
+def _orient_tetrahedra(points: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    """Bounds-check tetrahedra and deterministically make every volume positive."""
+    coordinates = np.asarray(points, dtype=float)
+    oriented = np.asarray(cells, dtype=np.int64).copy()
+    if coordinates.ndim != 2 or coordinates.shape[1] != 3:
+        raise ValueError("tetrahedral points must have three coordinates")
+    if oriented.ndim != 2 or oriented.shape[1] != 4 or not len(oriented):
+        raise ValueError("tetrahedral connectivity must be a nonempty N-by-4 array")
+    if oriented.min() < 0 or oriented.max() >= len(coordinates):
+        raise ValueError("tetrahedral connectivity is outside point index bounds")
+    volumes = _signed_tetra_volumes(coordinates, oriented)
+    scale = max(float(np.ptp(coordinates, axis=0).max()), 1.0)
+    tolerance = np.finfo(float).eps * scale**3 * 32.0
+    if not np.all(np.isfinite(volumes)) or np.any(np.abs(volumes) <= tolerance):
+        raise ValueError("tetrahedral connectivity contains a degenerate cell")
+    negative = volumes < 0.0
+    if np.any(negative):
+        swap = oriented[negative, 1].copy()
+        oriented[negative, 1] = oriented[negative, 2]
+        oriented[negative, 2] = swap
+    if np.any(_signed_tetra_volumes(coordinates, oriented) <= 0.0):
+        raise ValueError("tetrahedral orientation could not be made positive")
+    return oriented
+
+
+def _continuous_plot_arrays(
+    points: np.ndarray,
+    cells: np.ndarray,
+    values: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Make a plotting-only continuous grid by coordinate-key DG averaging."""
+    coordinates = np.asarray(points, dtype=float)
+    field_values = np.asarray(values)
+    if field_values.shape != (len(coordinates), 3):
+        raise ValueError("plotting values must contain one vector per DG point")
+    coordinate_keys, inverse = np.unique(
+        np.round(coordinates, decimals=15), axis=0, return_inverse=True
+    )
+    counts = np.bincount(inverse, minlength=len(coordinate_keys)).astype(float)
+    merged_points = np.zeros((len(coordinate_keys), 3), dtype=float)
+    np.add.at(merged_points, inverse, coordinates)
+    merged_points /= counts[:, None]
+    merged_values = np.zeros((len(coordinate_keys), 3), dtype=field_values.dtype)
+    np.add.at(merged_values, inverse, field_values)
+    merged_values /= counts[:, None]
+    merged_cells = inverse[np.asarray(cells, dtype=np.int64)]
+    merged_cells = _orient_tetrahedra(merged_points, merged_cells)
+    if not np.all(np.isfinite(merged_values)):
+        raise ValueError("continuous plotting values are nonfinite")
+    return merged_points, merged_cells, merged_values
 
 
 def _original_mesh_arrays(result: CavityResult) -> tuple[np.ndarray, np.ndarray]:
@@ -149,8 +215,15 @@ def validate_portable_export(path: Path) -> dict[str, Any]:
     point_count = len(loaded.points)
     if point_count != 4 * len(cells) or len(np.unique(cells)) != point_count:
         raise ValueError("portable XDMF is not a duplicated discontinuous mesh")
+    if cells.min() < 0 or cells.max() >= point_count:
+        raise ValueError("portable XDMF connectivity exceeds point index bounds")
     if not np.all(np.isfinite(loaded.points)):
         raise ValueError("portable XDMF coordinates are nonfinite")
+    volumes = _signed_tetra_volumes(
+        np.asarray(loaded.points, dtype=float), np.asarray(cells, dtype=np.int64)
+    )
+    if not np.all(np.isfinite(volumes)) or np.any(volumes <= 0.0):
+        raise ValueError("portable XDMF tetrahedral orientation is not positive")
     expected_shapes = {
         "E_real": (point_count, 3),
         "E_imag": (point_count, 3),
@@ -161,6 +234,25 @@ def validate_portable_export(path: Path) -> dict[str, Any]:
         values = np.asarray(loaded.point_data[name])
         if values.shape != expected_shape or not np.all(np.isfinite(values)):
             raise ValueError(f"portable XDMF array is invalid: {name}")
+    reconstructed = (
+        np.asarray(loaded.point_data["E_real"])
+        + 1j * np.asarray(loaded.point_data["E_imag"])
+    )
+    expected_magnitude = np.linalg.norm(reconstructed, axis=1)
+    if not np.allclose(
+        loaded.point_data["E_magnitude"],
+        expected_magnitude,
+        rtol=1e-13,
+        atol=1e-14,
+    ):
+        raise ValueError("portable XDMF magnitude does not match real/imaginary arrays")
+    if not np.allclose(
+        loaded.point_data["E_phase"],
+        np.angle(reconstructed),
+        rtol=1e-13,
+        atol=1e-14,
+    ):
+        raise ValueError("portable XDMF phase does not match real/imaginary arrays")
     return {
         "cell_type": "tetra",
         "cell_count": len(cells),
@@ -168,6 +260,7 @@ def validate_portable_export(path: Path) -> dict[str, Any]:
         "arrays": sorted(required),
         "companion": companion.name,
         "representation": "cell-duplicated DG1 vector mesh",
+        "minimum_signed_tetra_volume": float(volumes.min()),
     }
 
 
@@ -257,6 +350,22 @@ def _render_slices(
     _save_plotter(plotter, destination)
 
 
+def _vector_glyph_data(
+    vectors: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Mask low-amplitude noise and return unit directions/readable scales."""
+    values = np.asarray(vectors, dtype=float)
+    magnitudes = np.linalg.norm(values, axis=1)
+    maximum = float(magnitudes.max(initial=0.0))
+    if not math.isfinite(maximum) or maximum <= 0.0:
+        raise ValueError("cannot render zero or nonfinite electric-field vectors")
+    keep = magnitudes >= 0.05 * maximum
+    kept_magnitudes = magnitudes[keep]
+    directions = values[keep] / kept_magnitudes[:, None]
+    scales = np.sqrt(kept_magnitudes / maximum)
+    return keep, directions, scales
+
+
 def _render_vectors(
     result: CavityResult,
     grid: pv.UnstructuredGrid,
@@ -264,13 +373,15 @@ def _render_vectors(
 ) -> None:
     sample_count = min(700, grid.n_points)
     indices = np.linspace(0, grid.n_points - 1, sample_count, dtype=int)
-    cloud = pv.PolyData(grid.points[indices])
     vectors = np.asarray(grid.point_data["E_real"])[indices]
-    cloud.point_data["E_real"] = vectors
-    nonzero = np.linalg.norm(vectors, axis=1) > 1e-14
-    cloud = cloud.extract_points(nonzero, adjacent_cells=False)
-    factor = result.mesh.geometry.characteristic_length_m * 0.65
-    arrows = cloud.glyph(orient="E_real", scale=False, factor=factor)
+    keep, directions, scales = _vector_glyph_data(vectors)
+    cloud = pv.PolyData(grid.points[indices][keep])
+    cloud.point_data["direction"] = directions
+    cloud.point_data["relative_amplitude"] = scales
+    factor = result.mesh.geometry.characteristic_length_m * 1.8
+    arrows = cloud.glyph(
+        orient="direction", scale="relative_amplitude", factor=factor
+    )
     plotter = _new_plotter()
     plotter.add_mesh(arrows, color="#b23a48")
     lengths = result.mesh.geometry.lengths_m
@@ -288,7 +399,7 @@ def _render_isosurface(
     result: CavityResult,
     grid: pv.UnstructuredGrid,
     destination: Path,
-) -> None:
+) -> dict[str, Any]:
     magnitude = np.asarray(grid.point_data["E_magnitude"])
     level = float(np.quantile(magnitude, 0.72))
     if not math.isfinite(level) or level <= 0.0:
@@ -296,8 +407,32 @@ def _render_isosurface(
     surface = grid.contour(isosurfaces=[level], scalars="E_magnitude")
     if surface.n_cells == 0:
         raise ValueError("field-magnitude isosurface is empty")
+    labelled = surface.connectivity(extraction_mode="all")
+    region_ids = np.asarray(labelled.cell_data["RegionId"], dtype=np.int64)
+    counts = np.bincount(region_ids)
+    raw_components = int(len(counts))
+    dominant_fraction = float(counts.max() / counts.sum())
+    if raw_components > 8 or dominant_fraction < 0.9:
+        raise ValueError(
+            "continuous field isosurface is fragmented "
+            f"(components={raw_components}, dominant={dominant_fraction:.6f})"
+        )
+    rendered = surface.connectivity(extraction_mode="largest")
+    display_surface = rendered.smooth(
+        n_iter=20,
+        relaxation_factor=0.02,
+        boundary_smoothing=False,
+        feature_smoothing=False,
+    )
     plotter = _new_plotter()
-    plotter.add_mesh(surface, scalars="E_magnitude", cmap="viridis")
+    plotter.add_mesh(
+        display_surface,
+        color="#2b8c82",
+        smooth_shading=True,
+        ambient=0.4,
+        diffuse=0.6,
+        specular=0.0,
+    )
     lengths = result.mesh.geometry.lengths_m
     plotter.add_mesh(
         pv.Box(bounds=(0.0, lengths[0], 0.0, lengths[1], 0.0, lengths[2])),
@@ -305,8 +440,16 @@ def _render_isosurface(
         color="#35506d",
     )
     plotter.add_axes()
-    plotter.add_title("Genuine |E| isosurface", font_size=14)
+    plotter.add_title("TE101 electric-field magnitude isosurface", font_size=14)
     _save_plotter(plotter, destination)
+    return {
+        "level": level,
+        "raw_cell_count": int(surface.n_cells),
+        "raw_connected_components": raw_components,
+        "dominant_cell_fraction": dominant_fraction,
+        "rendered_cell_count": int(rendered.n_cells),
+        "rendered_connected_components": 1,
+    }
 
 
 def _render_convergence(
@@ -364,7 +507,7 @@ def _render_images(
     staging: Path,
     visualization: tuple[np.ndarray, np.ndarray, np.ndarray],
     convergence: CavityConvergence | None,
-) -> None:
+) -> dict[str, Any]:
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
@@ -372,10 +515,15 @@ def _render_images(
             module=r"vtkmodules\.util\.numpy_support",
         )
         points, cells, values = visualization
-        point_data = _portable_point_data(values)
-        grid = _pyvista_grid(points, cells, point_data)
+        plot_points, plot_cells, plot_values = _continuous_plot_arrays(
+            points, cells, values
+        )
+        point_data = _portable_point_data(plot_values)
+        grid = _pyvista_grid(plot_points, plot_cells, point_data)
         real_y = np.asarray(point_data["E_real"])[:, 1]
-        phase_y = np.asarray(point_data["E_phase"])[:, 1]
+        phase_y = np.asarray(point_data["E_phase"])[:, 1].copy()
+        component_amplitude = np.abs(plot_values[:, 1])
+        phase_y[component_amplitude < 0.05 * component_amplitude.max()] = np.nan
         grid.point_data["E_real_y"] = real_y
         grid.point_data["E_phase_y"] = phase_y
         signed_scale = float(np.max(np.abs(real_y)))
@@ -388,7 +536,7 @@ def _render_images(
             grid,
             staging / "electric_field.png",
             scalar="E_real_y",
-            title="Orthogonal x/y/z slices of signed Re(E_y)",
+            title="Signed Re(E_y) on cavity center slices",
             cmap="coolwarm",
             clim=(-signed_scale, signed_scale),
         )
@@ -397,32 +545,112 @@ def _render_images(
             grid,
             staging / "phase.png",
             scalar="E_phase_y",
-            title="Orthogonal x/y/z slices of phase(E_y)",
+            title="Masked phase(E_y) on cavity center slices",
             cmap="twilight",
             clim=(-math.pi, math.pi),
         )
         _render_vectors(result, grid, staging / "field_vectors.png")
-        _render_isosurface(result, grid, staging / "field_isosurface.png")
+        isosurface = _render_isosurface(
+            result, grid, staging / "field_isosurface.png"
+        )
         _render_convergence(result, convergence, staging / "convergence.png")
     for name in _INVENTORY:
         if name.endswith(".png"):
             _validate_png(staging / name)
+    connected = grid.connectivity(extraction_mode="all")
+    grid_regions = np.asarray(connected.cell_data["RegionId"], dtype=np.int64)
+    lengths = result.mesh.geometry.lengths_m
+    analytic = np.sin(math.pi * plot_points[:, 0] / lengths[0]) * np.sin(
+        math.pi * plot_points[:, 2] / lengths[2]
+    )
+    denominator = np.linalg.norm(real_y) * np.linalg.norm(analytic)
+    correlation = (
+        float(abs(np.vdot(real_y, analytic)) / denominator)
+        if denominator > 0.0
+        else 0.0
+    )
+    signed_ranges = {
+        name: [
+            float(np.min(point_data["E_real"][:, index])),
+            float(np.max(point_data["E_real"][:, index])),
+        ]
+        for index, name in enumerate(("x", "y", "z"))
+    }
+    return {
+        "schema_version": 1,
+        "container_units": "mixed",
+        "arrays": {
+            "E_real": {
+                "physical_meaning": "real Cartesian electric-field components",
+                "units": _FIELD_UNITS,
+            },
+            "E_imag": {
+                "physical_meaning": "imaginary Cartesian electric-field components",
+                "units": _FIELD_UNITS,
+            },
+            "E_magnitude": {
+                "physical_meaning": "Euclidean magnitude of the complex electric-field vector",
+                "units": _FIELD_UNITS,
+            },
+            "E_phase": {
+                "physical_meaning": "component-wise complex electric-field phase",
+                "units": "rad",
+            },
+        },
+        "portable_dg1_grid": {
+            "representation": "fully cell-duplicated vector DG1 tetrahedral mesh",
+            "point_count": int(len(points)),
+            "cell_count": int(len(cells)),
+            "minimum_signed_tetra_volume_m3": float(
+                _signed_tetra_volumes(points, cells).min()
+            ),
+        },
+        "plotting_only_continuous_grid": {
+            "method": "1e-15 m coordinate-key merge with deterministic arithmetic averaging of DG1 values",
+            "not_solver_data": True,
+            "point_count": int(len(plot_points)),
+            "cell_count": int(len(plot_cells)),
+            "connected_components": int(grid_regions.max(initial=-1) + 1),
+            "te101_absolute_correlation": correlation,
+            "signed_component_ranges": signed_ranges,
+        },
+        "isosurface": isosurface,
+        "phase_mask": "component amplitude below 5% of maximum is hidden",
+    }
 
 
 def _commit_inventory(staging: Path, output: Path) -> None:
-    created: list[Path] = []
+    staging = validate_native_directory(staging, label="3D staging directory")
+    output = validate_native_directory(output, label="3D output directory")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    staging_fd = os.open(staging, flags)
+    output_fd = os.open(output, flags)
+    created: list[str] = []
     try:
         for name in _INVENTORY:
-            source = staging / name
-            if source.is_symlink() or not source.is_file():
+            metadata = os.stat(name, dir_fd=staging_fd, follow_symlinks=False)
+            if not stat.S_ISREG(metadata.st_mode):
                 raise ValueError(f"staged 3D artifact is missing: {name}")
-            destination = output / name
-            os.link(source, destination)
-            created.append(destination)
+            os.link(
+                name,
+                name,
+                src_dir_fd=staging_fd,
+                dst_dir_fd=output_fd,
+                follow_symlinks=False,
+            )
+            created.append(name)
     except BaseException:
-        for destination in reversed(created):
-            destination.unlink(missing_ok=True)
+        for name in reversed(created):
+            try:
+                os.unlink(name, dir_fd=output_fd)
+            except FileNotFoundError:
+                pass
         raise
+    finally:
+        os.close(output_fd)
+        os.close(staging_fd)
 
 
 def export_3d(
@@ -432,9 +660,7 @@ def export_3d(
     convergence: CavityConvergence | None = None,
 ) -> tuple[ArtifactRecord, ...]:
     """Export complete 3D evidence without partial writes or overwrites."""
-    output = Path(output_dir).absolute()
-    if output.is_symlink() or not output.is_dir():
-        raise ValueError(f"output_dir must be an existing regular directory: {output}")
+    output = validate_native_directory(output_dir, label="3D output directory")
     for name in _INVENTORY:
         destination = output / name
         if destination.exists() or destination.is_symlink():
@@ -449,7 +675,11 @@ def export_3d(
         points, cells, values = visualization
         _write_portable_field(staging / "fields.xdmf", points, cells, values)
         validate_portable_export(staging / "fields.xdmf")
-        _render_images(result, staging, visualization, convergence)
+        metadata = _render_images(result, staging, visualization, convergence)
+        (staging / "field_metadata.json").write_text(
+            json.dumps(metadata, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
         _commit_inventory(staging, output)
 
     return tuple(

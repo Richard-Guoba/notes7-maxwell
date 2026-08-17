@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 from importlib import metadata
+import math
 from pathlib import Path
 import platform
 import sys
@@ -26,14 +27,21 @@ from experiments.maxwell_solver.artifacts.publication import (  # noqa: E402
 )
 from experiments.maxwell_solver.artifacts.records import (  # noqa: E402
     build_manifest,
+    canonical_json_bytes,
     case_fingerprint,
+    generator_source_identity,
     write_json_record,
+)
+from experiments.maxwell_solver.artifacts.path_safety import (  # noqa: E402
+    validate_native_directory,
 )
 from experiments.maxwell_solver.backends.dolfinx_3d import (  # noqa: E402
     CavityConvergence,
     CavityResult,
     _convergence_metrics,
     _evaluate_cavity_gates,
+    _require_singleton_world,
+    _validate_mpi_probe_record,
     converge_cavity,
 )
 from experiments.maxwell_solver.schema import load_case  # noqa: E402
@@ -87,22 +95,21 @@ def current_backend_versions() -> dict[str, str]:
     }
 
 
+def current_generator_source_identity() -> dict[str, Any]:
+    """Return the local generator-source identity bound into this run."""
+    return generator_source_identity(PROJECT_ROOT)
+
+
 def _validate_output_root(path: Path) -> Path:
-    output = Path(path).absolute()
-    current = output
-    while True:
-        if current.is_symlink():
-            raise ValueError(f"output root contains a link: {current}")
-        if current.parent == current:
-            break
-        current = current.parent
-    resolved = output.resolve(strict=False)
-    if resolved == Path("/mnt") or Path("/mnt") in resolved.parents:
-        raise ValueError("3D evidence output must not resolve under /mnt")
-    output.mkdir(parents=True, exist_ok=True)
-    if output.is_symlink() or not output.is_dir():
-        raise ValueError(f"output root must be a regular directory: {output}")
-    return output
+    output = Path(path) if Path(path).is_absolute() else Path.cwd() / Path(path)
+    if output.exists() or output.is_symlink():
+        return validate_native_directory(output, label="3D evidence output root")
+    parent = validate_native_directory(
+        output.parent, label="3D evidence output parent"
+    )
+    output = parent / output.name
+    output.mkdir(exist_ok=False)
+    return validate_native_directory(output, label="3D evidence output root")
 
 
 def _level_record(result: CavityResult) -> dict[str, Any]:
@@ -184,24 +191,69 @@ def publish_cavity_evidence(
 ) -> Path:
     """Render, hash, and atomically publish one immutable smoke record."""
     output = _validate_output_root(output_root)
+    versions = current_backend_versions()
+    source_identity = current_generator_source_identity()
+    current_case_json = canonical_json_bytes(case.materialized_record()).decode(
+        "utf-8"
+    )
+    if convergence.materialized_case_json != current_case_json:
+        raise ValueError("convergence materialized case identity does not match")
+    expected_files = tuple(
+        (entry["path"], entry["sha256"]) for entry in source_identity["files"]
+    )
+    if (
+        convergence.generator_source_sha256
+        != source_identity["aggregate_sha256"]
+        or convergence.generator_source_files != expected_files
+    ):
+        raise ValueError("convergence generator source identity is stale")
+
+    mpi_audit = _validate_mpi_probe_record(
+        convergence.mpi_audit,
+        expected_size=2,
+        mesh_level="fine",
+        case_id=case.case_id,
+        mpi_library=versions["mpi_library"],
+        petsc_version=versions["petsc"],
+        slepc_version=versions["slepc"],
+    )
+    mpi_frequency = float(mpi_audit["result"]["eigenfrequency_hz"])
+    recomputed_difference = abs(
+        convergence.fine.eigenfrequency_hz - mpi_frequency
+    ) / abs(convergence.fine.eigenfrequency_hz)
+    if not math.isclose(
+        convergence.serial_mpi_relative_difference,
+        recomputed_difference,
+        rel_tol=1e-13,
+        abs_tol=1e-18,
+    ):
+        raise ValueError("stored serial/MPI relative difference does not match raw frequencies")
     metrics = _convergence_metrics(
         convergence.coarse,
         convergence.fine,
-        convergence.serial_mpi_relative_difference,
-        convergence.mpi_audit,
+        recomputed_difference,
+        mpi_audit,
     )
     report = _evaluate_cavity_gates(metrics)
+    if dict(convergence.metrics) != metrics:
+        raise ValueError("stored convergence metrics do not match raw results")
+    if (
+        dict(convergence.decisions) != report.decisions
+        or tuple(convergence.failures) != report.failures
+        or convergence.accepted is not report.accepted
+    ):
+        raise ValueError("stored convergence gate audit does not match raw results")
     if not report.accepted:
         raise RuntimeError(
             "cavity smoke gates failed: " + ", ".join(report.failures)
         )
 
-    versions = current_backend_versions()
     lock_sha256 = _sha256(_LOCK)
     fingerprint = case_fingerprint(
         case,
         versions,
         environment_lock_sha256=lock_sha256,
+        generator_source_identity=source_identity,
     )
     cached = find_cached_smoke(output, case.case_id, fingerprint)
     if cached is not None:
@@ -225,6 +277,7 @@ def publish_cavity_evidence(
                 "status": "smoke-test",
                 "research_experiment": False,
                 "case_fingerprint": fingerprint,
+                "generator_source_identity": source_identity,
                 "levels": [_level_record(result) for result in convergence.levels],
                 "serial_mpi_relative_difference": (
                     convergence.serial_mpi_relative_difference
@@ -256,6 +309,7 @@ def publish_cavity_evidence(
                 "lock": "environments/maxwell-3d-explicit.lock.txt",
                 "lock_sha256": lock_sha256,
                 "backend_versions": versions,
+                "generator_source_identity": source_identity,
             },
             staging / "environment.json",
         )
@@ -282,9 +336,27 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
+    _require_singleton_world("3D cavity qualification")
     case = load_case(arguments.case)
+    output = _validate_output_root(arguments.output_root)
+    versions = current_backend_versions()
+    source_identity = current_generator_source_identity()
+    fingerprint = case_fingerprint(
+        case,
+        versions,
+        environment_lock_sha256=_sha256(_LOCK),
+        generator_source_identity=source_identity,
+    )
+    cached = find_cached_smoke(output, case.case_id, fingerprint)
+    if cached is not None:
+        print(
+            cached.relative_to(PROJECT_ROOT)
+            if cached.is_relative_to(PROJECT_ROOT)
+            else cached
+        )
+        return 0
     convergence = converge_cavity(case)
-    destination = publish_cavity_evidence(case, convergence, arguments.output_root)
+    destination = publish_cavity_evidence(case, convergence, output)
     print(destination.relative_to(PROJECT_ROOT) if destination.is_relative_to(PROJECT_ROOT) else destination)
     return 0
 

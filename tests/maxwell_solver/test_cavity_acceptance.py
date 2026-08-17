@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 import math
+import os
 from pathlib import Path
+import subprocess
+import sys
+import time
 
 from dolfinx import fem
 from mpi4py import MPI
@@ -15,11 +19,13 @@ import ufl
 
 from experiments.maxwell_solver.artifacts.publication import find_cached_smoke
 from experiments.maxwell_solver.backends.dolfinx_3d import (
+    _convergence_metrics,
     _evaluate_cavity_gates,
     _validate_mpi_probe_record,
     _write_rank_zero_probe,
 )
 from scripts.qualify_maxwell_3d import publish_cavity_evidence
+from scripts import qualify_maxwell_3d
 
 
 pytestmark = pytest.mark.maxwell_3d
@@ -65,6 +71,52 @@ def _passing_metrics() -> dict[str, object]:
     }
 
 
+def _valid_mpi_record(case_id: str = "3d_pec_cavity_te101") -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "probe": "maxwell-cavity-mpi",
+        "case_id": case_id,
+        "mesh_level": "fine",
+        "size": 2,
+        "ranks": [0, 1],
+        "rank_consistent": True,
+        "mpi_library": "MPICH 4.3.2",
+        "petsc_version": "3.24.5",
+        "slepc_version": "3.24.3",
+        "result": {
+            "eigenfrequency_hz": 15.795e9,
+            "analytic_frequency_hz": 15.800e9,
+            "relative_error": 3.2e-4,
+            "eigenvalue_real": 1.1e5,
+            "eigenvalue_imag": 0.0,
+            "residual": 1.0e-12,
+            "global_dof_count": 152_366,
+            "global_cell_count": 122_222,
+            "constrained_dof_count": 21_042,
+            "field_energy": 1.0,
+            "analytic_mode_overlap": 0.998,
+            "phase_reference_global_dof": 42,
+            "component_energy_fractions": {
+                "x": 0.001,
+                "y": 0.998,
+                "z": 0.001,
+            },
+        },
+    }
+
+
+def _validate_test_mpi_record(record: dict[str, object]) -> dict[str, object]:
+    return _validate_mpi_probe_record(
+        record,
+        expected_size=2,
+        mesh_level="fine",
+        case_id="3d_pec_cavity_te101",
+        mpi_library="MPICH 4.3.2",
+        petsc_version="3.24.5",
+        slepc_version="3.24.3",
+    )
+
+
 def test_cavity_acceptance_uses_real_three_level_and_two_rank_solves(
     converged_cavity,
 ) -> None:
@@ -89,6 +141,12 @@ def test_cavity_acceptance_uses_real_three_level_and_two_rank_solves(
     assert convergence.mpi_wall_time_seconds > 0.0
     assert convergence.accepted
     assert not convergence.failures
+    assert json.loads(convergence.materialized_case_json)["case_id"] == (
+        "3d_pec_cavity_te101"
+    )
+    assert len(convergence.generator_source_sha256) == 64
+    assert len(convergence.generator_source_files) >= 9
+    assert all(len(path_hash) == 2 for path_hash in convergence.generator_source_files)
 
 
 def test_fine_field_independently_matches_analytic_te101(converged_cavity) -> None:
@@ -117,6 +175,13 @@ def test_mpi_audit_records_rank_consistent_fine_scalars(converged_cavity) -> Non
         "2",
     ]
     assert all("/tmp" not in argument and "/home/guoba" not in argument for argument in audit["command"])
+    assert audit["orchestration"]["timeout_seconds"] == 1200.0
+    assert audit["orchestration"]["start_new_session"] is True
+    assert audit["orchestration"]["python_no_user_site"] is True
+    assert audit["orchestration"]["pythonpath"] == (
+        "notes/07_photon_modes_waveguides_and_loss"
+    )
+    assert "TERM exact process group" in audit["orchestration"]["termination"]
 
 
 @pytest.mark.parametrize(
@@ -178,6 +243,159 @@ def test_invalid_mpi_output_or_rank_count_is_rejected(record) -> None:
         _validate_mpi_probe_record(record, expected_size=2, mesh_level="fine")
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("schema_version", 2, "schema_version"),
+        ("probe", "other", "probe name"),
+        ("case_id", "other_case", "case_id"),
+        ("mesh_level", "medium", "mesh level"),
+        ("size", 1, "rank count"),
+        ("ranks", [0, 0], "rank inventory"),
+        ("rank_consistent", False, "rank consistency"),
+        ("mpi_library", "Open MPI", "MPI library identity"),
+        ("petsc_version", "0.0.0", "PETSc identity"),
+        ("slepc_version", "0.0.0", "SLEPc identity"),
+    ],
+)
+def test_valid_mpi_record_rejects_each_tampered_audit_field(
+    field: str, value: object, message: str
+) -> None:
+    record = _valid_mpi_record()
+    record[field] = value
+
+    with pytest.raises(ValueError, match=message):
+        _validate_test_mpi_record(record)
+
+
+def test_fully_valid_mpi_record_is_accepted() -> None:
+    assert _validate_test_mpi_record(_valid_mpi_record())["rank_consistent"] is True
+
+
+def test_mpi_subprocess_timeout_terminates_its_exact_process_tree(
+    tmp_path: Path,
+) -> None:
+    from experiments.maxwell_solver.backends import dolfinx_3d
+
+    child_pid = tmp_path / "child.pid"
+    script = (
+        "import pathlib, subprocess, sys, time; "
+        "child=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        f"pathlib.Path({str(child_pid)!r}).write_text(str(child.pid)); "
+        "time.sleep(60)"
+    )
+    with pytest.raises(RuntimeError, match="timed out"):
+        dolfinx_3d._run_mpi_subprocess(
+            [sys.executable, "-c", script], cwd=tmp_path, timeout_seconds=0.5
+        )
+
+    pid = int(child_pid.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 5.0
+    while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+        status = Path(f"/proc/{pid}/status")
+        if status.is_file() and "State:\tZ" in status.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.05)
+    if Path(f"/proc/{pid}/status").is_file():
+        assert "State:\tZ" in Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+
+
+def test_real_mpiexec_timeout_leaves_no_running_rank_processes(
+    tmp_path: Path,
+) -> None:
+    from experiments.maxwell_solver.backends import dolfinx_3d
+
+    script = (
+        "from mpi4py import MPI; import os, pathlib, sys, time; "
+        "pathlib.Path(sys.argv[1], f'rank-{MPI.COMM_WORLD.rank}.pid').write_text(str(os.getpid())); "
+        "MPI.COMM_WORLD.Barrier(); time.sleep(60)"
+    )
+    command = [
+        str(Path(sys.executable).parent / "mpiexec"),
+        "-n",
+        "2",
+        sys.executable,
+        "-c",
+        script,
+        str(tmp_path),
+    ]
+    with pytest.raises(RuntimeError, match="timed out"):
+        dolfinx_3d._run_mpi_subprocess(
+            command, cwd=tmp_path, timeout_seconds=3.0
+        )
+
+    pid_files = sorted(tmp_path.glob("rank-*.pid"))
+    assert [path.name for path in pid_files] == ["rank-0.pid", "rank-1.pid"]
+    rank_pids = [int(path.read_text(encoding="utf-8")) for path in pid_files]
+    deadline = time.monotonic() + 5.0
+    while any(Path(f"/proc/{pid}").exists() for pid in rank_pids) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert all(not Path(f"/proc/{pid}").exists() for pid in rank_pids)
+
+
+def test_two_rank_world_is_rejected_before_qualification_work() -> None:
+    command = [
+        str(Path(sys.executable).parent / "mpiexec"),
+        "-n",
+        "2",
+        sys.executable,
+        "-c",
+        (
+            "from experiments.maxwell_solver.backends.dolfinx_3d import "
+            "_require_singleton_world; "
+            "_require_singleton_world('cavity convergence')"
+        ),
+    ]
+    completed = subprocess.run(
+        command,
+        cwd=Path(__file__).resolve().parents[2],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert completed.returncode != 0
+    assert "cavity convergence requires MPI.COMM_WORLD size 1" in (
+        completed.stdout + completed.stderr
+    )
+
+
+def test_rank_zero_probe_rejects_linked_ancestor_and_mnt_policy(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target"
+    child = target / "child"
+    child.mkdir(parents=True)
+    linked = tmp_path / "linked"
+    linked.symlink_to(target, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="link"):
+        _write_rank_zero_probe(linked / "child" / "probe.json", {"ok": True})
+    with pytest.raises(ValueError, match="/mnt"):
+        _write_rank_zero_probe(Path("/mnt/task14/probe.json"), {"ok": True})
+
+    assert not (child / "probe.json").exists()
+
+
+def test_mpi_environment_is_sanitized_without_dropping_mpi_state(monkeypatch) -> None:
+    from experiments.maxwell_solver.backends import dolfinx_3d
+
+    monkeypatch.setenv("PYTHONHOME", "/unsafe")
+    monkeypatch.setenv("PYTHONPATH", "/unsafe")
+    monkeypatch.setenv("PYTHONSTARTUP", "/unsafe/start.py")
+    monkeypatch.setenv("HYDRA_IFACE", "lo")
+    environment = dolfinx_3d._sanitized_mpi_environment()
+
+    assert "PYTHONHOME" not in environment
+    assert "PYTHONSTARTUP" not in environment
+    assert environment["PYTHONNOUSERSITE"] == "1"
+    assert environment["PYTHONPATH"].endswith(
+        "notes/07_photon_modes_waveguides_and_loss"
+    )
+    assert environment["HYDRA_IFACE"] == "lo"
+
+
 def test_rank_zero_probe_refuses_overwrite_and_links(tmp_path: Path) -> None:
     existing = tmp_path / "existing.json"
     existing.write_text("keep", encoding="utf-8")
@@ -193,14 +411,13 @@ def test_rank_zero_probe_refuses_overwrite_and_links(tmp_path: Path) -> None:
 
 
 def test_smoke_evidence_is_complete_hash_bound_and_reused_immutably(
-    tmp_path: Path,
     task14_cavity_case,
     converged_cavity,
+    published_cavity_evidence,
 ) -> None:
-    root = tmp_path / "wsl_validation"
-    root.mkdir()
+    root = qualify_maxwell_3d._DEFAULT_OUTPUT
 
-    first = publish_cavity_evidence(task14_cavity_case, converged_cavity, root)
+    first = published_cavity_evidence
     before = {
         path.name: path.read_bytes()
         for path in first.iterdir()
@@ -226,6 +443,10 @@ def test_smoke_evidence_is_complete_hash_bound_and_reused_immutably(
     assert len(environment["lock_sha256"]) == 64
     assert environment["backend_versions"]["dolfinx"]
     assert environment["backend_versions"]["pyvista"]
+    source_identity = environment["generator_source_identity"]
+    assert len(source_identity["aggregate_sha256"]) == 64
+    assert len(source_identity["files"]) >= 9
+    assert result["generator_source_identity"] == source_identity
     assert {
         "input.json",
         "result.json",
@@ -241,6 +462,7 @@ def test_smoke_evidence_is_complete_hash_bound_and_reused_immutably(
         "convergence.png",
         "fields.xdmf",
         "fields.h5",
+        "field_metadata.json",
     } <= names
     assert find_cached_smoke(
         root, task14_cavity_case.case_id, result["case_fingerprint"]
@@ -253,7 +475,21 @@ def test_failed_convergence_never_enters_smoke_cache(
     converged_cavity,
 ) -> None:
     failed_fine = replace(converged_cavity.fine, relative_error=0.02)
-    failed = replace(converged_cavity, fine=failed_fine)
+    metrics = _convergence_metrics(
+        converged_cavity.coarse,
+        failed_fine,
+        converged_cavity.serial_mpi_relative_difference,
+        converged_cavity.mpi_audit,
+    )
+    report = _evaluate_cavity_gates(metrics)
+    failed = replace(
+        converged_cavity,
+        fine=failed_fine,
+        metrics=report.metrics,
+        decisions=report.decisions,
+        failures=report.failures,
+        accepted=report.accepted,
+    )
     root = tmp_path / "wsl_validation"
     root.mkdir()
 
@@ -261,3 +497,109 @@ def test_failed_convergence_never_enters_smoke_cache(
         publish_cavity_evidence(task14_cavity_case, failed, root)
 
     assert not (root / "_smoke").exists()
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("case", "materialized case identity"),
+        ("source", "generator source identity"),
+        ("difference", "serial/MPI relative difference"),
+        ("mpi_frequency", "serial/MPI relative difference"),
+        ("mpi_version", "PETSc identity"),
+        ("metrics", "stored convergence metrics"),
+    ],
+)
+def test_publication_rejects_mismatched_or_tampered_convergence(
+    tmp_path: Path,
+    task14_cavity_case,
+    converged_cavity,
+    mutation: str,
+    message: str,
+) -> None:
+    case = task14_cavity_case
+    convergence = converged_cavity
+    if mutation == "case":
+        case = replace(case, case_id="mismatched_case")
+    elif mutation == "source":
+        convergence = replace(convergence, generator_source_sha256="0" * 64)
+    elif mutation == "difference":
+        convergence = replace(convergence, serial_mpi_relative_difference=0.5)
+    elif mutation == "mpi_frequency":
+        audit = dict(convergence.mpi_audit)
+        audit["result"] = dict(audit["result"])
+        audit["result"]["eigenfrequency_hz"] *= 1.01
+        convergence = replace(convergence, mpi_audit=audit)
+    elif mutation == "mpi_version":
+        audit = dict(convergence.mpi_audit)
+        audit["petsc_version"] = "0.0.0"
+        convergence = replace(convergence, mpi_audit=audit)
+    elif mutation == "metrics":
+        metrics = dict(convergence.metrics)
+        metrics["fine_frequency_relative_error"] = 0.019
+        convergence = replace(convergence, metrics=metrics)
+
+    root = tmp_path / "wsl_validation"
+    root.mkdir()
+    with pytest.raises((RuntimeError, ValueError), match=message):
+        publish_cavity_evidence(case, convergence, root)
+
+    assert not (root / "_smoke").exists()
+
+
+def test_qualifier_cache_hit_precedes_convergence_and_rendering(
+    tmp_path: Path, task14_cavity_case, monkeypatch, capsys
+) -> None:
+    from experiments.maxwell_solver.artifacts.records import (
+        build_manifest,
+        case_fingerprint,
+        write_json_record,
+    )
+
+    root = tmp_path / "wsl_validation"
+    destination_parent = root / "_smoke" / task14_cavity_case.case_id
+    destination_parent.mkdir(parents=True)
+    versions = qualify_maxwell_3d.current_backend_versions()
+    source_identity = qualify_maxwell_3d.current_generator_source_identity()
+    fingerprint = case_fingerprint(
+        task14_cavity_case,
+        versions,
+        environment_lock_sha256=qualify_maxwell_3d._sha256(qualify_maxwell_3d._LOCK),
+        generator_source_identity=source_identity,
+    )
+    destination = destination_parent / fingerprint
+    destination.mkdir()
+    write_json_record(
+        {
+            "schema_version": 1,
+            "status": "smoke-test",
+            "case_fingerprint": fingerprint,
+        },
+        destination / "result.json",
+    )
+    manifest = build_manifest(
+        destination,
+        fingerprint,
+        descriptions={
+            "result.json": {"physical_meaning": "cache sentinel", "units": "mixed"}
+        },
+    )
+    write_json_record(manifest, destination / "manifest.json")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("cache hit reached numerical or rendering work")
+
+    monkeypatch.setattr(qualify_maxwell_3d, "converge_cavity", forbidden)
+    monkeypatch.setattr(qualify_maxwell_3d, "publish_cavity_evidence", forbidden)
+
+    assert qualify_maxwell_3d.main(["--output-root", str(root)]) == 0
+    assert str(destination) in capsys.readouterr().out
+
+
+def test_qualifier_requires_existing_link_free_native_parent(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="ancestor does not exist"):
+        qualify_maxwell_3d._validate_output_root(
+            tmp_path / "missing-parent" / "wsl_validation"
+        )
+    with pytest.raises(ValueError, match="/mnt"):
+        qualify_maxwell_3d._validate_output_root(Path("/mnt/task14-output"))

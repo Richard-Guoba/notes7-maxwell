@@ -101,3 +101,26 @@ def test_direct_packages_resolve_only_inside_environment_or_project(environment_
         assert any(package_path.is_relative_to(root) for root in allowed_roots), (
             f"{package} escaped the isolated environment: {package_path}"
         )
+
+
+def test_visualization_package_imports_without_dolfinx_or_basix_in_2d_environment():
+    completed = subprocess.run(
+        [
+            str(ENVIRONMENT_PYTHON),
+            "-c",
+            (
+                "import experiments.maxwell_solver.visualization as v; "
+                "assert callable(v.render_2d); "
+                "assert 'dolfinx' not in __import__('sys').modules; "
+                "assert 'basix' not in __import__('sys').modules"
+            ),
+        ],
+        cwd=PROJECT_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+        env={"PYTHONNOUSERSITE": "1"},
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr

@@ -6,7 +6,9 @@ import argparse
 from dataclasses import dataclass
 import json
 import math
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -23,6 +25,8 @@ import ufl
 
 from ..model import MaxwellCase
 from ..schema import load_case
+from ..artifacts.path_safety import validate_new_native_file
+from ..artifacts.records import canonical_json_bytes, generator_source_identity
 from .cavity_mesh import CavityMesh, build_cavity_mesh
 from .cavity_reference import cavity_frequency
 
@@ -34,6 +38,19 @@ _SUBSPACE_DIMENSION = 24
 _SOLVER_TOLERANCE = 1e-11
 _MAX_ITERATIONS = 500
 _PHYSICAL_RESIDUAL_LIMIT = 1e-8
+_MPI_TIMEOUT_SECONDS = 1200.0
+_MPI_TERMINATION_GRACE_SECONDS = 10.0
+_UNSAFE_PYTHON_ENVIRONMENT = frozenset(
+    {
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONINSPECT",
+        "PYTHONUSERBASE",
+        "PYTHONEXECUTABLE",
+        "__PYVENV_LAUNCHER__",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +99,9 @@ class CavityConvergence:
     decisions: Mapping[str, Mapping[str, Any]]
     failures: tuple[str, ...]
     accepted: bool
+    materialized_case_json: str
+    generator_source_sha256: str
+    generator_source_files: tuple[tuple[str, str], ...]
 
     @property
     def levels(self) -> tuple[CavityResult, CavityResult, CavityResult]:
@@ -755,7 +775,14 @@ def _mpi_probe_record(
 
 
 def _validate_mpi_probe_record(
-    record: Mapping[str, Any], *, expected_size: int, mesh_level: str
+    record: Mapping[str, Any],
+    *,
+    expected_size: int,
+    mesh_level: str,
+    case_id: str | None = None,
+    mpi_library: str | None = None,
+    petsc_version: str | None = None,
+    slepc_version: str | None = None,
 ) -> dict[str, Any]:
     """Validate an untrusted rank-zero subprocess record."""
     try:
@@ -763,6 +790,11 @@ def _validate_mpi_probe_record(
             raise ValueError("schema_version")
         if record.get("probe") != "maxwell-cavity-mpi":
             raise ValueError("probe name")
+        observed_case = record.get("case_id")
+        if not isinstance(observed_case, str) or not observed_case:
+            raise ValueError("case_id")
+        if case_id is not None and observed_case != case_id:
+            raise ValueError("case_id")
         if record.get("mesh_level") != mesh_level:
             raise ValueError("mesh level")
         if record.get("size") != expected_size:
@@ -771,6 +803,17 @@ def _validate_mpi_probe_record(
             raise ValueError("rank inventory")
         if record.get("rank_consistent") is not True:
             raise ValueError("rank consistency")
+        identities = (
+            ("mpi_library", mpi_library, "MPI library identity"),
+            ("petsc_version", petsc_version, "PETSc identity"),
+            ("slepc_version", slepc_version, "SLEPc identity"),
+        )
+        for name, expected, error_label in identities:
+            observed = record.get(name)
+            if not isinstance(observed, str) or not observed:
+                raise ValueError(error_label)
+            if expected is not None and observed != expected:
+                raise ValueError(error_label)
         result = record.get("result")
         if not isinstance(result, Mapping):
             raise ValueError("result object")
@@ -805,29 +848,39 @@ def _write_rank_zero_probe(path: Path, record: Mapping[str, Any]) -> None:
     import os
     import tempfile
 
-    destination = Path(path).absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"refusing to overwrite MPI probe: {destination}")
-    parent = destination.parent
-    if parent.is_symlink() or not parent.is_dir():
-        raise ValueError(f"MPI probe parent must be a regular directory: {parent}")
+    destination, parent = validate_new_native_file(path, label="MPI probe")
     encoded = (
         json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         + "\n"
     ).encode("utf-8")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    parent_fd = os.open(parent, flags)
     with tempfile.NamedTemporaryFile(dir=parent, delete=False) as temporary:
         temporary.write(encoded)
         temporary.flush()
         os.fsync(temporary.fileno())
-        temporary_path = Path(temporary.name)
+        temporary_name = Path(temporary.name).name
     try:
-        os.link(temporary_path, destination)
+        os.link(
+            temporary_name,
+            destination.name,
+            src_dir_fd=parent_fd,
+            dst_dir_fd=parent_fd,
+            follow_symlinks=False,
+        )
+        os.fsync(parent_fd)
     except FileExistsError as error:
         raise FileExistsError(
             f"refusing to overwrite MPI probe: {destination}"
         ) from error
     finally:
-        temporary_path.unlink(missing_ok=True)
+        try:
+            os.unlink(temporary_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        os.close(parent_fd)
 
 
 def _locked_project_root() -> Path:
@@ -836,6 +889,70 @@ def _locked_project_root() -> Path:
 
 def _locked_case_path() -> Path:
     return _locked_project_root() / "cases" / "3d_pec_cavity_te101.json"
+
+
+def _require_singleton_world(operation: str) -> None:
+    if MPI.COMM_WORLD.size != 1:
+        raise RuntimeError(
+            f"{operation} requires MPI.COMM_WORLD size 1; "
+            f"observed {MPI.COMM_WORLD.size}"
+        )
+
+
+def _sanitized_mpi_environment() -> dict[str, str]:
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _UNSAFE_PYTHON_ENVIRONMENT
+    }
+    environment["PYTHONNOUSERSITE"] = "1"
+    environment["PYTHONPATH"] = str(
+        _locked_project_root() / "notes" / "07_photon_modes_waveguides_and_loss"
+    )
+    return environment
+
+
+def _terminate_process_group(process: subprocess.Popen[str]) -> tuple[str, str]:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        return process.communicate(timeout=_MPI_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return process.communicate()
+
+
+def _run_mpi_subprocess(
+    command: list[str],
+    *,
+    cwd: Path,
+    timeout_seconds: float = _MPI_TIMEOUT_SECONDS,
+) -> subprocess.CompletedProcess[str]:
+    """Run one isolated MPI process group with bounded exact-group cleanup."""
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=_sanitized_mpi_environment(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as error:
+        stdout, stderr = _terminate_process_group(process)
+        raise RuntimeError(
+            "two-rank MPI subprocess timed out after "
+            f"{timeout_seconds:.3f}s (exit={process.returncode}); "
+            f"stderr={stderr.strip()}"
+        ) from error
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def _mpi_command() -> tuple[list[str], list[str]]:
@@ -890,6 +1007,7 @@ def _convergence_metrics(
 
 def converge_cavity(case: MaxwellCase) -> CavityConvergence:
     """Run coarse/medium/fine serial solves and one real two-rank fine solve."""
+    _require_singleton_world("cavity convergence")
     locked = load_case(_locked_case_path())
     if case.materialized_record() != locked.materialized_record():
         raise ValueError("cavity convergence requires the materialized locked case")
@@ -906,12 +1024,10 @@ def converge_cavity(case: MaxwellCase) -> CavityConvergence:
 
     actual_command, portable_command = _mpi_command()
     mpi_started = time.perf_counter()
-    completed = subprocess.run(
+    completed = _run_mpi_subprocess(
         actual_command,
         cwd=_locked_project_root(),
-        text=True,
-        capture_output=True,
-        check=False,
+        timeout_seconds=_MPI_TIMEOUT_SECONDS,
     )
     mpi_wall_time = time.perf_counter() - mpi_started
     if completed.returncode != 0:
@@ -931,15 +1047,30 @@ def converge_cavity(case: MaxwellCase) -> CavityConvergence:
     if not isinstance(raw_record, Mapping):
         raise RuntimeError("two-rank cavity output must be one JSON object")
     mpi_audit = _validate_mpi_probe_record(
-        raw_record, expected_size=2, mesh_level="fine"
+        raw_record,
+        expected_size=2,
+        mesh_level="fine",
+        case_id=case.case_id,
+        mpi_library=MPI.Get_library_version().splitlines()[0],
+        petsc_version=".".join(str(part) for part in PETSc.Sys.getVersion()),
+        slepc_version=".".join(str(part) for part in SLEPc.Sys.getVersion()),
     )
     mpi_audit["command"] = portable_command
+    mpi_audit["orchestration"] = {
+        "timeout_seconds": _MPI_TIMEOUT_SECONDS,
+        "start_new_session": True,
+        "termination": "TERM exact process group; 10s grace; KILL exact process group",
+        "python_no_user_site": True,
+        "pythonpath": "notes/07_photon_modes_waveguides_and_loss",
+        "unsafe_python_overrides_removed": sorted(_UNSAFE_PYTHON_ENVIRONMENT),
+    }
     mpi_frequency = float(mpi_audit["result"]["eigenfrequency_hz"])
     mpi_difference = abs(fine.eigenfrequency_hz - mpi_frequency) / abs(
         fine.eigenfrequency_hz
     )
     metrics = _convergence_metrics(coarse, fine, mpi_difference, mpi_audit)
     report = _evaluate_cavity_gates(metrics)
+    source_identity = generator_source_identity(_locked_project_root())
     return CavityConvergence(
         coarse=coarse,
         medium=medium,
@@ -952,6 +1083,14 @@ def converge_cavity(case: MaxwellCase) -> CavityConvergence:
         decisions=report.decisions,
         failures=report.failures,
         accepted=report.accepted,
+        materialized_case_json=canonical_json_bytes(
+            case.materialized_record()
+        ).decode("utf-8"),
+        generator_source_sha256=source_identity["aggregate_sha256"],
+        generator_source_files=tuple(
+            (entry["path"], entry["sha256"])
+            for entry in source_identity["files"]
+        ),
     )
 
 
@@ -981,7 +1120,13 @@ def main(argv: list[str] | None = None) -> int:
     if communicator.rank == 0:
         record = _mpi_probe_record(case, arguments.mesh_level, gathered, communicator)
         _validate_mpi_probe_record(
-            record, expected_size=communicator.size, mesh_level=arguments.mesh_level
+            record,
+            expected_size=communicator.size,
+            mesh_level=arguments.mesh_level,
+            case_id=case.case_id,
+            mpi_library=MPI.Get_library_version().splitlines()[0],
+            petsc_version=".".join(str(part) for part in PETSc.Sys.getVersion()),
+            slepc_version=".".join(str(part) for part in SLEPc.Sys.getVersion()),
         )
         if arguments.json_output == "-":
             print(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False))

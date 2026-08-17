@@ -35,13 +35,27 @@ def fine_cavity_result(converged_cavity):
 
 
 @pytest.fixture(scope="session")
-def cavity_export(tmp_path_factory, fine_cavity_result, converged_cavity):
-    from experiments.maxwell_solver.visualization.fields_3d import export_3d
+def published_cavity_evidence(task14_cavity_case, converged_cavity):
+    from scripts.qualify_maxwell_3d import _DEFAULT_OUTPUT, publish_cavity_evidence
 
-    output = tmp_path_factory.mktemp("task14-cavity-export")
-    records = export_3d(
-        fine_cavity_result,
-        output,
-        convergence=converged_cavity,
+    return publish_cavity_evidence(
+        task14_cavity_case,
+        converged_cavity,
+        _DEFAULT_OUTPUT,
     )
-    return output, records
+
+
+@pytest.fixture(scope="session")
+def cavity_export(published_cavity_evidence):
+    from experiments.maxwell_solver.visualization.fields_2d import ArtifactRecord
+    from experiments.maxwell_solver.visualization.fields_3d import _INVENTORY
+
+    records = tuple(
+        ArtifactRecord(
+            published_cavity_evidence / name,
+            physical_meaning,
+            units,
+        )
+        for name, (physical_meaning, units) in _INVENTORY.items()
+    )
+    return published_cavity_evidence, records

@@ -66,13 +66,81 @@ def test_case_fingerprint_invalidates_environment_lock_changes() -> None:
     original = _records().case_fingerprint(
         case, versions, environment_lock_sha256="a" * 64
     )
-
     assert (
         _records().case_fingerprint(
             case, versions, environment_lock_sha256="b" * 64
         )
         != original
     )
+
+
+def test_generator_source_identity_hashes_relative_files_and_content(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "model.py"
+    second = tmp_path / "backend.py"
+    first.write_text("MODEL = 1\n", encoding="utf-8")
+    second.write_text("BACKEND = 1\n", encoding="utf-8")
+
+    original = _records().generator_source_identity(
+        tmp_path, ("model.py", "backend.py")
+    )
+    second.write_text("BACKEND = 2\n", encoding="utf-8")
+    changed = _records().generator_source_identity(
+        tmp_path, ("model.py", "backend.py")
+    )
+
+    assert original["algorithm"] == "sha256"
+    assert [item["path"] for item in original["files"]] == [
+        "backend.py",
+        "model.py",
+    ]
+    assert all(len(item["sha256"]) == 64 for item in original["files"])
+    assert original["aggregate_sha256"] != changed["aggregate_sha256"]
+    assert original["files"][1] == changed["files"][1]
+    assert original["files"][0] != changed["files"][0]
+
+
+def test_case_fingerprint_invalidates_generator_source_change() -> None:
+    identity_a = {
+        "algorithm": "sha256",
+        "aggregate_sha256": "a" * 64,
+        "files": [{"path": "model.py", "sha256": "b" * 64}],
+    }
+    identity_b = deepcopy(identity_a)
+    identity_b["files"][0]["sha256"] = "c" * 64
+    identity_b["aggregate_sha256"] = "d" * 64
+
+    first = _records().case_fingerprint(
+        case_record(),
+        {"dolfinx": "0.10.0"},
+        generator_source_identity=identity_a,
+    )
+    second = _records().case_fingerprint(
+        case_record(),
+        {"dolfinx": "0.10.0"},
+        generator_source_identity=identity_b,
+    )
+
+    assert first != second
+
+
+def test_cavity_generator_identity_covers_every_evidence_source() -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    identity = _records().generator_source_identity(project_root)
+    paths = {entry["path"] for entry in identity["files"]}
+
+    assert {
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
+        "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+        "scripts/qualify_maxwell_3d.py",
+    } <= paths
 
 
 def test_json_record_serializes_complex_values_explicitly(tmp_path: Path) -> None:
