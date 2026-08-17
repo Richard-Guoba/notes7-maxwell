@@ -1,0 +1,614 @@
+{
+  "artifact_directory": "2a_uniform_pair/9e4f7d177e15251f48db56e5cf9d38dc9069d9630e7ffe8634e8a63b70fb5b38",
+  "backend_versions": {
+    "femwell": "0.1.12",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  },
+  "case_fingerprint": "9e4f7d177e15251f48db56e5cf9d38dc9069d9630e7ffe8634e8a63b70fb5b38",
+  "case_id": "2a_uniform_pair",
+  "common_plots": [
+    "geometry.png",
+    "mesh.png",
+    "electric_field.png",
+    "magnetic_field.png",
+    "intensity.png",
+    "phase.png",
+    "poynting_vector.png",
+    "source_projection.png",
+    "convergence.png"
+  ],
+  "decisions": [
+    {
+      "limit": 0.001,
+      "message": "n_eff_absolute_error: passed",
+      "name": "n_eff_absolute_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 6.661338147750939e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "beta_per_um_relative_error: passed",
+      "name": "beta_per_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 4.452206410790997e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "overlap_amplitude_relative_error: passed",
+      "name": "overlap_amplitude_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "guided_probability_relative_error: passed",
+      "name": "guided_probability_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "kappa_per_um_relative_error: passed",
+      "name": "kappa_per_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 9.262072089915973e-15
+    },
+    {
+      "limit": 0.001,
+      "message": "length_50_50_um_relative_error: passed",
+      "name": "length_50_50_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 9.302394766689918e-15
+    },
+    {
+      "limit": 0.001,
+      "message": "length_full_transfer_um_relative_error: passed",
+      "name": "length_full_transfer_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 9.302394766689919e-15
+    },
+    {
+      "limit": 0.001,
+      "message": "maximum_transferable_power_relative_error: passed",
+      "name": "maximum_transferable_power_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Ex_absolute_overlap: passed",
+      "name": "global_even_Ex_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Ex_phase_aligned_relative_error: passed",
+      "name": "global_even_Ex_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 5.314962995764225e-15
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Ey_absolute_overlap: passed",
+      "name": "global_even_Ey_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999997
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Ey_phase_aligned_relative_error: passed",
+      "name": "global_even_Ey_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.5480582039677194e-13
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Ez_absolute_overlap: passed",
+      "name": "global_even_Ez_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Ez_phase_aligned_relative_error: passed",
+      "name": "global_even_Ez_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.3529354187713486e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Hx_absolute_overlap: passed",
+      "name": "global_even_Hx_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999998
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Hx_phase_aligned_relative_error: passed",
+      "name": "global_even_Hx_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 2.112249655117752e-13
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Hy_absolute_overlap: passed",
+      "name": "global_even_Hy_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999998
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Hy_phase_aligned_relative_error: passed",
+      "name": "global_even_Hy_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 9.514427117848085e-15
+    },
+    {
+      "limit": 0.8,
+      "message": "global_even_Hz_absolute_overlap: passed",
+      "name": "global_even_Hz_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_even_Hz_phase_aligned_relative_error: passed",
+      "name": "global_even_Hz_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.812207339573189e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Ex_absolute_overlap: passed",
+      "name": "global_odd_Ex_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999998
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Ex_phase_aligned_relative_error: passed",
+      "name": "global_odd_Ex_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 4.1708871333301195e-15
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Ey_absolute_overlap: passed",
+      "name": "global_odd_Ey_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Ey_phase_aligned_relative_error: passed",
+      "name": "global_odd_Ey_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 8.172957967799014e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Ez_absolute_overlap: passed",
+      "name": "global_odd_Ez_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Ez_phase_aligned_relative_error: passed",
+      "name": "global_odd_Ez_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.628849264065629e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Hx_absolute_overlap: passed",
+      "name": "global_odd_Hx_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Hx_phase_aligned_relative_error: passed",
+      "name": "global_odd_Hx_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 2.8634245734729444e-13
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Hy_absolute_overlap: passed",
+      "name": "global_odd_Hy_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Hy_phase_aligned_relative_error: passed",
+      "name": "global_odd_Hy_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.0466437455554036e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "global_odd_Hz_absolute_overlap: passed",
+      "name": "global_odd_Hz_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "global_odd_Hz_phase_aligned_relative_error: passed",
+      "name": "global_odd_Hz_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.2623076121908033e-14
+    },
+    {
+      "limit": 1.0,
+      "message": "artifact_inventory_match: passed",
+      "name": "artifact_inventory_match",
+      "operator": "eq",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1e-06,
+      "message": "power_error: passed",
+      "name": "power_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.440892098500626e-16
+    },
+    {
+      "limit": 1e-08,
+      "message": "eigenpair_residual: passed",
+      "name": "eigenpair_residual",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.733802741511223e-13
+    },
+    {
+      "limit": 0.001,
+      "message": "probability_closure_error: passed",
+      "name": "probability_closure_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.8,
+      "message": "tracked_overlap: passed",
+      "name": "tracked_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9167939224469097
+    },
+    {
+      "limit": 0.001,
+      "message": "localized_gram_deviation: passed",
+      "name": "localized_gram_deviation",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.082947628388517e-06
+    },
+    {
+      "limit": 0.001,
+      "message": "two_state_basis_residual: passed",
+      "name": "two_state_basis_residual",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.7206090260717248e-08
+    },
+    {
+      "limit": 0.001,
+      "message": "full_global_vs_reduced_discrepancy: passed",
+      "name": "full_global_vs_reduced_discrepancy",
+      "operator": "lt",
+      "passed": true,
+      "value": 7.857993021102398e-07
+    },
+    {
+      "limit": 0.001,
+      "message": "mesh_neff_drift: passed",
+      "name": "mesh_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.00026464809956650015
+    },
+    {
+      "limit": 0.001,
+      "message": "domain_neff_drift: passed",
+      "name": "domain_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.00019784150529722488
+    },
+    {
+      "limit": 0.001,
+      "message": "order_spot_neff_drift: passed",
+      "name": "order_spot_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.000588436141567783
+    }
+  ],
+  "driver_artifacts": [
+    "2a_convergence.png",
+    "2a_fields.npz",
+    "2a_gap_wavelength_sweeps.png",
+    "2a_geometry.png",
+    "2a_global_supermodes.png",
+    "2a_localized_basis.png",
+    "2a_mesh.msh",
+    "2a_results.json",
+    "2a_transfer.png"
+  ],
+  "failures": [],
+  "limits": {
+    "artifact_inventory_match": {
+      "limit": 1.0,
+      "operator": "eq"
+    },
+    "beta_per_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "domain_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "full_global_vs_reduced_discrepancy": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "global_even_Ex_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Ex_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_even_Ey_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Ey_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_even_Ez_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Ez_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_even_Hx_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Hx_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_even_Hy_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Hy_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_even_Hz_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_even_Hz_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Ex_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Ex_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Ey_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Ey_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Ez_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Ez_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Hx_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Hx_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Hy_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Hy_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "global_odd_Hz_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "global_odd_Hz_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "guided_probability_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "kappa_per_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "length_50_50_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "length_full_transfer_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "localized_gram_deviation": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "maximum_transferable_power_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "mesh_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "n_eff_absolute_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "order_spot_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "overlap_amplitude_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "two_state_basis_residual": {
+      "limit": 0.001,
+      "operator": "lt"
+    }
+  },
+  "linux_environment_lock_sha256": "5f4f42697ae09fd29f9d3b377bd1521658fe1808bf770f3f6f50a362d54bc98a",
+  "metrics": {
+    "artifact_inventory_match": 1.0,
+    "beta_per_um_relative_error": 4.452206410790997e-16,
+    "domain_neff_drift": 0.00019784150529722488,
+    "eigenpair_residual": 1.733802741511223e-13,
+    "full_global_vs_reduced_discrepancy": 7.857993021102398e-07,
+    "global_even_Ex_absolute_overlap": 1.0,
+    "global_even_Ex_phase_aligned_relative_error": 5.314962995764225e-15,
+    "global_even_Ey_absolute_overlap": 0.9999999999999997,
+    "global_even_Ey_phase_aligned_relative_error": 1.5480582039677194e-13,
+    "global_even_Ez_absolute_overlap": 1.0,
+    "global_even_Ez_phase_aligned_relative_error": 1.3529354187713486e-14,
+    "global_even_Hx_absolute_overlap": 0.9999999999999998,
+    "global_even_Hx_phase_aligned_relative_error": 2.112249655117752e-13,
+    "global_even_Hy_absolute_overlap": 0.9999999999999998,
+    "global_even_Hy_phase_aligned_relative_error": 9.514427117848085e-15,
+    "global_even_Hz_absolute_overlap": 1.0,
+    "global_even_Hz_phase_aligned_relative_error": 1.812207339573189e-14,
+    "global_even_shared_phase_rotation_rad": -1.2246467991473527e-16,
+    "global_odd_Ex_absolute_overlap": 0.9999999999999998,
+    "global_odd_Ex_phase_aligned_relative_error": 4.1708871333301195e-15,
+    "global_odd_Ey_absolute_overlap": 1.0,
+    "global_odd_Ey_phase_aligned_relative_error": 8.172957967799014e-14,
+    "global_odd_Ez_absolute_overlap": 1.0,
+    "global_odd_Ez_phase_aligned_relative_error": 1.628849264065629e-14,
+    "global_odd_Hx_absolute_overlap": 1.0,
+    "global_odd_Hx_phase_aligned_relative_error": 2.8634245734729444e-13,
+    "global_odd_Hy_absolute_overlap": 1.0,
+    "global_odd_Hy_phase_aligned_relative_error": 1.0466437455554036e-14,
+    "global_odd_Hz_absolute_overlap": 1.0,
+    "global_odd_Hz_phase_aligned_relative_error": 1.2623076121908033e-14,
+    "global_odd_shared_phase_rotation_rad": 1.1197660440394605e-33,
+    "guided_probability_relative_error": 0.0,
+    "kappa_per_um_relative_error": 9.262072089915973e-15,
+    "length_50_50_um_relative_error": 9.302394766689918e-15,
+    "length_full_transfer_um_relative_error": 9.302394766689919e-15,
+    "localized_gram_deviation": 1.082947628388517e-06,
+    "maximum_transferable_power_relative_error": 0.0,
+    "mesh_neff_drift": 0.00026464809956650015,
+    "n_eff_absolute_error": 6.661338147750939e-16,
+    "order_spot_neff_drift": 0.000588436141567783,
+    "overlap_amplitude_relative_error": 0.0,
+    "power_error": 4.440892098500626e-16,
+    "probability_closure_error": 0.0,
+    "tracked_overlap": 0.9167939224469097,
+    "two_state_basis_residual": 1.7206090260717248e-08
+  },
+  "profile": "production",
+  "schema_version": 1,
+  "status": "accepted",
+  "windows_reference": {
+    "fields": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch02/uniform_pair/2a_fields.npz",
+    "fields_sha256": "5be52b222f62db9302bb52df9f43155d6761438c65d1fe8c25927f2b901d4774",
+    "result": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch02/uniform_pair/2a_results.json",
+    "result_sha256": "b29865a25fc90c1440c2ec96c34c5f09f8d0cee53588d3053bb5ce2705b29f66"
+  }
+}

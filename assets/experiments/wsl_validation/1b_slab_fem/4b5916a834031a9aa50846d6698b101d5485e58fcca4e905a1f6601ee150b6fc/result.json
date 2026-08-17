@@ -1,0 +1,50 @@
+{
+  "analysis_type": "waveguide_mode_2d",
+  "backend": {
+    "name": "femwell-2d",
+    "versions": {
+      "matplotlib": "3.11.1",
+      "numpy": "2.5.2",
+      "python": "3.12.3",
+      "scikit-fem": "12.0.2",
+      "scipy": "1.18.0"
+    }
+  },
+  "case_fingerprint": "4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc",
+  "case_id": "1b_slab_fem",
+  "metrics": {
+    "V_target": 2.0505706377349497e-07,
+    "analytic_numeric_neff": 1.7436510122426085e-06,
+    "beta_per_um": 7.2882805177500325,
+    "characteristic_residual": 0.0,
+    "domain_neff_drift": 1.7985612998927536e-14,
+    "eigenpair_residual": 1.3287542015840991e-12,
+    "exponential_decay": 1.1102230246251565e-16,
+    "guided_probability": 0.9447803699604017,
+    "mesh_neff_drift": 5.2310084592832595e-06,
+    "mode_count": 2,
+    "n_eff": 1.7979471001124276,
+    "normalization": 4.332910565452153e-06,
+    "orthogonality": 9.05504872611429e-08,
+    "overlap_amplitude": 0.9719981326938862,
+    "parity": 2.4424906541753444e-15,
+    "power_error": 0.0,
+    "probability_closure_error": 0.0,
+    "projection_grid_drift": 4.1541892148444504e-10,
+    "quadrature_projection_drift": 1.1102230246251565e-16,
+    "root_tolerance_neff_drift": 8.90199025604943e-12,
+    "spectral_sampling_group_index_drift": 3.3905962482094765e-09,
+    "te0_neff_target": 1.001124276811538e-07,
+    "te0_overlap_amplitude_target": 1.3269388621228728e-07,
+    "te0_probability_target": 3.699604017581848e-07,
+    "te0_u_target": 1.934710542883522e-07,
+    "te0_w_target": 4.114505451902062e-07,
+    "te_interface_continuity": 1.1102230246251565e-16,
+    "tm_interface_continuity": 4.608795567406787e-10,
+    "tracked_overlap": 0.9980779449759468,
+    "u": 0.8877591934710543,
+    "w": 1.0910194114505452
+  },
+  "schema_version": 1,
+  "status": "accepted"
+}

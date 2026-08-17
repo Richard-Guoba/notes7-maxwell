@@ -1,0 +1,457 @@
+{
+  "artifact_directory": "1b_slab_fem/4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc",
+  "backend_versions": {
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  },
+  "case_fingerprint": "4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc",
+  "case_id": "1b_slab_fem",
+  "common_plots": [],
+  "decisions": [
+    {
+      "limit": 0.001,
+      "message": "n_eff_absolute_error: passed",
+      "name": "n_eff_absolute_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "beta_per_um_relative_error: passed",
+      "name": "beta_per_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "u_relative_error: passed",
+      "name": "u_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "w_relative_error: passed",
+      "name": "w_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "overlap_amplitude_relative_error: passed",
+      "name": "overlap_amplitude_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "guided_probability_relative_error: passed",
+      "name": "guided_probability_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.8,
+      "message": "te0_profile_absolute_overlap: passed",
+      "name": "te0_profile_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999999
+    },
+    {
+      "limit": 1.0,
+      "message": "te0_profile_phase_aligned_relative_error: passed",
+      "name": "te0_profile_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 3.141026369053364e-17
+    },
+    {
+      "limit": 1.0,
+      "message": "artifact_inventory_match: passed",
+      "name": "artifact_inventory_match",
+      "operator": "eq",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1e-06,
+      "message": "power_error: passed",
+      "name": "power_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 1e-08,
+      "message": "eigenpair_residual: passed",
+      "name": "eigenpair_residual",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.3287542015840991e-12
+    },
+    {
+      "limit": 0.001,
+      "message": "probability_closure_error: passed",
+      "name": "probability_closure_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.8,
+      "message": "tracked_overlap: passed",
+      "name": "tracked_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9980779449759468
+    },
+    {
+      "limit": 1e-05,
+      "message": "V_target: passed",
+      "name": "V_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 2.0505706377349497e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te0_u_target: passed",
+      "name": "te0_u_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.934710542883522e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te0_w_target: passed",
+      "name": "te0_w_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.114505451902062e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te0_neff_target: passed",
+      "name": "te0_neff_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.001124276811538e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te0_overlap_amplitude_target: passed",
+      "name": "te0_overlap_amplitude_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.3269388621228728e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te0_probability_target: passed",
+      "name": "te0_probability_target",
+      "operator": "lt",
+      "passed": true,
+      "value": 3.699604017581848e-07
+    },
+    {
+      "limit": 1e-05,
+      "message": "te_interface_continuity: passed",
+      "name": "te_interface_continuity",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "limit": 1e-05,
+      "message": "tm_interface_continuity: passed",
+      "name": "tm_interface_continuity",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.608795567406787e-10
+    },
+    {
+      "limit": 1e-05,
+      "message": "normalization: passed",
+      "name": "normalization",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.332910565452153e-06
+    },
+    {
+      "limit": 1e-05,
+      "message": "orthogonality: passed",
+      "name": "orthogonality",
+      "operator": "lt",
+      "passed": true,
+      "value": 9.05504872611429e-08
+    },
+    {
+      "limit": 1e-05,
+      "message": "parity: passed",
+      "name": "parity",
+      "operator": "lt",
+      "passed": true,
+      "value": 2.4424906541753444e-15
+    },
+    {
+      "limit": 1e-05,
+      "message": "exponential_decay: passed",
+      "name": "exponential_decay",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "limit": 1e-05,
+      "message": "root_tolerance_neff_drift: passed",
+      "name": "root_tolerance_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 8.90199025604943e-12
+    },
+    {
+      "limit": 0.001,
+      "message": "projection_grid_drift: passed",
+      "name": "projection_grid_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.1541892148444504e-10
+    },
+    {
+      "limit": 1e-05,
+      "message": "quadrature_projection_drift: passed",
+      "name": "quadrature_projection_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.1102230246251565e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "analytic_numeric_neff: passed",
+      "name": "analytic_numeric_neff",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.7436510122426085e-06
+    },
+    {
+      "limit": 0.001,
+      "message": "mesh_neff_drift: passed",
+      "name": "mesh_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 5.2310084592832595e-06
+    },
+    {
+      "limit": 0.001,
+      "message": "domain_neff_drift: passed",
+      "name": "domain_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 1.7985612998927536e-14
+    },
+    {
+      "limit": 0.001,
+      "message": "spectral_sampling_group_index_drift: passed",
+      "name": "spectral_sampling_group_index_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 3.3905962482094765e-09
+    }
+  ],
+  "driver_artifacts": [
+    "1b_allowed_modes.png",
+    "1b_convergence.png",
+    "1b_fields.npz",
+    "1b_geometry.png",
+    "1b_parameter_sweeps.png",
+    "1b_photon_projection.png",
+    "1b_results.json",
+    "1b_spatial_amplitude.png"
+  ],
+  "failures": [],
+  "limits": {
+    "V_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "analytic_numeric_neff": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "artifact_inventory_match": {
+      "limit": 1.0,
+      "operator": "eq"
+    },
+    "beta_per_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "domain_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "exponential_decay": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "guided_probability_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "mesh_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "n_eff_absolute_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "normalization": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "orthogonality": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "overlap_amplitude_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "parity": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "projection_grid_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "quadrature_projection_drift": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "root_tolerance_neff_drift": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "spectral_sampling_group_index_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "te0_neff_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "te0_overlap_amplitude_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "te0_probability_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "te0_profile_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "te0_profile_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "te0_u_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "te0_w_target": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "te_interface_continuity": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "tm_interface_continuity": {
+      "limit": 1e-05,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "u_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "w_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    }
+  },
+  "linux_environment_lock_sha256": "5f4f42697ae09fd29f9d3b377bd1521658fe1808bf770f3f6f50a362d54bc98a",
+  "metrics": {
+    "V_target": 2.0505706377349497e-07,
+    "analytic_numeric_neff": 1.7436510122426085e-06,
+    "artifact_inventory_match": 1.0,
+    "beta_per_um_relative_error": 0.0,
+    "domain_neff_drift": 1.7985612998927536e-14,
+    "eigenpair_residual": 1.3287542015840991e-12,
+    "exponential_decay": 1.1102230246251565e-16,
+    "guided_probability_relative_error": 0.0,
+    "mesh_neff_drift": 5.2310084592832595e-06,
+    "n_eff_absolute_error": 0.0,
+    "normalization": 4.332910565452153e-06,
+    "orthogonality": 9.05504872611429e-08,
+    "overlap_amplitude_relative_error": 0.0,
+    "parity": 2.4424906541753444e-15,
+    "power_error": 0.0,
+    "probability_closure_error": 0.0,
+    "projection_grid_drift": 4.1541892148444504e-10,
+    "quadrature_projection_drift": 1.1102230246251565e-16,
+    "root_tolerance_neff_drift": 8.90199025604943e-12,
+    "spectral_sampling_group_index_drift": 3.3905962482094765e-09,
+    "te0_neff_target": 1.001124276811538e-07,
+    "te0_overlap_amplitude_target": 1.3269388621228728e-07,
+    "te0_probability_target": 3.699604017581848e-07,
+    "te0_profile_absolute_overlap": 0.9999999999999999,
+    "te0_profile_phase_aligned_relative_error": 3.141026369053364e-17,
+    "te0_profile_shared_phase_rotation_rad": 0.0,
+    "te0_u_target": 1.934710542883522e-07,
+    "te0_w_target": 4.114505451902062e-07,
+    "te_interface_continuity": 1.1102230246251565e-16,
+    "tm_interface_continuity": 4.608795567406787e-10,
+    "tracked_overlap": 0.9980779449759468,
+    "u_relative_error": 0.0,
+    "w_relative_error": 0.0
+  },
+  "profile": "production",
+  "schema_version": 1,
+  "status": "accepted",
+  "windows_reference": {
+    "fields": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch01/slab/1b_fields.npz",
+    "fields_sha256": "afa85532e8b656a773247829ed8f1316f712fa12120cb977335efa039e6865b0",
+    "result": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch01/slab/1b_results.json",
+    "result_sha256": "8557bb81a1f4f8038c3b93be5e0d704b52eccf805ab6ef2c2e9750306f86ac81"
+  }
+}

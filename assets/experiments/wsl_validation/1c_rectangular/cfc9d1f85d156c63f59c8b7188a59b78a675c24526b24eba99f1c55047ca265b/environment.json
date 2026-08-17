@@ -1,0 +1,15 @@
+{
+  "backend_versions": {
+    "femwell": "0.1.12",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  },
+  "environment": "maxwell-2d",
+  "lock": "environments/requirements-linux-2d.lock",
+  "lock_sha256": "5f4f42697ae09fd29f9d3b377bd1521658fe1808bf770f3f6f50a362d54bc98a",
+  "schema_version": 1
+}

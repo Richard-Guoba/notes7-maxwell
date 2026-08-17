@@ -284,6 +284,20 @@ def _translate_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
         for name in ("u", "w", "characteristic_residual"):
             if name in principal:
                 metrics[name] = float(principal[name])
+        for name in ("core_confinement", "effective_area_um2", "power_w"):
+            if name in principal:
+                metrics[name] = _complex_component(principal[name]).real
+    projections = result.get("projections", [])
+    if projections:
+        principal_projection = projections[0]
+        if "complex_amplitude" in principal_projection:
+            metrics["overlap_amplitude"] = abs(
+                _complex_component(principal_projection["complex_amplitude"])
+            )
+        if "probability" in principal_projection:
+            metrics["guided_probability"] = float(
+                principal_projection["probability"]
+            )
     localized = result.get("source", {}).get("localized_basis")
     if isinstance(localized, Mapping):
         for name in (
@@ -299,6 +313,23 @@ def _translate_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
             if name in localized:
                 metrics[name] = float(localized[name])
     return metrics
+
+
+def _driver_acceptance_limits(result: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    operators = {"<": "lt", "<=": "le", ">": "gt", ">=": "ge", "==": "eq"}
+    limits: dict[str, dict[str, Any]] = {}
+    for decision in result["acceptance"]:
+        try:
+            operator = operators[str(decision["operator"])]
+        except KeyError as error:
+            raise RuntimeError(
+                f"unsupported accepted-driver operator: {decision.get('operator')}"
+            ) from error
+        limits[str(decision["name"])] = {
+            "operator": operator,
+            "limit": float(decision["threshold"]),
+        }
+    return limits
 
 
 def _load_arrays(output: Path) -> dict[str, np.ndarray]:
@@ -321,7 +352,111 @@ def _load_arrays(output: Path) -> dict[str, np.ndarray]:
                     np.asarray(archive[name], dtype=float)
                     + 1j * np.asarray(archive[imaginary], dtype=float)
                 )
+    meshes = sorted(output.glob("*.msh"))
+    if len(meshes) == 1:
+        import meshio
+
+        mesh = meshio.read(meshes[0])
+        triangles = mesh.cells_dict.get("triangle")
+        if triangles is not None and len(triangles):
+            arrays["mesh_points_um"] = np.asarray(mesh.points[:, :2], dtype=float)
+            arrays["mesh_triangles"] = np.asarray(triangles, dtype=int)
     return arrays
+
+
+def _geometry_outlines(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    experiment_id = result["experiment_id"]
+    inputs = result["inputs"]
+    if experiment_id == "1C":
+        width = float(inputs["width_um"])
+        height = float(inputs["height_um"])
+        return [
+            {
+                "label": "core",
+                "x_um": [-width / 2, width / 2, width / 2, -width / 2, -width / 2],
+                "y_um": [
+                    -height / 2,
+                    -height / 2,
+                    height / 2,
+                    height / 2,
+                    -height / 2,
+                ],
+            }
+        ]
+    if experiment_id == "1D":
+        vertices = inputs["geometry"]["exact_sharp_vertices_um"]
+        closed = [*vertices, vertices[0]]
+        return [
+            {
+                "label": "core",
+                "x_um": [point[0] for point in closed],
+                "y_um": [point[1] for point in closed],
+            }
+        ]
+    if experiment_id == "2A":
+        geometry = inputs["geometry"]
+        width = float(geometry["guide_width_um"])
+        height = float(geometry["guide_height_um"])
+        gap = float(geometry["measured_edge_gap_um"])
+        centers = (-(gap + width) / 2.0, (gap + width) / 2.0)
+        outlines = []
+        for label, center in zip(("core_a", "core_b"), centers):
+            outlines.append(
+                {
+                    "label": label,
+                    "x_um": [
+                        center - width / 2,
+                        center + width / 2,
+                        center + width / 2,
+                        center - width / 2,
+                        center - width / 2,
+                    ],
+                    "y_um": [
+                        -height / 2,
+                        -height / 2,
+                        height / 2,
+                        height / 2,
+                        -height / 2,
+                    ],
+                }
+            )
+        return outlines
+    return []
+
+
+def _publish_portable_driver_provenance(
+    result: Mapping[str, Any], *, parameter_path: Path, output: Path
+) -> dict[str, Any]:
+    """Replace transient adapter paths in the copied accepted-driver record."""
+    portable = deepcopy(result)
+    command = portable.get("command")
+    if not isinstance(command, list) or not all(
+        isinstance(part, str) for part in command
+    ):
+        raise RuntimeError("accepted driver command must be a list of strings")
+    replacements = {
+        str(parameter_path): "<adapter-staging>/materialized-parameters.json",
+        str(output): "<adapter-staging>/driver-output",
+    }
+    if not set(replacements).issubset(command):
+        raise RuntimeError("accepted driver command omits transient adapter paths")
+    portable["command"] = [replacements.get(part, part) for part in command]
+
+    artifacts = portable.get("artifacts")
+    if not isinstance(artifacts, Mapping):
+        raise RuntimeError("accepted driver artifact inventory is malformed")
+    result_names = [
+        name
+        for name in artifacts.values()
+        if isinstance(name, str) and name.endswith("_results.json")
+    ]
+    if len(result_names) != 1:
+        raise RuntimeError("accepted driver must declare one results JSON artifact")
+
+    from experiments.common.experiment_artifacts import write_results_json
+
+    write_results_json(portable, output / result_names[0])
+    return portable
 
 
 def solve(
@@ -359,6 +494,9 @@ def solve(
         )
         with _linux_geometry_path_compatibility():
             result = driver.run(parameter_path, output, profile=selected_profile)
+        result = _publish_portable_driver_provenance(
+            result, parameter_path=parameter_path, output=output
+        )
         if result.get("experiment_id") != expected_experiment:
             raise RuntimeError(
                 f"driver returned experiment_id={result.get('experiment_id')}, "
@@ -397,6 +535,9 @@ def solve(
                 "accepted_parameter_sha256"
             ],
             "accepted_result": result,
+            "geometry_outlines": _geometry_outlines(result),
+            "acceptance_limits": dict(case.acceptance),
+            "driver_acceptance_limits": _driver_acceptance_limits(result),
             "compatibility_staging": (
                 "frozen drivers run in a transient directory under Notes 7; "
                 "only validated flat artifacts are copied to external staging"

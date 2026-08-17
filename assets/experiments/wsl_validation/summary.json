@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "artifact_directory": "1b_slab_fem/4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc",
+      "case_fingerprint": "4b5916a834031a9aa50846d6698b101d5485e58fcca4e905a1f6601ee150b6fc",
+      "case_id": "1b_slab_fem",
+      "failures": [],
+      "status": "accepted"
+    },
+    {
+      "artifact_directory": "1c_rectangular/cfc9d1f85d156c63f59c8b7188a59b78a675c24526b24eba99f1c55047ca265b",
+      "case_fingerprint": "cfc9d1f85d156c63f59c8b7188a59b78a675c24526b24eba99f1c55047ca265b",
+      "case_id": "1c_rectangular",
+      "failures": [],
+      "status": "accepted"
+    },
+    {
+      "artifact_directory": "1d_triangular/a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "case_id": "1d_triangular",
+      "failures": [],
+      "status": "accepted"
+    },
+    {
+      "artifact_directory": "2a_uniform_pair/9e4f7d177e15251f48db56e5cf9d38dc9069d9630e7ffe8634e8a63b70fb5b38",
+      "case_fingerprint": "9e4f7d177e15251f48db56e5cf9d38dc9069d9630e7ffe8634e8a63b70fb5b38",
+      "case_id": "2a_uniform_pair",
+      "failures": [],
+      "status": "accepted"
+    }
+  ],
+  "profile": "production",
+  "schema_version": 1,
+  "status": "accepted"
+}

@@ -1,0 +1,222 @@
+{
+  "artifacts": [
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_convergence.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "7c0ec1c2feb5f0e2f61eb5b87af03917c9cb7adf3c9d0b995fcfb456e8af4bc0",
+      "size": 78063,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_corner_parameter_sweeps.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "dfd4bac5ce076400dc1ce264e6a5be6e1680af1d532f45c84e4a601ebd9e14b7",
+      "size": 100727,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "npz",
+      "path": "1d_fields.npz",
+      "physical_meaning": "portable sampled complex field arrays",
+      "sha256": "b148534b38090ace2cb2511f0e95f29a35f8a0e114120a654241802917ba4ae3",
+      "size": 1276358,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_geometry.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "3cccc99bf76ac4edf2f9c77c39a0e069ce15fa3f072c3c3a32a92ae6c5053032",
+      "size": 38864,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_intensity_poynting.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "634d384a6acab9345bc0bb166fed06044804e8c963be8106f673851726aa9728",
+      "size": 58440,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "msh",
+      "path": "1d_mesh.msh",
+      "physical_meaning": "finite-element mesh",
+      "sha256": "11b2000f09c4a78c07e427b768d9e0a9cc60a9d834291695f90b2430d7946a4e",
+      "size": 180483,
+      "units": "um"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_mode_components.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "4de83a56c0781b56baf5e6924bdbbc9ab5846ed14f4f36473c826a3f0b2fc38d",
+      "size": 117365,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "1d_photon_projection.png",
+      "physical_meaning": "accepted frozen-driver visualization",
+      "sha256": "7f2624c7803775caa42b34e65a52cc3d473d91902c305e8af20c1db7814f4555",
+      "size": 61054,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "1d_results.json",
+      "physical_meaning": "accepted frozen-driver result",
+      "sha256": "c4dd5debe03ed16f2f0d9c4e4daadaaf1f4c4ef49c35438fb6e5fccb8d5c4154",
+      "size": 43533,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "convergence.png",
+      "physical_meaning": "numerical metrics with acceptance thresholds",
+      "sha256": "a33734efa612e123d043c6d4d9717c5ea9bf04a2a3ee520fd92c38ffcfb50217",
+      "size": 65104,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "electric_field.png",
+      "physical_meaning": "signed real and imaginary electric components",
+      "sha256": "d4aa45c9ebf3861f4396cbd71a6a8519d3ad3e5b47db97aa0f2ab311015c7fee",
+      "size": 183010,
+      "units": "V/m"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "environment.json",
+      "physical_meaning": "resolved backend and environment identity",
+      "sha256": "7956da7de4b0413f75ab286ae58d8d5b09594b04066a759e22b000c52f84ec1c",
+      "size": 395,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "geometry.png",
+      "physical_meaning": "material geometry and electric intensity",
+      "sha256": "9f2570247c45242542280d1b64c38a2b5cb2f266434a333b531a420f23244cd9",
+      "size": 50917,
+      "units": "um"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "input.json",
+      "physical_meaning": "materialized Maxwell case",
+      "sha256": "1775176b68ebc946369eaf920fb53b83a15e88ee74d1b381ea007108f219faba",
+      "size": 2019,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "intensity.png",
+      "physical_meaning": "electric-field magnitude squared",
+      "sha256": "500b86e8809009c07a6459a1294f4bb6b4f694acc5cc6db799aba3197947d322",
+      "size": 42299,
+      "units": "(V/m)^2"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "magnetic_field.png",
+      "physical_meaning": "signed real and imaginary magnetic components",
+      "sha256": "c4091a8f53b52ddaf09cd900bd64f565d7750cfdc60624921a28b2c54f9ae192",
+      "size": 186927,
+      "units": "A/m"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "mesh.png",
+      "physical_meaning": "finite-element mesh edges",
+      "sha256": "e658c4e2c4a98ae25aa9ac6e4287ff78f658e0569700ee36100c4a6d1aefb375",
+      "size": 981388,
+      "units": "um"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "phase.png",
+      "physical_meaning": "electric-field complex phase",
+      "sha256": "ad7f18f45a277520015b599da5dad303395a90a10df7285a31eff6b9d376522d",
+      "size": 42848,
+      "units": "rad"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "poynting_vector.png",
+      "physical_meaning": "longitudinal time-averaged Poynting flux",
+      "sha256": "512db7c7323dcd8864d4eca2f45b8610f8928db9c72a2c34100ba65bff9ac079",
+      "size": 39614,
+      "units": "W/um^2"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "regression.json",
+      "physical_meaning": "cross-platform regression record",
+      "sha256": "c0abd4953b7d4cf762a60a43f07ce5d6041c43e9ae1978bdd595433345e0b511",
+      "size": 11031,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "result.json",
+      "physical_meaning": "backend result and qualification status",
+      "sha256": "ad67d1ed240fe64c4117f464e52f3625ddaec32fb14b791ee850646b7bba638f",
+      "size": 1100,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "log",
+      "path": "solver.log",
+      "physical_meaning": "qualification execution log",
+      "sha256": "37d362c11105318f4205204451e08d741cd0ece1856dab67add98887080fa1df",
+      "size": 153,
+      "units": "text"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "png",
+      "path": "source_projection.png",
+      "physical_meaning": "source intensity and modal projection",
+      "sha256": "394983923cb904b4123a266233161deb4a8a6cc73012a5e6a0514ced753ece31",
+      "size": 107662,
+      "units": "normalized"
+    },
+    {
+      "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+      "format": "json",
+      "path": "validation.json",
+      "physical_meaning": "metric-by-metric acceptance decisions",
+      "sha256": "c74ffdc18e258d7599f805be6c2ecd17787cd41a9ba7af81151e6c38d8aa896b",
+      "size": 9568,
+      "units": "mixed"
+    }
+  ],
+  "case_fingerprint": "a25061ce12fcfbcea0ad221979e67f44e587c0be597d78bc728ed91d2ea874e0",
+  "schema_version": 1
+}
