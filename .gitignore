@@ -1,9 +1,10 @@
 .worktrees/
+.environments
 .environments/
+environments/logs/
 __pycache__/
 .pytest_cache/
 *.py[cod]
 *.egg-info/
 build/
 dist/
-

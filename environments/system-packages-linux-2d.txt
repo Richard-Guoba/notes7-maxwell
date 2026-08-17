@@ -1,0 +1,3 @@
+# Rootless runtime libraries required by the Linux Gmsh wheel on Ubuntu 24.04.
+libopengl0=1.7.0-1build1
+libglu1-mesa=9.0.2-1.1build1
