@@ -12,10 +12,14 @@ dependencies = []
 [project.scripts]
 notes7-maxwell = "experiments.maxwell_solver.cli:main"
 
+[tool.pytest.ini_options]
+markers = [
+    "maxwell_3d: requires the isolated DOLFINx/Gmsh Maxwell 3D environment",
+]
+
 [tool.setuptools]
 package-dir = {"" = "notes/07_photon_modes_waveguides_and_loss"}
 
 [tool.setuptools.packages.find]
 where = ["notes/07_photon_modes_waveguides_and_loss"]
 include = ["experiments*"]
-

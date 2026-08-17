@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "case_id": "3d_pec_cavity_te101",
+  "analysis_type": "cavity_eigenmode_3d",
+  "geometry": {
+    "kind": "rectangular_pec_cavity",
+    "length_x": {"value": 30.0, "unit": "mm"},
+    "length_y": {"value": 20.0, "unit": "mm"},
+    "length_z": {"value": 10.0, "unit": "mm"}
+  },
+  "materials": {
+    "medium": "vacuum",
+    "relative_permittivity": {"value": 1.0, "unit": "1"},
+    "relative_permeability": {"value": 1.0, "unit": "1"}
+  },
+  "wavelength": {
+    "reference_frequency": {"value": 15.8, "unit": "GHz"}
+  },
+  "boundary_conditions": {
+    "x_min": "pec",
+    "x_max": "pec",
+    "y_min": "pec",
+    "y_max": "pec",
+    "z_min": "pec",
+    "z_max": "pec"
+  },
+  "source": {
+    "target_mode": {"family": "TE", "indices": [1, 0, 1]}
+  },
+  "solver": {
+    "backend": "dolfinx-3d",
+    "profile": "production",
+    "target_modes": 1,
+    "target_mode": {"family": "TE", "indices": [1, 0, 1]},
+    "element_family": "N1curl",
+    "element_order": 1,
+    "mesh_levels": {
+      "coarse": {"characteristic_length": {"value": 2.0, "unit": "mm"}},
+      "medium": {"characteristic_length": {"value": 1.0, "unit": "mm"}},
+      "fine": {"characteristic_length": {"value": 0.6, "unit": "mm"}}
+    }
+  },
+  "outputs": {"fields": true, "mesh": true, "plots": true},
+  "acceptance": {
+    "frequency_relative_error": {"operator": "lt", "limit": 0.02},
+    "eigenpair_residual": {"operator": "lt", "limit": 1e-8}
+  }
+}
