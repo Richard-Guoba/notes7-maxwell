@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import stat
 
 import pytest
 
@@ -169,6 +170,51 @@ def test_cache_returns_only_hash_verified_accepted_result(tmp_path: Path) -> Non
     assert publication.find_cached_result(root, "case-1", "fingerprint") is None
 
 
+@pytest.mark.parametrize(
+    ("status", "finder"),
+    [
+        ("accepted", "find_cached_result"),
+        ("smoke-test", "find_cached_smoke"),
+    ],
+)
+def test_cache_rejects_same_content_inode_replacement_during_handoff(
+    tmp_path: Path, monkeypatch, status: str, finder: str
+) -> None:
+    """Catch a hash-valid file replacement between validation and cache return."""
+    publication, _ = _artifacts()
+    root = tmp_path / "wsl_validation"
+    root.mkdir()
+    staging = create_staging(tmp_path, status=status)
+    if status == "accepted":
+        destination = publication.publish_accepted(
+            staging, root, "case-1", "fingerprint"
+        )
+    else:
+        destination = publication.publish_smoke(
+            staging, root, "case-1", "fingerprint"
+        )
+    result_path = destination / "result.json"
+    original_inode = result_path.stat().st_ino
+    real_validate = publication._validate_staging
+    validations = 0
+
+    def replace_after_first_validation(*args, **kwargs):
+        nonlocal validations
+        result = real_validate(*args, **kwargs)
+        validations += 1
+        if validations == 1:
+            payload = result_path.read_bytes()
+            replacement = destination / ".replacement-result"
+            replacement.write_bytes(payload)
+            os.replace(replacement, result_path)
+            assert result_path.stat().st_ino != original_inode
+        return result
+
+    monkeypatch.setattr(publication, "_validate_staging", replace_after_first_validation)
+
+    assert getattr(publication, finder)(root, "case-1", "fingerprint") is None
+
+
 def test_smoke_publication_cannot_escape_after_root_ancestor_swap(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -209,6 +255,274 @@ def test_smoke_publication_cannot_escape_after_root_ancestor_swap(
         "smoke-test"
     )
     assert not list((escape / "wsl_validation").iterdir())
+
+
+def test_smoke_publication_rejects_replaced_staging_entry_after_validation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Catch promotion by stale parent/name after validating a retained inode."""
+    publication, _ = _artifacts()
+
+    root = tmp_path / "wsl_validation"
+    root.mkdir()
+    staging = create_staging(tmp_path, status="smoke-test")
+    displaced = tmp_path / "validated-staging"
+    replacement_marker = "replacement-must-not-publish"
+    real_validate = publication._validate_staging
+    swapped = False
+
+    def replace_after_validation(*args, **kwargs):
+        nonlocal swapped
+        result = real_validate(*args, **kwargs)
+        if not swapped:
+            swapped = True
+            staging.rename(displaced)
+            staging.mkdir()
+            (staging / "marker.txt").write_text(
+                replacement_marker, encoding="utf-8"
+            )
+        return result
+
+    monkeypatch.setattr(publication, "_validate_staging", replace_after_validation)
+
+    with pytest.raises(ValueError, match="entry changed"):
+        publication.publish_smoke(staging, root, "case-1", "fingerprint")
+
+    destination = root / "_smoke" / "case-1" / "fingerprint"
+    assert not destination.exists()
+    assert (staging / "marker.txt").read_text(encoding="utf-8") == replacement_marker
+    assert (displaced / "result.json").is_file()
+
+
+@pytest.mark.parametrize("replacement_type", ["directory", "file", "symlink"])
+def test_post_rename_inode_mismatch_removes_only_promoted_replacement(
+    tmp_path: Path, monkeypatch, replacement_type: str
+) -> None:
+    """Catch a replacement moved after the source precheck but before rename."""
+    publication, _ = _artifacts()
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    root = tmp_path / "wsl_validation"
+    root.mkdir()
+    staging = create_staging(tmp_path, status="smoke-test")
+    displaced = tmp_path / "validated-staging"
+    external = tmp_path / "external-target"
+    external.write_text("preserve", encoding="utf-8")
+    real_rename = path_safety._rename_noreplace
+    injected = False
+
+    def replace_during_rename(
+        source_fd, source_name, destination_fd, destination_name
+    ):
+        nonlocal injected
+        if destination_name == "fingerprint" and not injected:
+            injected = True
+            os.rename(
+                source_name,
+                displaced.name,
+                src_dir_fd=source_fd,
+                dst_dir_fd=source_fd,
+            )
+            if replacement_type == "directory":
+                os.mkdir(source_name, dir_fd=source_fd)
+                directory_fd = os.open(
+                    source_name,
+                    os.O_RDONLY | os.O_DIRECTORY,
+                    dir_fd=source_fd,
+                )
+                try:
+                    marker_fd = os.open(
+                        "marker.txt",
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=directory_fd,
+                    )
+                    os.close(marker_fd)
+                finally:
+                    os.close(directory_fd)
+            elif replacement_type == "file":
+                file_fd = os.open(
+                    source_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                    dir_fd=source_fd,
+                )
+                os.close(file_fd)
+            else:
+                os.symlink(external, source_name, dir_fd=source_fd)
+        return real_rename(
+            source_fd, source_name, destination_fd, destination_name
+        )
+
+    monkeypatch.setattr(path_safety, "_rename_noreplace", replace_during_rename)
+
+    with pytest.raises(RuntimeError, match="does not match retained"):
+        publication.publish_smoke(staging, root, "case-1", "fingerprint")
+
+    destination = root / "_smoke" / "case-1" / "fingerprint"
+    assert not destination.exists()
+    assert (displaced / "result.json").is_file()
+    assert external.read_text(encoding="utf-8") == "preserve"
+
+
+def test_owned_temporary_cleanup_never_removes_replacement_entry(
+    tmp_path: Path,
+) -> None:
+    """Catch name-based cleanup deleting a directory that replaced the owned inode."""
+    from experiments.maxwell_solver.artifacts.path_safety import (
+        open_owned_directory,
+    )
+
+    with open_owned_directory(
+        tmp_path,
+        trusted_root=tmp_path,
+        label="test root",
+    ) as root:
+        owned = root.temporary(prefix="cleanup-")
+        original = owned.path
+        displaced = tmp_path / "displaced-owned-temporary"
+        original.rename(displaced)
+        original.mkdir()
+
+        owned.close()
+
+    assert original.is_dir()
+    assert displaced.is_dir()
+
+
+def test_final_mount_validation_failure_does_not_leak_directory_descriptors(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Catch loss of the final child fd when native-mount validation raises."""
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    root = tmp_path / "root"
+    target = root / "target"
+    target.mkdir(parents=True)
+    real_validate = path_safety._validate_native_mount
+
+    def fail_target(descriptor, path, *, label):
+        if Path(path) == target:
+            raise ValueError("injected final mount validation failure")
+        return real_validate(descriptor, path, label=label)
+
+    monkeypatch.setattr(path_safety, "_validate_native_mount", fail_target)
+    before = len(os.listdir("/proc/self/fd"))
+
+    for _ in range(32):
+        with pytest.raises(ValueError, match="injected final mount"):
+            path_safety.open_owned_directory(
+                target,
+                trusted_root=root,
+                label="failing target",
+            )
+
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+@pytest.mark.parametrize("operation", ["write", "file-fsync"])
+def test_atomic_new_file_failure_removes_temporary_entry(
+    tmp_path: Path, monkeypatch, operation: str
+) -> None:
+    """Catch a temporary inode left behind by write or file-fsync failure."""
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    real_write = path_safety.os.write
+    real_fsync = path_safety.os.fsync
+
+    def injected_write(descriptor, data):
+        if operation == "write":
+            raise OSError("injected write failure")
+        return real_write(descriptor, data)
+
+    def injected_fsync(descriptor):
+        if operation == "file-fsync" and stat.S_ISREG(
+            os.fstat(descriptor).st_mode
+        ):
+            raise OSError("injected file fsync failure")
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(path_safety.os, "write", injected_write)
+    monkeypatch.setattr(path_safety.os, "fsync", injected_fsync)
+
+    with path_safety.open_owned_directory(
+        tmp_path,
+        trusted_root=tmp_path,
+        label="atomic output",
+    ) as output:
+        with pytest.raises(OSError, match="injected"):
+            output.write_new_atomic("result.json", b"payload")
+        assert output.names() == ()
+
+
+def test_atomic_new_file_fstat_failure_closes_fd_and_removes_temporary(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Catch the temp fd/inode leak when initial fstat fails after open."""
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    real_fstat = path_safety.os.fstat
+    failed_descriptor: int | None = None
+
+    def fail_new_regular_file(descriptor):
+        nonlocal failed_descriptor
+        metadata = real_fstat(descriptor)
+        if failed_descriptor is None and stat.S_ISREG(metadata.st_mode):
+            failed_descriptor = descriptor
+            raise OSError("injected temporary fstat failure")
+        return metadata
+
+    monkeypatch.setattr(path_safety.os, "fstat", fail_new_regular_file)
+
+    leaked_names: tuple[str, ...] = ()
+    with path_safety.open_owned_directory(
+        tmp_path,
+        trusted_root=tmp_path,
+        label="atomic output",
+    ) as output:
+        descriptors_before = len(os.listdir("/proc/self/fd"))
+        with pytest.raises(OSError, match="temporary fstat"):
+            output.write_new_atomic("result.json", b"payload")
+        leaked_names = output.names()
+        descriptors_after = len(os.listdir("/proc/self/fd"))
+
+        # RED cleanup keeps the test process itself free of the intentionally
+        # leaked descriptor and entry after capturing the observable failure.
+        if (
+            failed_descriptor is not None
+            and descriptors_after != descriptors_before
+        ):
+            os.close(failed_descriptor)
+        for leaked_name in leaked_names:
+            os.unlink(leaked_name, dir_fd=output.fd)
+
+    assert descriptors_after == descriptors_before
+    assert leaked_names == ()
+
+
+def test_directory_fsync_failure_rolls_back_new_link_and_temporary(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Catch a visible destination left after durability confirmation fails."""
+    from experiments.maxwell_solver.artifacts import path_safety
+
+    real_fsync = path_safety.os.fsync
+
+    def fail_directory_fsync(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError("injected directory fsync failure")
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(path_safety.os, "fsync", fail_directory_fsync)
+
+    with path_safety.open_owned_directory(
+        tmp_path,
+        trusted_root=tmp_path,
+        label="atomic output",
+    ) as output:
+        with pytest.raises(OSError, match="directory fsync"):
+            output.write_new_atomic("result.json", b"payload")
+        assert output.names() == ()
 
 
 def test_retained_manifest_staging_flows_through_smoke_publication(

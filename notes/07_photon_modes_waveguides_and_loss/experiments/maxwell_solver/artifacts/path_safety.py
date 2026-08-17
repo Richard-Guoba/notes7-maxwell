@@ -160,6 +160,102 @@ def _remove_contents(descriptor: int) -> None:
             os.unlink(name, dir_fd=descriptor)
 
 
+def _same_inode(first: os.stat_result, second: os.stat_result) -> bool:
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
+def _named_entry(parent_fd: int, name: str) -> os.stat_result | None:
+    try:
+        return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _remove_owned_named_entry(
+    parent_fd: int,
+    name: str,
+    retained: os.stat_result,
+    *,
+    directory: bool,
+) -> bool:
+    """Remove only an entry still bound to the retained inode."""
+    entry = _named_entry(parent_fd, name)
+    expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+    if (
+        entry is None
+        or not expected_type(entry.st_mode)
+        or not _same_inode(retained, entry)
+    ):
+        return False
+    quarantine = f".cleanup-{secrets.token_hex(12)}"
+    try:
+        _rename_noreplace(parent_fd, name, parent_fd, quarantine)
+    except FileNotFoundError:
+        return False
+    moved_entry = _named_entry(parent_fd, quarantine)
+    if (
+        moved_entry is not None
+        and expected_type(moved_entry.st_mode)
+        and _same_inode(retained, moved_entry)
+    ):
+        if directory:
+            os.rmdir(quarantine, dir_fd=parent_fd)
+        else:
+            os.unlink(quarantine, dir_fd=parent_fd)
+        return True
+    try:
+        _rename_noreplace(parent_fd, quarantine, parent_fd, name)
+    except OSError:
+        # Preserve an unexpected entry under the quarantine name when its
+        # original name cannot be restored without replacement.
+        pass
+    return False
+
+
+def _remove_observed_named_entry(
+    parent_fd: int,
+    name: str,
+    observed: os.stat_result,
+) -> bool:
+    """Remove the exact observed entry after isolating it under a random name."""
+    current = _named_entry(parent_fd, name)
+    if current is None or not _same_inode(observed, current):
+        return False
+    quarantine = f".rejected-{secrets.token_hex(12)}"
+    try:
+        _rename_noreplace(parent_fd, name, parent_fd, quarantine)
+    except FileNotFoundError:
+        return False
+    isolated = _named_entry(parent_fd, quarantine)
+    if isolated is None or not _same_inode(observed, isolated):
+        try:
+            _rename_noreplace(parent_fd, quarantine, parent_fd, name)
+        except OSError:
+            pass
+        return False
+    if stat.S_ISDIR(isolated.st_mode):
+        try:
+            descriptor = os.open(quarantine, _DIRECTORY_FLAGS, dir_fd=parent_fd)
+        except OSError:
+            return False
+        try:
+            if not _same_inode(observed, os.fstat(descriptor)):
+                return False
+            _remove_contents(descriptor)
+        finally:
+            os.close(descriptor)
+        final = _named_entry(parent_fd, quarantine)
+        if final is None or not _same_inode(observed, final):
+            return False
+        os.rmdir(quarantine, dir_fd=parent_fd)
+    else:
+        final = _named_entry(parent_fd, quarantine)
+        if final is None or not _same_inode(observed, final):
+            return False
+        os.unlink(quarantine, dir_fd=parent_fd)
+    return True
+
+
 @dataclass
 class OwnedDirectory:
     """An opened native directory anchored to its retained parent descriptor."""
@@ -251,16 +347,22 @@ class OwnedDirectory:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
-        descriptor = os.open(temporary, flags, 0o600, dir_fd=self.fd)
+        descriptor: int | None = os.open(
+            temporary, flags, 0o600, dir_fd=self.fd
+        )
+        retained: os.stat_result | None = None
+        destination_linked = False
         try:
+            retained = os.fstat(descriptor)
             view = memoryview(data)
             while view:
                 written = os.write(descriptor, view)
+                if written <= 0:
+                    raise OSError("atomic file write made no progress")
                 view = view[written:]
             os.fsync(descriptor)
-        finally:
             os.close(descriptor)
-        try:
+            descriptor = None
             os.link(
                 temporary,
                 destination,
@@ -268,12 +370,44 @@ class OwnedDirectory:
                 dst_dir_fd=self.fd,
                 follow_symlinks=False,
             )
+            destination_linked = True
             os.fsync(self.fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=self.fd)
-            except FileNotFoundError:
-                pass
+            if not _remove_owned_named_entry(
+                self.fd, temporary, retained, directory=False
+            ):
+                raise RuntimeError("atomic temporary entry changed during commit")
+        except BaseException as error:
+            if retained is None and descriptor is not None:
+                try:
+                    retained = os.stat(f"/proc/self/fd/{descriptor}")
+                except OSError as cleanup_error:
+                    error.add_note(
+                        "could not identify temporary inode for safe cleanup: "
+                        f"{cleanup_error}"
+                    )
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError as cleanup_error:
+                    error.add_note(f"temporary descriptor close failed: {cleanup_error}")
+            if retained is not None:
+                cleanup_names = (
+                    (destination,) if destination_linked else ()
+                ) + (temporary,)
+                for cleanup_name in cleanup_names:
+                    try:
+                        _remove_owned_named_entry(
+                            self.fd,
+                            cleanup_name,
+                            retained,
+                            directory=False,
+                        )
+                    except OSError as cleanup_error:
+                        error.add_note(
+                            "atomic cleanup failed for "
+                            f"{cleanup_name}: {cleanup_error}"
+                        )
+            raise
 
     def hardlink_from(self, source: OwnedDirectory, name: str) -> None:
         component = _safe_name(name, label="artifact name")
@@ -292,15 +426,55 @@ class OwnedDirectory:
         if self.parent_fd is None or self.name is None:
             raise ValueError("owned directory has no retained parent for rename")
         destination_name = _safe_name(name, label="destination directory")
+        retained = os.fstat(self.fd)
+        source_entry = _named_entry(self.parent_fd, self.name)
+        if (
+            source_entry is None
+            or not stat.S_ISDIR(source_entry.st_mode)
+            or not _same_inode(retained, source_entry)
+        ):
+            raise ValueError(
+                f"owned directory entry changed before rename: {self.path}"
+            )
         _rename_noreplace(
             self.parent_fd,
             self.name,
             destination.fd,
             destination_name,
         )
+        promoted = _named_entry(destination.fd, destination_name)
+        if (
+            promoted is None
+            or not stat.S_ISDIR(promoted.st_mode)
+            or not _same_inode(retained, promoted)
+        ):
+            mismatch = RuntimeError(
+                "promoted directory entry does not match retained source inode"
+            )
+            if promoted is not None:
+                try:
+                    _remove_observed_named_entry(
+                        destination.fd, destination_name, promoted
+                    )
+                except OSError as cleanup_error:
+                    mismatch.add_note(
+                        f"rejected destination cleanup failed: {cleanup_error}"
+                    )
+            raise mismatch
         self._moved = True
         self.cleanup_on_close = False
         return destination.path / destination_name
+
+    def _remove_owned_entry(self) -> None:
+        if self.parent_fd is None or self.name is None:
+            return
+        retained = os.fstat(self.fd)
+        _remove_owned_named_entry(
+            self.parent_fd,
+            self.name,
+            retained,
+            directory=True,
+        )
 
     def close(self) -> None:
         if self._closed:
@@ -308,8 +482,7 @@ class OwnedDirectory:
         try:
             if self.cleanup_on_close and not self._moved:
                 _remove_contents(self.fd)
-                if self.parent_fd is not None and self.name is not None:
-                    os.rmdir(self.name, dir_fd=self.parent_fd)
+                self._remove_owned_entry()
         finally:
             os.close(self.fd)
             if self.parent_fd is not None:
@@ -356,7 +529,11 @@ def open_owned_directory(
                     raise ValueError(f"{label} contains a link: {target}") from error
                 raise
             if final:
-                _validate_native_mount(child_fd, target, label=label)
+                try:
+                    _validate_native_mount(child_fd, target, label=label)
+                except BaseException:
+                    os.close(child_fd)
+                    raise
                 return OwnedDirectory(
                     target,
                     child_fd,

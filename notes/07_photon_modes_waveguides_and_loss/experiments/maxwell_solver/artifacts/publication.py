@@ -154,6 +154,54 @@ def _actual_path(directory: OwnedDirectory) -> Path:
     return directory.kernel_path.resolve(strict=True)
 
 
+def _stat_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_mode,
+        metadata.st_nlink,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+    )
+
+
+def _owned_directory_snapshot(
+    directory: OwnedDirectory,
+) -> tuple[tuple[int, ...], tuple[tuple[str, tuple[int, ...]], ...]]:
+    names = sorted(os.listdir(directory.fd))
+    entries = tuple(
+        (
+            name,
+            _stat_snapshot(
+                os.stat(name, dir_fd=directory.fd, follow_symlinks=False)
+            ),
+        )
+        for name in names
+    )
+    return _stat_snapshot(os.fstat(directory.fd)), entries
+
+
+def _validated_cache_path(
+    destination: OwnedDirectory,
+    fingerprint: str,
+    *,
+    status: str,
+) -> Path:
+    """Close the validation-to-return handoff window on a retained directory."""
+    before = _owned_directory_snapshot(destination)
+    _validate_staging(destination, fingerprint, status=status)
+    between = _owned_directory_snapshot(destination)
+    _validate_staging(destination, fingerprint, status=status)
+    after = _owned_directory_snapshot(destination)
+    if before != between or between != after:
+        raise PublicationError("cache changed during validation handoff")
+    actual = _actual_path(destination)
+    if _owned_directory_snapshot(destination) != after:
+        raise PublicationError("cache changed before validated path return")
+    return actual
+
+
 def publish_accepted(
     staging: Path | OwnedDirectory,
     root: Path | OwnedDirectory,
@@ -232,8 +280,9 @@ def find_cached_result(
             )
             case_directory = stack.enter_context(owned_root.child(case_id))
             destination = stack.enter_context(case_directory.child(fingerprint))
-            _validate_staging(destination, fingerprint, status="accepted")
-            actual = _actual_path(destination)
+            actual = _validated_cache_path(
+                destination, fingerprint, status="accepted"
+            )
     except (OSError, ValueError, PublicationError):
         return None
     return actual
@@ -253,8 +302,9 @@ def find_cached_smoke(
             smoke_root = stack.enter_context(owned_root.child("_smoke"))
             case_directory = stack.enter_context(smoke_root.child(case_id))
             destination = stack.enter_context(case_directory.child(fingerprint))
-            _validate_staging(destination, fingerprint, status="smoke-test")
-            actual = _actual_path(destination)
+            actual = _validated_cache_path(
+                destination, fingerprint, status="smoke-test"
+            )
     except (OSError, ValueError, PublicationError):
         return None
     return actual

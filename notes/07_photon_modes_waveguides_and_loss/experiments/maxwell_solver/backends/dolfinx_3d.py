@@ -639,7 +639,10 @@ def _evaluate_cavity_gates(metrics: Mapping[str, Any]) -> CavityGateReport:
         lambda value: value >= 0.0,
     )
     scalar_gate(
-        "fine_frequency_relative_error", "lt", 0.02, lambda value: value < 0.02
+        "fine_frequency_relative_error",
+        "finite_ge_lt",
+        0.02,
+        lambda value: 0.0 <= value < 0.02,
     )
     scalar_gate(
         "fine_algebraic_residual", "lt", 1e-8, lambda value: 0.0 <= value < 1e-8
@@ -1025,15 +1028,27 @@ def _cleanup_owned_process_group(
 
 def _confirm_owned_process_group(process: subprocess.Popen[str]) -> int | None:
     """Return PID-as-PGID only for the new session created by this Popen."""
+    candidate = process.pid
     try:
-        process_group = os.getpgid(process.pid)
-        session = os.getsid(process.pid)
+        process_group = os.getpgid(candidate)
     except ProcessLookupError:
         if process.poll() is not None:
-            return None
+            return candidate if _process_group_exists(candidate) else None
         _cleanup_process_only(process)
         raise RuntimeError("could not confirm spawned subprocess ownership")
-    if process_group != process.pid or session != process.pid:
+    if process_group != candidate:
+        _cleanup_process_only(process)
+        raise RuntimeError(
+            "spawned subprocess does not own its session and process group"
+        )
+    try:
+        session = os.getsid(candidate)
+    except ProcessLookupError:
+        if process.poll() is not None:
+            return candidate if _process_group_exists(candidate) else None
+        _cleanup_process_only(process)
+        raise RuntimeError("could not confirm spawned subprocess ownership")
+    if session != candidate:
         _cleanup_process_only(process)
         raise RuntimeError(
             "spawned subprocess does not own its session and process group"

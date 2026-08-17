@@ -1,0 +1,141 @@
+{
+  "artifacts": [
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "convergence.png",
+      "physical_meaning": "mesh convergence and acceptance thresholds",
+      "sha256": "590ec973c29b01668761e1b0df8a196348b0e7ccf86cd1007c22a6f1514fede7",
+      "size": 64546,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "electric_field.png",
+      "physical_meaning": "orthogonal slices of a signed electric-field component",
+      "sha256": "5f4989cf6561adb02850ecff7494cec4aa845b85f0a8405d1487b2c3e4837350",
+      "size": 90359,
+      "units": "normalized B-energy amplitude"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "json",
+      "path": "environment.json",
+      "physical_meaning": "locked numerical and rendering environment identity",
+      "sha256": "3db6f9876abe1a44cdeccbd9e9a1432ab3d9339db0d9e0fcb641563de1b534a8",
+      "size": 4175,
+      "units": "version identifiers and SHA-256"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "field_isosurface.png",
+      "physical_meaning": "electric-field magnitude isosurface",
+      "sha256": "ef2cab92ca66c1ab1ac22f6e4f87d6de8270eb3d0571106475b37d81022f13dd",
+      "size": 72164,
+      "units": "normalized B-energy amplitude"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "json",
+      "path": "field_metadata.json",
+      "physical_meaning": "portable field units and plotting-only topology audit",
+      "sha256": "c1997b920deeefe7de3c94d4ec332a10faeaa6406acfbb9d5196c4fa864aeb69",
+      "size": 1744,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "field_vectors.png",
+      "physical_meaning": "deterministically downsampled real electric-field vectors",
+      "sha256": "4667c8fba06dd16ad0dfd90aecb76ee458da81d43054583277ec721bb712fb8a",
+      "size": 63416,
+      "units": "normalized B-energy amplitude"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "h5",
+      "path": "fields.h5",
+      "physical_meaning": "XDMF companion arrays for the cell-discontinuous electric field",
+      "sha256": "f0b40b96ea1a3724437908584d96ba9704f059e848e4d2e33bbd3898285179ab",
+      "size": 40475910,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "xdmf",
+      "path": "fields.xdmf",
+      "physical_meaning": "cell-discontinuous complex electric field on a duplicated tetrahedral mesh",
+      "sha256": "d6a26dbfddad721bdd2204f5d893b15139dc97e3502157352e97f06d32465402",
+      "size": 1119,
+      "units": "mixed"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "geometry.png",
+      "physical_meaning": "rectangular PEC cavity geometry",
+      "sha256": "a55ecdf3888c57a60e3acebbbc4cf728e6d6125fc87b4b816ad655699290d757",
+      "size": 41887,
+      "units": "m"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "json",
+      "path": "input.json",
+      "physical_meaning": "materialized locked PEC-cavity case",
+      "sha256": "432d253749e6caa8b8ca6a44b5385585c43aab8c15fcb9422ff2b5620ea997c5",
+      "size": 1840,
+      "units": "mixed; declared per quantity"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "mesh.png",
+      "physical_meaning": "actual tetrahedral cavity mesh",
+      "sha256": "a8b2cdae7f10ac0a1b7c121f377dcb0e3d9ac464b4ed7cbbd1de0522f565ccca",
+      "size": 505444,
+      "units": "m"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "png",
+      "path": "phase.png",
+      "physical_meaning": "cyclic phase on orthogonal electric-field slices",
+      "sha256": "fbc506414eaf6a2f3e670077e5081cf1f4a1866a3cd80c818bee6382729cba9a",
+      "size": 40721,
+      "units": "rad"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "json",
+      "path": "result.json",
+      "physical_meaning": "three-level cavity result and MPI equivalence",
+      "sha256": "c1bd63abb5407ae05c76c7d88228eda87bad8a563bf5222afdf1c38ba8d461ba",
+      "size": 27411,
+      "units": "mixed; declared per field"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "log",
+      "path": "solver.log",
+      "physical_meaning": "portable execution commands and measured timings",
+      "sha256": "323d575651f0b8a61a41a5d9d0faeb1de62a256552400dde6886364ed4f6e0e2",
+      "size": 578,
+      "units": "text; seconds where stated"
+    },
+    {
+      "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+      "format": "json",
+      "path": "validation.json",
+      "physical_meaning": "metric-by-metric smoke acceptance decisions",
+      "sha256": "11be4cb4894ebd58e284be470bac312f8407a9fd9470d9eced4ba819d124d2c4",
+      "size": 2266,
+      "units": "mixed; declared per metric"
+    }
+  ],
+  "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+  "schema_version": 1
+}

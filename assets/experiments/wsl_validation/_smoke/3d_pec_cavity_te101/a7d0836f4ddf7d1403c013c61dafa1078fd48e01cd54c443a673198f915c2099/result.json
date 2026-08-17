@@ -1,0 +1,751 @@
+{
+  "analysis_type": "cavity_eigenmode_3d",
+  "case_fingerprint": "a7d0836f4ddf7d1403c013c61dafa1078fd48e01cd54c443a673198f915c2099",
+  "case_id": "3d_pec_cavity_te101",
+  "generator_source_identity": {
+    "aggregate_sha256": "8b96b5cd736530235c245b26cfe04491d7e0d90244e895a94aa5dad81f0e7d77",
+    "algorithm": "sha256",
+    "files": [
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/__init__.py",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
+        "sha256": "966b65a26bf7d956111717c8f30cb6ba9bea8b8b644390a7cb8bca88c1957a70"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/__init__.py",
+        "sha256": "5fb793f2a78297c25e48df40b957e7eea55d48a5ef5a1e8f2795d776a8423edb"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/path_safety.py",
+        "sha256": "49d2cb7791bc1db06640b34c94fc9315afb1a17c8715c85d17c57339884e81e5"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
+        "sha256": "682ab10aae7a26596c4ebaad01f5f0e19bbdb1d967c62625afc2b9fd766c6ef5"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
+        "sha256": "164cd6ad947beaa9873eb4369e039d6d8aba505875ab61d9611ab843dc85791b"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/__init__.py",
+        "sha256": "adfd11e9a8bc6606495d30898aef8421780d61051afcb54e3e25c9feb7a7f30c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
+        "sha256": "af3cc001f2ce4e390188077c5d3622ddd1ce384f7b98c7a879fdb8fe809f2f8c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
+        "sha256": "19db16c11fc441b9a6d5b781c5682156eb5d5fa228c223c1f470135eded48564"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
+        "sha256": "f4c56ec8b34fa5d93804c7b167d307ffd6ede1f58ddf2e733a734fddce5ff538"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
+        "sha256": "d48eecc5977136cdd4991b86e4a575c384108b306faf5ada4cfa1880d5a7d7ec"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
+        "sha256": "8c3b647f8a2ba27d9f0d6cc1b4b04c14b549d3f927afc8d9218f90aceff86e75"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/__init__.py",
+        "sha256": "ae3e0ebb201cbc7d8f7e4e8c59a0e5907dcc8f688dfebada2750dc4231fd2fcc"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_2d.py",
+        "sha256": "aadebc99122e972d8794bf562c0009f68441e6d64509546039e43336df27c8ce"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+        "sha256": "fd024b171dbce67e32f1ecf91eab9616c43f6181b2227def8502012e4e6671a9"
+      },
+      {
+        "path": "scripts/qualify_maxwell_3d.py",
+        "sha256": "20cfe9e8e72cd809dc45fb3d058519918aa0283fda857d14a3f1391d6b897592"
+      }
+    ]
+  },
+  "levels": [
+    {
+      "analytic_frequency_hz": 15800449877.006119,
+      "analytic_te101_mass_overlap": 0.9789469073956762,
+      "component_energy_fractions": {
+        "x": 0.012132334525319253,
+        "y": 0.9762387370078263,
+        "z": 0.011628928466849832
+      },
+      "eigenfrequency_hz": 15720800086.972647,
+      "eigenvalue": {
+        "imag": 0.0,
+        "real": 108559.446645031
+      },
+      "field_b_energy": 0.9999999999999997,
+      "global_dof_count": 5351,
+      "independent_algebraic_residual": 8.527849162673008e-14,
+      "mesh": {
+        "characteristic_length_m": 0.002,
+        "face_names": [
+          "x_min",
+          "x_max",
+          "y_min",
+          "y_max",
+          "z_min",
+          "z_max"
+        ],
+        "global_cell_count": 3712,
+        "global_dof_count": 5351,
+        "lengths_m": [
+          0.03,
+          0.019,
+          0.01
+        ],
+        "level": "coarse"
+      },
+      "mesh_level": "coarse",
+      "phase_reference": {
+        "imag": 0.0,
+        "real": 2.7850798662724006
+      },
+      "phase_reference_global_dof": 3574,
+      "relative_error": 0.005040982418442643,
+      "solver": {
+        "boundary_elimination": "free_dof_submatrix",
+        "candidates": [
+          {
+            "accepted": true,
+            "algebraic_residual": 8.525332091953856e-14,
+            "b_energy": 0.9999999999999997,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 108559.446645031,
+            "index": 0,
+            "rejection_reasons": [],
+            "slepc_error": 1.1087581767092127e-16,
+            "target_distance": 1102.8244781841058
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.1710085460618623e-13,
+            "b_energy": 0.9999999999999991,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 118690.28871445952,
+            "index": 1,
+            "rejection_reasons": [],
+            "slepc_error": 1.361048555636156e-16,
+            "target_distance": 9028.01759124441
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 3.118067407132027e-13,
+            "b_energy": 1.000000000000001,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 124195.13730222477,
+            "index": 2,
+            "rejection_reasons": [],
+            "slepc_error": 3.6432791434232556e-16,
+            "target_distance": 14532.866179009667
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 6.433478662529153e-14,
+            "b_energy": 1.0000000000000042,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 124376.97254670264,
+            "index": 3,
+            "rejection_reasons": [],
+            "slepc_error": 8.325671525088249e-17,
+            "target_distance": 14714.701423487539
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 5.958257349752063e-14,
+            "b_energy": 1.000000000000001,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 135080.07533485864,
+            "index": 4,
+            "rejection_reasons": [],
+            "slepc_error": 6.794176890760226e-17,
+            "target_distance": 25417.80421164354
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 5.395202193567004e-14,
+            "b_energy": 0.9999999999999987,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 135182.25508310559,
+            "index": 5,
+            "rejection_reasons": [],
+            "slepc_error": 6.585584562389522e-17,
+            "target_distance": 25519.98395989048
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 6.087879917184633e-14,
+            "b_energy": 1.0,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 140761.2437351594,
+            "index": 6,
+            "rejection_reasons": [],
+            "slepc_error": 7.989278549930982e-17,
+            "target_distance": 31098.972611944293
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 3.697322504819639e-13,
+            "b_energy": 1.0000000000000022,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 70719.83494780737,
+            "index": 7,
+            "rejection_reasons": [],
+            "slepc_error": 4.1352221972465215e-16,
+            "target_distance": 38942.43617540774
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 9.316242421818369e-14,
+            "b_energy": 1.0000000000000007,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 150707.38349645498,
+            "index": 8,
+            "rejection_reasons": [],
+            "slepc_error": 1.0788714855803432e-16,
+            "target_distance": 41045.11237323987
+          }
+        ],
+        "constrained_dof_count": 2019,
+        "converged_count": 9,
+        "converged_reason": 1,
+        "factor_solver_type": "mumps",
+        "free_dof_count": 3332,
+        "global_dof_count": 5351,
+        "iteration_count": 2,
+        "linear_solver_type": "preonly",
+        "maximum_iterations": 500,
+        "phase_reference_global_dof": 3574,
+        "preconditioner_type": "lu",
+        "problem_type": "ghep",
+        "requested_eigenpairs": 8,
+        "selected_candidate": {
+          "accepted": true,
+          "algebraic_residual": 8.525332091953856e-14,
+          "b_energy": 0.9999999999999997,
+          "eigenvalue_imag": 0.0,
+          "eigenvalue_real": 108559.446645031,
+          "index": 0,
+          "rejection_reasons": [],
+          "slepc_error": 1.1087581767092127e-16,
+          "target_distance": 1102.8244781841058
+        },
+        "solver_type": "krylovschur",
+        "spectral_transform": "sinvert",
+        "subspace_dimension": 24,
+        "target": 109662.2711232151,
+        "tolerance": 1e-11,
+        "which_eigenpairs": "target_magnitude"
+      }
+    },
+    {
+      "analytic_frequency_hz": 15800449877.006119,
+      "analytic_te101_mass_overlap": 0.9950463511629998,
+      "component_energy_fractions": {
+        "x": 0.0027496085635964687,
+        "y": 0.9941345723932674,
+        "z": 0.0031158190431315024
+      },
+      "eigenfrequency_hz": 15782822195.82661,
+      "eigenvalue": {
+        "imag": 0.0,
+        "real": 109417.71944948753
+      },
+      "field_b_energy": 1.0000000000000004,
+      "global_dof_count": 35158,
+      "independent_algebraic_residual": 1.312376542788469e-13,
+      "mesh": {
+        "characteristic_length_m": 0.001,
+        "face_names": [
+          "x_min",
+          "x_max",
+          "y_min",
+          "y_max",
+          "z_min",
+          "z_max"
+        ],
+        "global_cell_count": 26992,
+        "global_dof_count": 35158,
+        "lengths_m": [
+          0.03,
+          0.019,
+          0.01
+        ],
+        "level": "medium"
+      },
+      "mesh_level": "medium",
+      "phase_reference": {
+        "imag": 0.0,
+        "real": 1.4580087329368774
+      },
+      "phase_reference_global_dof": 25403,
+      "relative_error": 0.0011156442580259186,
+      "solver": {
+        "boundary_elimination": "free_dof_submatrix",
+        "candidates": [
+          {
+            "accepted": true,
+            "algebraic_residual": 1.3107691285331676e-13,
+            "b_energy": 1.0000000000000058,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 109417.71944948753,
+            "index": 0,
+            "rejection_reasons": [],
+            "slepc_error": 8.706482596859041e-17,
+            "target_distance": 244.5516737275757
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 9.961557671183057e-14,
+            "b_energy": 0.9999999999999921,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 120062.68980566134,
+            "index": 1,
+            "rejection_reasons": [],
+            "slepc_error": 6.412879372328249e-17,
+            "target_distance": 10400.418682446238
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 4.597569078058566e-13,
+            "b_energy": 1.0000000000000064,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 125730.19887204708,
+            "index": 2,
+            "rejection_reasons": [],
+            "slepc_error": 2.9890889485224745e-16,
+            "target_distance": 16067.927748831979
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.4357975536259064e-13,
+            "b_energy": 1.0000000000000036,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 125739.17280907756,
+            "index": 3,
+            "rejection_reasons": [],
+            "slepc_error": 9.651914098301679e-17,
+            "target_distance": 16076.901685862453
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.4487264335941998e-13,
+            "b_energy": 0.9999999999999925,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 136663.30659820544,
+            "index": 4,
+            "rejection_reasons": [],
+            "slepc_error": 9.280478350182124e-17,
+            "target_distance": 27001.035474990334
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.351451971050833e-13,
+            "b_energy": 1.000000000000007,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 136689.80398874948,
+            "index": 5,
+            "rejection_reasons": [],
+            "slepc_error": 8.680768373702799e-17,
+            "target_distance": 27027.532865534376
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 2.905193968815823e-13,
+            "b_energy": 0.9999999999999958,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 142193.63869852026,
+            "index": 6,
+            "rejection_reasons": [],
+            "slepc_error": 1.9711376507295778e-16,
+            "target_distance": 32531.36757530515
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 8.582492382832764e-13,
+            "b_energy": 0.9999999999999933,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 71112.29196725436,
+            "index": 7,
+            "rejection_reasons": [],
+            "slepc_error": 5.482272864648204e-16,
+            "target_distance": 38549.97915596074
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.2559354617535313e-13,
+            "b_energy": 1.0000000000000009,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 152760.14079078793,
+            "index": 8,
+            "rejection_reasons": [],
+            "slepc_error": 8.04696455317593e-17,
+            "target_distance": 43097.86966757283
+          }
+        ],
+        "constrained_dof_count": 7572,
+        "converged_count": 9,
+        "converged_reason": 1,
+        "factor_solver_type": "mumps",
+        "free_dof_count": 27586,
+        "global_dof_count": 35158,
+        "iteration_count": 2,
+        "linear_solver_type": "preonly",
+        "maximum_iterations": 500,
+        "phase_reference_global_dof": 25403,
+        "preconditioner_type": "lu",
+        "problem_type": "ghep",
+        "requested_eigenpairs": 8,
+        "selected_candidate": {
+          "accepted": true,
+          "algebraic_residual": 1.3107691285331676e-13,
+          "b_energy": 1.0000000000000058,
+          "eigenvalue_imag": 0.0,
+          "eigenvalue_real": 109417.71944948753,
+          "index": 0,
+          "rejection_reasons": [],
+          "slepc_error": 8.706482596859041e-17,
+          "target_distance": 244.5516737275757
+        },
+        "solver_type": "krylovschur",
+        "spectral_transform": "sinvert",
+        "subspace_dimension": 24,
+        "target": 109662.2711232151,
+        "tolerance": 1e-11,
+        "which_eigenpairs": "target_magnitude"
+      }
+    },
+    {
+      "analytic_frequency_hz": 15800449877.006119,
+      "analytic_te101_mass_overlap": 0.9982811843386296,
+      "component_energy_fractions": {
+        "x": 0.000928678704356086,
+        "y": 0.9979251545783066,
+        "z": 0.0011461667173267584
+      },
+      "eigenfrequency_hz": 15795045252.827255,
+      "eigenvalue": {
+        "imag": 0.0,
+        "real": 109587.26287959462
+      },
+      "field_b_energy": 1.0000000000000009,
+      "global_dof_count": 152366,
+      "independent_algebraic_residual": 7.24312263896488e-13,
+      "mesh": {
+        "characteristic_length_m": 0.0006,
+        "face_names": [
+          "x_min",
+          "x_max",
+          "y_min",
+          "y_max",
+          "z_min",
+          "z_max"
+        ],
+        "global_cell_count": 122222,
+        "global_dof_count": 152366,
+        "lengths_m": [
+          0.03,
+          0.019,
+          0.01
+        ],
+        "level": "fine"
+      },
+      "mesh_level": "fine",
+      "phase_reference": {
+        "imag": 0.0,
+        "real": 0.9311354726739386
+      },
+      "phase_reference_global_dof": 57400,
+      "relative_error": 0.00034205508203463876,
+      "solver": {
+        "boundary_elimination": "free_dof_submatrix",
+        "candidates": [
+          {
+            "accepted": true,
+            "algebraic_residual": 7.240103483111965e-13,
+            "b_energy": 0.999999999999998,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 109587.26287959462,
+            "index": 0,
+            "rejection_reasons": [],
+            "slepc_error": 2.931177611871296e-16,
+            "target_distance": 75.00824362048297
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.025178158958877e-12,
+            "b_energy": 1.0000000000000169,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 120239.39352769573,
+            "index": 1,
+            "rejection_reasons": [],
+            "slepc_error": 4.077204769310673e-16,
+            "target_distance": 10577.12240448063
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 7.820621726313558e-13,
+            "b_energy": 0.9999999999999795,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 125946.73476314571,
+            "index": 2,
+            "rejection_reasons": [],
+            "slepc_error": 3.191185964850726e-16,
+            "target_distance": 16284.463639930604
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 2.0175694116455567e-12,
+            "b_energy": 1.0000000000000087,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 125950.3338044905,
+            "index": 3,
+            "rejection_reasons": [],
+            "slepc_error": 8.020680952131781e-16,
+            "target_distance": 16288.06268127539
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 1.1601080818531864e-12,
+            "b_energy": 1.0000000000000187,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 136897.10855386956,
+            "index": 4,
+            "rejection_reasons": [],
+            "slepc_error": 4.640727422669235e-16,
+            "target_distance": 27234.837430654457
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 9.28770871631669e-13,
+            "b_energy": 0.9999999999999802,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 136910.23053093388,
+            "index": 5,
+            "rejection_reasons": [],
+            "slepc_error": 3.6361400714085463e-16,
+            "target_distance": 27247.95940771878
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 3.789358436616064e-12,
+            "b_energy": 0.9999999999999983,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 142443.03816933112,
+            "index": 6,
+            "rejection_reasons": [],
+            "slepc_error": 1.5312708981802505e-15,
+            "target_distance": 32780.767046116016
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 6.4347034272760925e-12,
+            "b_energy": 1.0000000000000095,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 71176.42675300725,
+            "index": 7,
+            "rejection_reasons": [],
+            "slepc_error": 2.5595238094842774e-15,
+            "target_distance": 38485.84437020785
+          },
+          {
+            "accepted": true,
+            "algebraic_residual": 9.615722440094332e-13,
+            "b_energy": 1.0000000000000016,
+            "eigenvalue_imag": 0.0,
+            "eigenvalue_real": 153090.70727592875,
+            "index": 8,
+            "rejection_reasons": [],
+            "slepc_error": 3.8194310146828534e-16,
+            "target_distance": 43428.43615271365
+          }
+        ],
+        "constrained_dof_count": 21042,
+        "converged_count": 9,
+        "converged_reason": 1,
+        "factor_solver_type": "mumps",
+        "free_dof_count": 131324,
+        "global_dof_count": 152366,
+        "iteration_count": 2,
+        "linear_solver_type": "preonly",
+        "maximum_iterations": 500,
+        "phase_reference_global_dof": 57400,
+        "preconditioner_type": "lu",
+        "problem_type": "ghep",
+        "requested_eigenpairs": 8,
+        "selected_candidate": {
+          "accepted": true,
+          "algebraic_residual": 7.240103483111965e-13,
+          "b_energy": 0.999999999999998,
+          "eigenvalue_imag": 0.0,
+          "eigenvalue_real": 109587.26287959462,
+          "index": 0,
+          "rejection_reasons": [],
+          "slepc_error": 2.931177611871296e-16,
+          "target_distance": 75.00824362048297
+        },
+        "solver_type": "krylovschur",
+        "spectral_transform": "sinvert",
+        "subspace_dimension": 24,
+        "target": 109662.2711232151,
+        "tolerance": 1e-11,
+        "which_eigenpairs": "target_magnitude"
+      }
+    }
+  ],
+  "limitations": [
+    "analytically verifiable PEC cavity benchmark only",
+    "no ports, PML, radiation loss, or finite-device scattering",
+    "not an accepted Notes 7 research result"
+  ],
+  "mpi_audit": {
+    "case_id": "3d_pec_cavity_te101",
+    "command": [
+      ".environments/maxwell-3d/bin/mpiexec",
+      "-n",
+      "2",
+      ".environments/maxwell-3d/bin/python",
+      "-m",
+      "experiments.maxwell_solver.backends.dolfinx_3d",
+      "--case",
+      "cases/3d_pec_cavity_te101.json",
+      "--mesh-level",
+      "fine",
+      "--json-output",
+      "-"
+    ],
+    "generator_source_identity": {
+      "aggregate_sha256": "8b96b5cd736530235c245b26cfe04491d7e0d90244e895a94aa5dad81f0e7d77",
+      "algorithm": "sha256",
+      "files": [
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/__init__.py",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
+          "sha256": "966b65a26bf7d956111717c8f30cb6ba9bea8b8b644390a7cb8bca88c1957a70"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/__init__.py",
+          "sha256": "5fb793f2a78297c25e48df40b957e7eea55d48a5ef5a1e8f2795d776a8423edb"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/path_safety.py",
+          "sha256": "49d2cb7791bc1db06640b34c94fc9315afb1a17c8715c85d17c57339884e81e5"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
+          "sha256": "682ab10aae7a26596c4ebaad01f5f0e19bbdb1d967c62625afc2b9fd766c6ef5"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
+          "sha256": "164cd6ad947beaa9873eb4369e039d6d8aba505875ab61d9611ab843dc85791b"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/__init__.py",
+          "sha256": "adfd11e9a8bc6606495d30898aef8421780d61051afcb54e3e25c9feb7a7f30c"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
+          "sha256": "af3cc001f2ce4e390188077c5d3622ddd1ce384f7b98c7a879fdb8fe809f2f8c"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
+          "sha256": "19db16c11fc441b9a6d5b781c5682156eb5d5fa228c223c1f470135eded48564"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
+          "sha256": "f4c56ec8b34fa5d93804c7b167d307ffd6ede1f58ddf2e733a734fddce5ff538"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
+          "sha256": "d48eecc5977136cdd4991b86e4a575c384108b306faf5ada4cfa1880d5a7d7ec"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
+          "sha256": "8c3b647f8a2ba27d9f0d6cc1b4b04c14b549d3f927afc8d9218f90aceff86e75"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/__init__.py",
+          "sha256": "ae3e0ebb201cbc7d8f7e4e8c59a0e5907dcc8f688dfebada2750dc4231fd2fcc"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_2d.py",
+          "sha256": "aadebc99122e972d8794bf562c0009f68441e6d64509546039e43336df27c8ce"
+        },
+        {
+          "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+          "sha256": "fd024b171dbce67e32f1ecf91eab9616c43f6181b2227def8502012e4e6671a9"
+        },
+        {
+          "path": "scripts/qualify_maxwell_3d.py",
+          "sha256": "20cfe9e8e72cd809dc45fb3d058519918aa0283fda857d14a3f1391d6b897592"
+        }
+      ]
+    },
+    "mesh_level": "fine",
+    "mpi_library": "MPICH Version:      5.0.1",
+    "orchestration": {
+      "python_no_user_site": true,
+      "pythonpath": "notes/07_photon_modes_waveguides_and_loss",
+      "start_new_session": true,
+      "termination": "TERM exact process group; 10s grace; KILL exact process group",
+      "timeout_seconds": 1200.0,
+      "unsafe_python_overrides_removed": [
+        "PYTHONEXECUTABLE",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "__PYVENV_LAUNCHER__"
+      ]
+    },
+    "petsc_version": "3.25.4",
+    "probe": "maxwell-cavity-mpi",
+    "rank_consistent": true,
+    "ranks": [
+      0,
+      1
+    ],
+    "result": {
+      "analytic_frequency_hz": 15800449877.006119,
+      "analytic_mode_overlap": 0.9982811843385209,
+      "component_energy_fractions": {
+        "x": 0.0009286787043560915,
+        "y": 0.9979251545782891,
+        "z": 0.0011461667173267485
+      },
+      "constrained_dof_count": 21042,
+      "eigenfrequency_hz": 15795045252.827269,
+      "eigenvalue_imag": 0.0,
+      "eigenvalue_real": 109587.26287959483,
+      "field_energy": 1.0000000000000004,
+      "global_cell_count": 122222,
+      "global_dof_count": 152366,
+      "phase_reference_global_dof": 99666,
+      "relative_error": 0.00034205508203379373,
+      "residual": 9.677427358988579e-13
+    },
+    "schema_version": 1,
+    "size": 2,
+    "slepc_version": "3.25.1"
+  },
+  "research_experiment": false,
+  "schema_version": 1,
+  "serial_mpi_relative_difference": 8.452929520602444e-16,
+  "status": "smoke-test"
+}

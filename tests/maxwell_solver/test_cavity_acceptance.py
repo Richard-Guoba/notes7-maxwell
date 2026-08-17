@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -197,6 +198,7 @@ def test_mpi_audit_records_rank_consistent_fine_scalars(converged_cavity) -> Non
     ("name", "value"),
     [
         ("fine_frequency_relative_error", float("nan")),
+        ("fine_frequency_relative_error", -1.0e-6),
         ("fine_algebraic_residual", float("inf")),
         ("fine_b_energy", 0.0),
         ("fine_te101_overlap", 0.95),
@@ -433,6 +435,55 @@ def test_timeout_kills_term_resistant_closed_pipe_descendant(
 
     pid = int(child_pid.read_text(encoding="utf-8"))
     assert not Path(f"/proc/{pid}").exists()
+
+
+def test_early_exiting_session_leader_still_cleans_owned_descendant(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Catch loss of the owned PGID when its session leader exits before Popen returns."""
+    from experiments.maxwell_solver.backends import dolfinx_3d
+
+    child_pid = tmp_path / "early-leader-child.pid"
+    child_script = (
+        "import os, pathlib, signal, sys, time; "
+        "sink=os.open('/dev/null', os.O_WRONLY); os.dup2(sink, 1); os.dup2(sink, 2); "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)"
+    )
+    leader_script = "\n".join(
+        (
+            "import pathlib, subprocess, sys, time",
+            f"marker = pathlib.Path({str(child_pid)!r})",
+            f"subprocess.Popen([sys.executable, '-c', {child_script!r}, str(marker)])",
+            "deadline = time.monotonic() + 5",
+            "while not marker.exists() and time.monotonic() < deadline:",
+            "    time.sleep(.01)",
+        )
+    )
+    real_popen = subprocess.Popen
+
+    def delayed_popen(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        process.wait(timeout=10.0)
+        assert child_pid.is_file()
+        return process
+
+    monkeypatch.setattr(dolfinx_3d.subprocess, "Popen", delayed_popen)
+
+    try:
+        with pytest.raises(RuntimeError, match="launcher exited"):
+            dolfinx_3d._run_mpi_subprocess(
+                [sys.executable, "-c", leader_script],
+                cwd=tmp_path,
+                timeout_seconds=5.0,
+            )
+        pid = int(child_pid.read_text(encoding="utf-8"))
+        assert not Path(f"/proc/{pid}").exists()
+    finally:
+        if child_pid.is_file():
+            pid = int(child_pid.read_text(encoding="utf-8"))
+            if Path(f"/proc/{pid}").exists():
+                os.kill(pid, signal.SIGKILL)
 
 
 def test_unowned_process_group_is_never_group_signalled(
