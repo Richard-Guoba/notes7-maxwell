@@ -88,18 +88,19 @@ def test_list_backends_json(
     ]
 
 
-def test_unimplemented_solver_command_fails_explicitly(
+def test_solver_command_publishes_an_accepted_result(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "case.json"
     path.write_text(json.dumps(valid_case()), encoding="utf-8")
+    output = tmp_path / "output"
 
-    exit_code = _cli().main(["solve", str(path)])
+    exit_code = _cli().main(["solve", str(path), "--output", str(output)])
 
-    assert exit_code == 3
-    error = json.loads(capsys.readouterr().err)
-    assert error["stage"] == "command"
-    assert "not implemented" in error["message"]
+    assert exit_code == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record["status"] == "accepted"
+    assert Path(record["artifact_directory"]).is_dir()
 
 
 def test_help_names_every_supported_command(
@@ -119,4 +120,3 @@ def test_help_names_every_supported_command(
         "list-backends",
     ):
         assert command in help_text
-
