@@ -65,6 +65,9 @@ bin/notes7-maxwell list-backends --json
 `assets/experiments/wsl_validation`. They also accept
 `--profile production|test` for analytic and 2D cases. Production evidence
 can become `accepted`; reduced test evidence can only become `smoke-test`.
+`solve` and `converge` have distinct workflow-bound fingerprints. A
+`converge` result also records the backend-declared levels (or the exact
+analytic level) and every observed acceptance comparison.
 
 Example cases are:
 
@@ -87,7 +90,9 @@ A normal run contains `input.json`, `result.json`, `validation.json`,
 `environment.json`, `manifest.json`, `solver.log`, portable field data, and
 the applicable plots. Every manifest entry has a SHA-256, byte size, format,
 physical meaning, units, and case fingerprint. `plot` verifies this manifest
-before reading fields and never changes the source directory.
+before reading fields and never changes the source directory. Its output must
+be on the native Linux filesystem outside `/mnt` and cannot be the source
+result directory or any descendant of it.
 
 Statuses have these meanings:
 

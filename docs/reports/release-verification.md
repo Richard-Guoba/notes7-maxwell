@@ -17,7 +17,13 @@ flat portable artifacts, SHA-256 manifest, and atomic no-replace publication.
 Failed gates return nonzero, remain `computed-unaccepted`, and cannot replace
 accepted evidence. Reduced 2D profiles and the 3D cavity are kept under the
 smoke namespace. Plot regeneration verifies the source manifest and writes
-only PNG files to a new sibling/output directory.
+only PNG files to a new sibling/output directory. Solve and convergence
+artifacts use distinct workflow-bound fingerprints; convergence artifacts
+carry the actual backend-declared levels and gate comparisons. Plot outputs
+are rejected before creation when they are the source bundle, one of its
+descendants, or under `/mnt`. A rejected 3D convergence is retained as a
+manifest-backed `computed-unaccepted` bundle through the same atomic
+no-replace directory boundary used by accepted publication.
 
 User and extension documentation is in `README.md` and
 `docs/adding-a-backend.md`. The standard MIT License names copyright holder

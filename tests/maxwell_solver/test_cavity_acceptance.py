@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 from dolfinx import fem
 from mpi4py import MPI
@@ -70,6 +72,149 @@ def _passing_metrics() -> dict[str, object]:
         "mpi_ranks": [0, 1],
         "mpi_rank_consistent": True,
     }
+
+
+def _fake_rejected_convergence(case, source_identity):
+    def level(name: str, frequency: float):
+        return SimpleNamespace(
+            eigenfrequency_hz=frequency,
+            analytic_frequency_hz=15.8e9,
+            relative_error=0.2,
+            eigenvalue=complex(1.0, 0.0),
+            residual=1.0e-4,
+            dof_count=100,
+            field_energy=1.0,
+            analytic_mode_overlap=0.5,
+            component_energy_fractions={"x": 0.0, "y": 1.0, "z": 0.0},
+            phase_reference=complex(1.0, 0.0),
+            phase_reference_global_dof=1,
+            mesh_metadata={"level": name},
+            solver_metadata={"fixture": "injected-rejection"},
+        )
+
+    levels = tuple(
+        level(name, frequency)
+        for name, frequency in (
+            ("coarse", 12.0e9),
+            ("medium", 12.2e9),
+            ("fine", 12.4e9),
+        )
+    )
+    failure = "fine_frequency_relative_error: observed 0.2 must be < 0.02"
+    return SimpleNamespace(
+        coarse=levels[0],
+        medium=levels[1],
+        fine=levels[2],
+        levels=levels,
+        serial_mpi_relative_difference=0.1,
+        serial_timings_seconds={"coarse": 1.0, "medium": 2.0, "fine": 3.0},
+        mpi_wall_time_seconds=4.0,
+        mpi_audit={
+            "command": ["mpiexec", "-n", "2", "fixture"],
+            "result": {"eigenfrequency_hz": 11.16e9},
+        },
+        metrics={"fine_frequency_relative_error": 0.2},
+        decisions={
+            "fine_frequency_relative_error": {
+                "observed": 0.2,
+                "operator": "lt",
+                "limit": 0.02,
+                "passed": False,
+            }
+        },
+        failures=(failure,),
+        accepted=False,
+        materialized_case_json=json.dumps(
+            case.materialized_record(), sort_keys=True, separators=(",", ":")
+        ),
+        generator_source_sha256=source_identity["aggregate_sha256"],
+        generator_source_files=tuple(
+            (entry["path"], entry["sha256"])
+            for entry in source_identity["files"]
+        ),
+        generator_source_identity=source_identity,
+    )
+
+
+def _bundle_snapshot(directory: Path) -> dict[str, str]:
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in directory.iterdir()
+    }
+
+
+def test_cli_preserves_injected_rejected_convergence_as_manifest_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from experiments.maxwell_solver import cli
+    from experiments.maxwell_solver.backends import dolfinx_3d
+    from experiments.maxwell_solver.schema import load_case
+
+    case_path = Path("cases/3d_pec_cavity_te101.json")
+    case = load_case(case_path)
+    source_identity = qualify_maxwell_3d.current_generator_source_identity()
+    rejected = _fake_rejected_convergence(case, source_identity)
+    monkeypatch.setattr(dolfinx_3d, "converge_cavity", lambda *args, **kwargs: rejected)
+    monkeypatch.setattr(
+        qualify_maxwell_3d,
+        "_validate_mpi_probe_record",
+        lambda record, **kwargs: record,
+    )
+    monkeypatch.setattr(
+        qualify_maxwell_3d,
+        "_convergence_metrics",
+        lambda *args, **kwargs: dict(rejected.metrics),
+    )
+    monkeypatch.setattr(
+        qualify_maxwell_3d,
+        "_evaluate_cavity_gates",
+        lambda metrics: SimpleNamespace(
+            accepted=False,
+            metrics=dict(rejected.metrics),
+            decisions=dict(rejected.decisions),
+            failures=tuple(rejected.failures),
+        ),
+    )
+
+    exit_code = cli._solve_3d(case_path, tmp_path, workflow="converge")
+
+    assert exit_code == 4
+    emitted = json.loads(capsys.readouterr().out)
+    destination = Path(emitted["artifact_directory"])
+    assert destination.parent.parent == tmp_path / "_unaccepted"
+    assert destination.is_dir()
+    result = json.loads((destination / "result.json").read_text(encoding="utf-8"))
+    validation = json.loads(
+        (destination / "validation.json").read_text(encoding="utf-8")
+    )
+    manifest = json.loads(
+        (destination / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert result["status"] == "computed-unaccepted"
+    assert "workflow" not in result
+    assert [level["mesh_level"] for level in result["levels"]] == [
+        "coarse",
+        "medium",
+        "fine",
+    ]
+    assert validation["accepted"] is False
+    assert validation["failures"] == list(rejected.failures)
+    assert {artifact["path"] for artifact in manifest["artifacts"]} == {
+        "input.json",
+        "result.json",
+        "validation.json",
+        "environment.json",
+        "solver.log",
+    }
+    for artifact in manifest["artifacts"]:
+        data = (destination / artifact["path"]).read_bytes()
+        assert artifact["size"] == len(data)
+        assert artifact["sha256"] == hashlib.sha256(data).hexdigest()
+    before = _bundle_snapshot(destination)
+
+    with pytest.raises(FileExistsError, match="unaccepted destination already exists"):
+        cli._solve_3d(case_path, tmp_path, workflow="converge")
+    assert _bundle_snapshot(destination) == before
 
 
 def _valid_mpi_record(case_id: str = "3d_pec_cavity_te101") -> dict[str, object]:

@@ -35,6 +35,7 @@ from .validation.convergence import AcceptanceError, AcceptanceReport, evaluate_
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_OUTPUT = PROJECT_ROOT / "assets" / "experiments" / "wsl_validation"
+FORBIDDEN_OUTPUT_ROOT = Path("/mnt")
 _ENVIRONMENTS = ("maxwell-2d", "maxwell-3d")
 
 
@@ -156,11 +157,14 @@ def _environment_lock(backend: BackendSpec) -> tuple[str, str]:
     return relative.as_posix(), _sha256(PROJECT_ROOT / relative)
 
 
-def _safe_output_root(path: Path | None) -> Path:
+def _validated_output_path(path: Path | None) -> Path:
     output = (DEFAULT_OUTPUT if path is None else Path(path)).absolute()
     unresolved = output.resolve(strict=False)
-    if unresolved == Path("/mnt") or Path("/mnt") in unresolved.parents:
-        raise ValueError(f"output root must not resolve under /mnt: {output}")
+    forbidden = FORBIDDEN_OUTPUT_ROOT.resolve(strict=False)
+    if unresolved == forbidden or forbidden in unresolved.parents:
+        raise ValueError(
+            f"output root must not resolve under {FORBIDDEN_OUTPUT_ROOT}: {output}"
+        )
     current = output
     while True:
         if current.is_symlink():
@@ -168,10 +172,65 @@ def _safe_output_root(path: Path | None) -> Path:
         if current.parent == current:
             break
         current = current.parent
+    return output
+
+
+def _safe_output_root(path: Path | None) -> Path:
+    output = _validated_output_path(path)
     output.mkdir(parents=True, exist_ok=True)
     if output.is_symlink() or not output.is_dir():
         raise ValueError(f"output root must be a regular directory: {output}")
     return output.resolve(strict=True)
+
+
+def _workflow_fingerprint(
+    case: MaxwellCase,
+    versions: Mapping[str, str],
+    lock_sha256: str,
+    workflow: str,
+) -> str:
+    fingerprint_input = {
+        "materialized_case": case.materialized_record(),
+        "workflow": workflow,
+    }
+    return case_fingerprint(
+        fingerprint_input,
+        versions,
+        environment_lock_sha256=lock_sha256,
+    )
+
+
+def _convergence_record(
+    result: BackendResult, report: AcceptanceReport
+) -> dict[str, Any]:
+    declared = result.metadata.get("accepted_result", {}).get("convergence")
+    if isinstance(declared, list) and declared:
+        level_source = "backend-declared"
+        levels = declared
+    else:
+        level_source = "analytic-exact"
+        levels = [
+            {
+                "level": "analytic-exact",
+                "backend": result.backend_name,
+                "metrics": dict(result.metrics),
+            }
+        ]
+    comparisons = {
+        decision.name: {
+            "observed": decision.value,
+            "operator": decision.operator,
+            "limit": decision.limit,
+            "passed": decision.passed,
+        }
+        for decision in report.decisions
+    }
+    return {
+        "schema_version": 1,
+        "level_source": level_source,
+        "levels": levels,
+        "comparisons": comparisons,
+    }
 
 
 def _effective_case(case: MaxwellCase, profile: str | None) -> MaxwellCase:
@@ -415,8 +474,8 @@ def _solve_2d(
         versions = dict(result.metadata.get("backend_versions", {}))
         if not versions:
             raise RuntimeError("backend returned no version identity")
-        fingerprint = case_fingerprint(
-            case, versions, environment_lock_sha256=lock_sha256
+        fingerprint = _workflow_fingerprint(
+            case, versions, lock_sha256, workflow
         )
         report = evaluate_gates(result.metrics, case.acceptance)
         status = (
@@ -427,19 +486,19 @@ def _solve_2d(
             else "smoke-test"
         )
         write_json_record(case.materialized_record(), staging / "input.json")
-        write_json_record(
-            {
-                "schema_version": 1,
-                "status": status,
-                "workflow": workflow,
-                "case_id": case.case_id,
-                "analysis_type": case.analysis_type,
-                "case_fingerprint": fingerprint,
-                "backend": {"name": result.backend_name, "versions": versions},
-                "metrics": result.metrics,
-            },
-            staging / "result.json",
-        )
+        result_record = {
+            "schema_version": 1,
+            "status": status,
+            "workflow": workflow,
+            "case_id": case.case_id,
+            "analysis_type": case.analysis_type,
+            "case_fingerprint": fingerprint,
+            "backend": {"name": result.backend_name, "versions": versions},
+            "metrics": result.metrics,
+        }
+        if workflow == "converge":
+            result_record["convergence"] = _convergence_record(result, report)
+        write_json_record(result_record, staging / "result.json")
         write_json_record(
             _report_record(report, status), staging / "validation.json"
         )
@@ -546,6 +605,143 @@ def _running_in_environment(name: str) -> bool:
         return False
 
 
+def _preserve_rejected_3d_evidence(
+    case: MaxwellCase,
+    convergence: Any,
+    output: Any,
+    *,
+    fingerprint: str,
+    lock_path: Path,
+    lock_sha256: str,
+    versions: Mapping[str, str],
+    source_identity: Mapping[str, Any],
+) -> Path:
+    """Atomically retain a gate-rejected 3D computation outside smoke cache."""
+    from scripts.qualify_maxwell_3d import _level_record
+
+    from .artifacts.records import verify_generator_source_identity
+
+    verify_generator_source_identity(
+        PROJECT_ROOT,
+        source_identity,
+        phase="before rejected-evidence preservation",
+    )
+    with output.child("_unaccepted", create=True) as rejected_root:
+        with rejected_root.child(case.case_id, create=True) as case_root:
+            if case_root.exists(fingerprint):
+                raise FileExistsError(
+                    "unaccepted destination already exists: "
+                    f"{case_root.path / fingerprint}"
+                )
+            with output.temporary(prefix=f"{case.case_id}-rejected-") as staging:
+                staging_path = staging.kernel_path
+                write_json_record(
+                    case.materialized_record(), staging_path / "input.json"
+                )
+                write_json_record(
+                    {
+                        "schema_version": 1,
+                        "case_id": case.case_id,
+                        "analysis_type": case.analysis_type,
+                        "status": "computed-unaccepted",
+                        "research_experiment": False,
+                        "case_fingerprint": fingerprint,
+                        "generator_source_identity": source_identity,
+                        "levels": [
+                            _level_record(level) for level in convergence.levels
+                        ],
+                        "serial_mpi_relative_difference": (
+                            convergence.serial_mpi_relative_difference
+                        ),
+                        "mpi_audit": dict(convergence.mpi_audit),
+                        "limitations": [
+                            "rejected by one or more 3D cavity smoke gates",
+                            "not an accepted Notes 7 research result",
+                        ],
+                    },
+                    staging_path / "result.json",
+                )
+                write_json_record(
+                    {
+                        "schema_version": 1,
+                        "status": "computed-unaccepted",
+                        "accepted": False,
+                        "metrics": dict(convergence.metrics),
+                        "decisions": dict(convergence.decisions),
+                        "failures": tuple(convergence.failures),
+                    },
+                    staging_path / "validation.json",
+                )
+                write_json_record(
+                    {
+                        "schema_version": 1,
+                        "environment": "maxwell-3d",
+                        "lock": lock_path.relative_to(PROJECT_ROOT).as_posix(),
+                        "lock_sha256": lock_sha256,
+                        "backend_versions": dict(versions),
+                        "generator_source_identity": source_identity,
+                    },
+                    staging_path / "environment.json",
+                )
+                timings = convergence.serial_timings_seconds
+                mpi_command = " ".join(
+                    str(part) for part in convergence.mpi_audit.get("command", ())
+                )
+                (staging_path / "solver.log").write_text(
+                    f"case_id={case.case_id}\n"
+                    "status=computed-unaccepted\n"
+                    "research_experiment=false\n"
+                    f"case_fingerprint={fingerprint}\n"
+                    f"mpi_command={mpi_command}\n"
+                    f"coarse_wall_seconds={float(timings['coarse']):.9f}\n"
+                    f"medium_wall_seconds={float(timings['medium']):.9f}\n"
+                    f"fine_wall_seconds={float(timings['fine']):.9f}\n"
+                    "mpi_fine_wall_seconds="
+                    f"{float(convergence.mpi_wall_time_seconds):.9f}\n",
+                    encoding="utf-8",
+                )
+                descriptions = {
+                    "input.json": {
+                        "physical_meaning": "materialized locked PEC-cavity case",
+                        "units": "mixed; declared per quantity",
+                    },
+                    "result.json": {
+                        "physical_meaning": (
+                            "rejected three-level cavity result and MPI equivalence"
+                        ),
+                        "units": "mixed; declared per field",
+                    },
+                    "validation.json": {
+                        "physical_meaning": (
+                            "metric-by-metric rejected smoke decisions"
+                        ),
+                        "units": "mixed; declared per metric",
+                    },
+                    "environment.json": {
+                        "physical_meaning": (
+                            "locked numerical environment and source identity"
+                        ),
+                        "units": "version identifiers and SHA-256",
+                    },
+                    "solver.log": {
+                        "physical_meaning": (
+                            "portable execution identity and measured timings"
+                        ),
+                        "units": "text; seconds where stated",
+                    },
+                }
+                manifest = build_manifest(
+                    staging, fingerprint, descriptions=descriptions
+                )
+                write_json_record(manifest, staging_path / "manifest.json")
+                verify_generator_source_identity(
+                    PROJECT_ROOT,
+                    source_identity,
+                    phase="before rejected-evidence publication",
+                )
+                return staging.rename_to(case_root, fingerprint)
+
+
 def _solve_3d(
     case_path: Path, output_root: Path, *, workflow: str
 ) -> int:
@@ -585,12 +781,31 @@ def _solve_3d(
         case, expected_generator_source_identity=source_identity
     )
     with _validate_output_root(output_root, trusted_root=output_root.parent) as owned:
-        destination = publish_cavity_evidence(
-            case,
-            convergence,
-            owned,
-            expected_generator_source_identity=source_identity,
-        )
+        try:
+            destination = publish_cavity_evidence(
+                case,
+                convergence,
+                owned,
+                expected_generator_source_identity=source_identity,
+            )
+        except RuntimeError as error:
+            if convergence.accepted or not str(error).startswith(
+                "cavity smoke gates failed:"
+            ):
+                raise
+            destination = _preserve_rejected_3d_evidence(
+                case,
+                convergence,
+                owned,
+                fingerprint=fingerprint,
+                lock_path=_LOCK,
+                lock_sha256=lock_sha256(_LOCK),
+                versions=versions,
+                source_identity=source_identity,
+            )
+            _emit_workflow_result("computed-unaccepted", destination)
+            _emit_error("acceptance", AcceptanceError(str(error)))
+            return 4
     _emit_workflow_result("smoke-test", destination)
     return 0
 
@@ -773,6 +988,18 @@ def _render_3d_from_portable(
     return names
 
 
+def _plot_output_parent(directory: Path, requested_output: Path | None) -> Path:
+    candidate = directory.parent if requested_output is None else requested_output
+    validated = _validated_output_path(candidate)
+    resolved = validated.resolve(strict=False)
+    if resolved == directory or resolved.is_relative_to(directory):
+        raise ValueError(
+            "plot output must not be the source result directory or its descendant: "
+            f"{validated}"
+        )
+    return _safe_output_root(validated)
+
+
 def _plot(path: Path, requested_output: Path | None) -> int:
     directory = Path(path).resolve(strict=True)
     record, case = _validated_result_directory(directory)
@@ -783,11 +1010,7 @@ def _plot(path: Path, requested_output: Path | None) -> int:
         if requested_output is not None:
             arguments.extend(("--output", str(requested_output)))
         return _run_cli_in_3d(arguments)
-    parent = (
-        directory.parent
-        if requested_output is None
-        else _safe_output_root(requested_output)
-    )
+    parent = _plot_output_parent(directory, requested_output)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     destination = parent / f"{case.case_id}-plots-{timestamp}"
     if destination.exists() or destination.is_symlink():
