@@ -6,6 +6,10 @@ accepted two-dimensional FEMWELL waveguide modes, and a deliberately limited
 DOLFINx three-dimensional PEC-cavity smoke benchmark through one versioned
 case format.
 
+New users should start with the [operation manual](docs/operation-manual.md),
+which gives copy-paste setup, case-editing, solve, convergence, plotting, and
+recovery recipes.
+
 The imported Windows Notes 7 sources and accepted 1A–2A reference artifacts
 are frozen regression inputs. Linux runs publish under
 `assets/experiments/wsl_validation/`; they never write into the Windows
@@ -13,8 +17,11 @@ reference directories or back to `/mnt/d`.
 
 ## Bootstrap
 
-Python 3.12 and a WSL2/Linux host are required. Build the independent
-environments from the repository root:
+The qualified host contract is **Ubuntu 24.04 under WSL2**, an
+**x86-64-v3-capable** x86-64 CPU, and the system interpreter
+**`/usr/bin/python3.12`**. Other Linux distributions and CPU baselines are not
+claimed by this release. Build the independent environments from the
+repository root:
 
 ```bash
 bash scripts/bootstrap_maxwell_2d.sh
@@ -69,6 +76,12 @@ can become `accepted`; reduced test evidence can only become `smoke-test`.
 `converge` result also records the backend-declared levels (or the exact
 analytic level) and every observed acceptance comparison.
 
+Analytic and 2D fingerprints are workflow-bound and include their complete
+local generating-source closure. **3D smoke fingerprints are workflow-neutral**:
+`solve` and `converge` address the same locked TE101 smoke
+evidence because the 3D qualifier itself always performs the full fixed
+convergence and MPI protocol.
+
 Example cases are:
 
 - `cases/1a_circular_analytic.json` and `cases/1b_slab_analytic.json` —
@@ -112,9 +125,9 @@ not a Notes 7 research-scale 3D device result and makes no claim about ports,
 PML, radiation loss, scattering matrices, finite couplers, or production
 device design.
 
-On the qualification host the fine serial cavity solve took about 13–15
-seconds, while the required two-rank fine MPI audit took about 770 seconds.
-The full 3D pytest selection therefore commonly takes more than 13 minutes.
+On the qualification host the retained fine serial cavity solve took 15.567
+seconds, while the required two-rank fine MPI audit took 823.128 seconds.
+The full 3D pytest selection therefore commonly takes about 14–16 minutes.
 The MPI comparison is evidence of equivalence, not a performance claim.
 
 Pytest uses the declared marker `maxwell_3d` for DOLFINx-dependent tests.

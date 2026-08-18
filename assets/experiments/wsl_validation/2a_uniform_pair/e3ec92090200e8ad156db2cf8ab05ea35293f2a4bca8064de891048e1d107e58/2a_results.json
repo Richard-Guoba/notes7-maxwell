@@ -1,0 +1,4424 @@
+{
+  "acceptance": [
+    {
+      "name": "mesh_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.00026464809956694424
+    },
+    {
+      "name": "domain_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.00019784150529655875
+    },
+    {
+      "name": "power_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-06,
+      "value": 4.440892098500626e-16
+    },
+    {
+      "name": "eigenpair_residual",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-08,
+      "value": 1.7575662784547896e-13
+    },
+    {
+      "name": "tracked_overlap",
+      "operator": ">=",
+      "passed": true,
+      "threshold": 0.8,
+      "value": 0.9167939224469104
+    },
+    {
+      "name": "probability_closure_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.0
+    },
+    {
+      "name": "order_spot_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.0005884361415680051
+    },
+    {
+      "name": "localized_gram_deviation",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 1.0829476339884111e-06
+    },
+    {
+      "name": "two_state_basis_residual",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 1.720609033330745e-08
+    },
+    {
+      "name": "full_global_vs_reduced_discrepancy",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 7.85799303420424e-07
+    }
+  ],
+  "artifacts": {
+    "2a_convergence.png": "2a_convergence.png",
+    "2a_fields.npz": "2a_fields.npz",
+    "2a_gap_wavelength_sweeps.png": "2a_gap_wavelength_sweeps.png",
+    "2a_geometry.png": "2a_geometry.png",
+    "2a_global_supermodes.png": "2a_global_supermodes.png",
+    "2a_localized_basis.png": "2a_localized_basis.png",
+    "2a_mesh.msh": "2a_mesh.msh",
+    "2a_results.json": "2a_results.json",
+    "2a_transfer.png": "2a_transfer.png"
+  },
+  "command": [
+    "python",
+    "run_2a.py",
+    "--parameters",
+    "<adapter-staging>/materialized-parameters.json",
+    "--output-dir",
+    "<adapter-staging>/driver-output",
+    "--profile",
+    "production"
+  ],
+  "convergence": [
+    {
+      "accepted_array_policy": "fine 0.75 at nominal domain 1.00",
+      "family": "mesh_scale",
+      "points": [
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4756924924861405
+          },
+          "full_global_vs_reduced_discrepancy": 1.37193705885825e-06,
+          "gram_deviation": 1.8894666991431412e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 1.7939499302491247e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.130522374623437
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 1430,
+                "core": 196
+              },
+              "mesh_scale": 1.5,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5123395564680155
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 1626,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 1.6872479931722956e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.13056708406927
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 1430,
+                "core": 200
+              },
+              "mesh_scale": 1.5,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5123505858484416
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 1630,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.8894666991431412e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 3.023053873325074e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.37193705885825e-06
+            }
+          ],
+          "maximum_algebraic_residual": 2.219959374020874e-14,
+          "maximum_power_error": 4.440892098500626e-16,
+          "mesh_scale": 1.5,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.5426321855788034
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06626602730997022,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9967495120008579,
+              0.9977637435337385
+            ],
+            "minimum_observed_retained_power": 0.9967495120008579,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "mesh-0",
+          "target_projection_condition": 2.587654678568382,
+          "target_projection_retained_powers": [
+            0.9961427103535156,
+            0.9964356909482297
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 1.232595164407831e-32,
+              "real": 0.9662991113987582
+            },
+            {
+              "imag": -1.8488927466117464e-32,
+              "real": 0.9663326650928545
+            }
+          ],
+          "target_residual_powers": [
+            0.06626602730997022,
+            0.06620118037454104
+          ],
+          "target_span_captured_powers": [
+            0.9846067874356565,
+            0.9845831449753166
+          ],
+          "triangle_count": 2222,
+          "two_state_basis_residual": 3.023053873325074e-08
+        },
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4761148669560813
+          },
+          "full_global_vs_reduced_discrepancy": 1.7501563989614783e-05,
+          "gram_deviation": 2.411299365847611e-05,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 2.585326897916583e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.13203110941536
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127117464979367
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 2.758701186154938e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132008767931581
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127062350736888
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 2.411299365847611e-05
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 3.844022410867313e-07
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7501563989614783e-05
+            }
+          ],
+          "maximum_algebraic_residual": 3.152915585638219e-14,
+          "maximum_power_error": 2.220446049250313e-16,
+          "mesh_scale": 1.0,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.5428228353413784
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06536952431375209,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9977776785152104,
+              0.9984642990740391
+            ],
+            "minimum_observed_retained_power": 0.9977776785152104,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "mesh-1",
+          "target_projection_condition": 2.5688011435185802,
+          "target_projection_retained_powers": [
+            0.9954223123748119,
+            0.9964021648394223
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9667628849341745
+            },
+            {
+              "imag": 0.0,
+              "real": 0.9668097047583972
+            }
+          ],
+          "target_residual_powers": [
+            0.06536952431375209,
+            0.06527899478498078
+          ],
+          "target_span_captured_powers": [
+            0.984826324097704,
+            0.9847784136042883
+          ],
+          "triangle_count": 3884,
+          "two_state_basis_residual": 3.844022410867313e-07
+        },
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4763795150556482
+          },
+          "full_global_vs_reduced_discrepancy": 7.857993034539356e-07,
+          "gram_deviation": 1.0829476330072569e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 5.094318647626222e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495025
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760431
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.372964769986785e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.1326915492798495
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128746705149618
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.0829476330072569e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7206090329539344e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.857993034539356e-07
+            }
+          ],
+          "maximum_algebraic_residual": 6.174613799470569e-14,
+          "maximum_power_error": 2.220446049250313e-16,
+          "mesh_scale": 0.75,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.542912410022457
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06465814791652702,
+          "projection_quality": {
+            "assigned_retained_power": [
+              1.0,
+              1.0
+            ],
+            "minimum_observed_retained_power": 1.0,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "mesh-2",
+          "target_projection_condition": 2.5545884384221664,
+          "target_projection_retained_powers": [
+            0.9990697616849651,
+            0.9991347415285903
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 8.791309933767768e-33,
+              "real": 0.9671591274883593
+            },
+            {
+              "imag": -4.930380657631324e-32,
+              "real": 0.9671307316404918
+            }
+          ],
+          "target_residual_powers": [
+            0.0646032221159556,
+            0.06465814791652702
+          ],
+          "target_span_captured_powers": [
+            0.9849657054491097,
+            0.9849660325166631
+          ],
+          "triangle_count": 7078,
+          "two_state_basis_residual": 1.7206090329539344e-08
+        }
+      ]
+    },
+    {
+      "enlargement_gate": 1.25,
+      "family": "domain_scale",
+      "points": [
+        {
+          "domain_scale": 0.8,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.475486646664025
+          },
+          "full_global_vs_reduced_discrepancy": 4.447999575468557e-07,
+          "gram_deviation": 6.126718081845116e-07,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.773999702397429e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132769563836522
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 0.8,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 3364,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128939159385695
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "triangle_count": 3904,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.643620308049448e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132694194430108
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 0.8,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 3364,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128753230475072
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "triangle_count": 3900,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 6.126718081845116e-07
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 9.856477090025537e-09
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 4.447999575468557e-07
+            }
+          ],
+          "maximum_algebraic_residual": 6.650427277620607e-14,
+          "maximum_power_error": 2.220446049250313e-16,
+          "mesh_scale": 0.75,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.542976160652762
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.0642322062763081,
+          "projection_quality": {
+            "assigned_retained_power": [
+              1.0,
+              1.0000000000000002
+            ],
+            "minimum_observed_retained_power": 0.9923728092674391,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              0.9923728092674391,
+              0.9973254356085339
+            ]
+          },
+          "solve_token": "domain-0",
+          "target_projection_condition": 2.5810768003949462,
+          "target_projection_retained_powers": [
+            0.9978615763364863,
+            0.9985373045986549
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9673509155025863
+            },
+            {
+              "imag": 4.508431073824625e-33,
+              "real": 0.9673694418267494
+            }
+          ],
+          "target_residual_powers": [
+            0.0642322062763081,
+            0.06419636301980325
+          ],
+          "target_span_captured_powers": [
+            0.986473293472987,
+            0.986450250575969
+          ],
+          "triangle_count": 5340,
+          "two_state_basis_residual": 9.856477090025537e-09
+        },
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4763795150556496
+          },
+          "full_global_vs_reduced_discrepancy": 7.857993006678843e-07,
+          "gram_deviation": 1.0829476292157288e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.862567758179247e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495025
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760431
+              },
+              "order": 1,
+              "power_error": 1.1102230246251565e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999999
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.623201028651896e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.13269154927985
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.512874670514962
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.0829476292157288e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7206090148955142e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.857993006678843e-07
+            }
+          ],
+          "maximum_algebraic_residual": 6.171486319801086e-14,
+          "maximum_power_error": 2.220446049250313e-16,
+          "mesh_scale": 0.75,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.542912410022457
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06465814791652813,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9999999999999999,
+              0.9999999999999998
+            ],
+            "minimum_observed_retained_power": 0.9999999999999998,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "domain-1",
+          "target_projection_condition": 2.5545884384221575,
+          "target_projection_retained_powers": [
+            0.9990697616849649,
+            0.99913474152859
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -1.232595164407831e-32,
+              "real": 0.9671591274883602
+            },
+            {
+              "imag": 6.162975822039155e-33,
+              "real": 0.9671307316404912
+            }
+          ],
+          "target_residual_powers": [
+            0.06460322211595382,
+            0.06465814791652813
+          ],
+          "target_span_captured_powers": [
+            0.9849657054491101,
+            0.9849660325166631
+          ],
+          "triangle_count": 7078,
+          "two_state_basis_residual": 1.7206090148955142e-08
+        },
+        {
+          "domain_scale": 1.25,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4765773565609461
+          },
+          "full_global_vs_reduced_discrepancy": 3.882182399135126e-06,
+          "gram_deviation": 5.350645697355667e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.4065343309106545e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132577098235637
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.25,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 7240,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128464365683478
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "triangle_count": 7780,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.494152587833589e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132578483847086
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.25,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 7240,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.51284677838506
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "triangle_count": 7776,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 5.350645697355667e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 8.482118147211558e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 3.882182399135126e-06
+            }
+          ],
+          "maximum_algebraic_residual": 6.471522394453412e-14,
+          "maximum_power_error": 0.0,
+          "mesh_scale": 0.75,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.5429064519246403
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06515206509005333,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9962558350981372,
+              0.9982722349409392
+            ],
+            "minimum_observed_retained_power": 0.9962558350981372,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "domain-2",
+          "target_projection_condition": 2.5507766877137743,
+          "target_projection_retained_powers": [
+            0.9984171952082774,
+            0.9987410749233102
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -2.465190328815662e-32,
+              "real": 0.9669239589745628
+            },
+            {
+              "imag": 0.0,
+              "real": 0.9668753461072149
+            }
+          ],
+          "target_residual_powers": [
+            0.06505805756095795,
+            0.06515206509005333
+          ],
+          "target_span_captured_powers": [
+            0.9843028635207343,
+            0.9843256370734448
+          ],
+          "triangle_count": 9730,
+          "two_state_basis_residual": 8.482118147211558e-08
+        }
+      ]
+    },
+    {
+      "family": "order",
+      "points": [
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4761148669560813
+          },
+          "full_global_vs_reduced_discrepancy": 1.7501563989614783e-05,
+          "gram_deviation": 2.411299365847611e-05,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 2.585326897916583e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.13203110941536
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127117464979367
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 2.758701186154938e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132008767931581
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127062350736888
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 2.411299365847611e-05
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 3.844022410867313e-07
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7501563989614783e-05
+            }
+          ],
+          "maximum_algebraic_residual": 3.152915585638219e-14,
+          "maximum_power_error": 2.220446049250313e-16,
+          "mesh_scale": 1.0,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.5428228353413784
+          },
+          "order": 1,
+          "physical_target_basis_residual": 0.06536952431375209,
+          "solve_token": "order-1-medium-nominal",
+          "target_projection_condition": 2.5688011435185802,
+          "target_projection_retained_powers": [
+            0.9954223123748119,
+            0.9964021648394223
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9667628849341745
+            },
+            {
+              "imag": 0.0,
+              "real": 0.9668097047583972
+            }
+          ],
+          "target_residual_powers": [
+            0.06536952431375209,
+            0.06527899478498078
+          ],
+          "target_span_captured_powers": [
+            0.984826324097704,
+            0.9847784136042883
+          ],
+          "triangle_count": 3884,
+          "two_state_basis_residual": 3.844022410867313e-07
+        },
+        {
+          "domain_scale": 1.0,
+          "even_n_eff": {
+            "imag": 0.0,
+            "real": 1.4767033030976493
+          },
+          "full_global_vs_reduced_discrepancy": 7.497557697551184e-08,
+          "gram_deviation": 1.033610032687729e-07,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 1.4049250001464166e-13,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.133434820822123
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5130580282919812
+              },
+              "order": 2,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 1.4846699746215e-13,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.133434778598585
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 2658,
+                "core": 292
+              },
+              "mesh_scale": 1.0,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5130580178758497
+              },
+              "order": 2,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 2950,
+              "width_um": 0.66
+            }
+          },
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.033610032687729e-07
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.6368741594661896e-09
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.497557697551184e-08
+            }
+          ],
+          "maximum_algebraic_residual": 1.7575662784547896e-13,
+          "maximum_power_error": 0.0,
+          "mesh_scale": 1.0,
+          "odd_n_eff": {
+            "imag": 0.0,
+            "real": 1.54306181174181
+          },
+          "order": 2,
+          "physical_target_basis_residual": 0.06392689204626989,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.995860278392613,
+              0.9973232688068181
+            ],
+            "minimum_observed_retained_power": 0.995860278392613,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0000000000000002
+            ]
+          },
+          "solve_token": "order-2-medium-nominal",
+          "target_projection_condition": 2.538585278648196,
+          "target_projection_retained_powers": [
+            0.9999967457469162,
+            1.0000100083159427
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -2.465190328815662e-32,
+              "real": 0.9675116706842469
+            },
+            {
+              "imag": -4.930380657631324e-32,
+              "real": 0.9675087120815657
+            }
+          ],
+          "target_residual_powers": [
+            0.06392116708977735,
+            0.06392689204626989
+          ],
+          "target_span_captured_powers": [
+            0.9850702965290179,
+            0.9850706432552689
+          ],
+          "triangle_count": 3884,
+          "two_state_basis_residual": 1.6368741594661896e-09
+        }
+      ],
+      "spot_check_policy": "order-2 medium/nominal"
+    }
+  ],
+  "experiment_id": "2A",
+  "generated_at_utc": "2026-08-18T14:51:26.534302+00:00",
+  "input_parameter_file_sha256": "76e9c5e275559fa94ead0aa2a984db4f4e89c63396d142cf9a00a9b58504d907",
+  "inputs": {
+    "accepted_domain_scale": 1.0,
+    "accepted_mesh_scale": 0.75,
+    "cladding_index": 1.44,
+    "core_index": 2.0,
+    "geometry": {
+      "cores_overlap": false,
+      "declared_edge_gap_um": 0.3,
+      "guide_height_um": 0.3,
+      "guide_width_um": 0.66,
+      "inherited_guide_experiment": "1C",
+      "measured_edge_gap_um": 0.29999999999999993,
+      "named_cores": [
+        "core_a",
+        "core_b"
+      ]
+    },
+    "isolated_guides": {
+      "guide_A": {
+        "algebraic_residual": 5.055216494570766e-14,
+        "beta_per_um": {
+          "imag": 0.0,
+          "real": 6.132690187495025
+        },
+        "center_um": [
+          -0.48,
+          -0.0
+        ],
+        "domain_scale": 1.0,
+        "guide_name": "A",
+        "height_um": 0.3,
+        "material_cells": {
+          "cladding": 4952,
+          "core": 540
+        },
+        "mesh_scale": 0.75,
+        "n_eff": {
+          "imag": 0.0,
+          "real": 1.5128743345760431
+        },
+        "order": 1,
+        "power_error": 0.0,
+        "power_w": {
+          "imag": 0.0,
+          "real": 1.0
+        },
+        "source_convention": "1C centred unit-power quasi-TE Gaussian",
+        "source_power_w": {
+          "imag": 0.0,
+          "real": 1.0000000000000004
+        },
+        "triangle_count": 5492,
+        "width_um": 0.66
+      },
+      "guide_B": {
+        "algebraic_residual": 4.8698208866684505e-14,
+        "beta_per_um": {
+          "imag": 0.0,
+          "real": 6.13269154927985
+        },
+        "center_um": [
+          0.48,
+          -0.0
+        ],
+        "domain_scale": 1.0,
+        "guide_name": "B",
+        "height_um": 0.3,
+        "material_cells": {
+          "cladding": 4952,
+          "core": 536
+        },
+        "mesh_scale": 0.75,
+        "n_eff": {
+          "imag": 0.0,
+          "real": 1.512874670514962
+        },
+        "order": 1,
+        "power_error": 0.0,
+        "power_w": {
+          "imag": 0.0,
+          "real": 1.0
+        },
+        "source_convention": "1C centred unit-power quasi-TE Gaussian",
+        "source_power_w": {
+          "imag": 0.0,
+          "real": 1.0000000000000004
+        },
+        "triangle_count": 5488,
+        "width_um": 0.66
+      }
+    },
+    "mesh": {
+      "artifact": "2a_mesh.msh",
+      "bounds_um": [
+        -2.5,
+        -2.0,
+        2.5,
+        2.0
+      ],
+      "bulk_core_resolution_um": 0.045,
+      "cladding_resolution_um": 0.15000000000000002,
+      "gap_interface_resolution_um": 0.0225,
+      "material_cells": {
+        "cladding": 6002,
+        "core_a": 536,
+        "core_b": 540
+      },
+      "observed_mesh_size_statistics": {
+        "cladding": {
+          "maximum_um": 0.19351402622625108,
+          "median_um": 0.09537382488211568,
+          "minimum_um": 0.02960570379978796,
+          "p95_um": 0.16390631262919977,
+          "requested_um": 0.15000000000000002,
+          "sample_count": 5142
+        },
+        "core_bulk": {
+          "maximum_um": 0.05693623110170335,
+          "median_um": 0.04840214559869683,
+          "minimum_um": 0.026507747308481513,
+          "p95_um": 0.054737624769883336,
+          "requested_um": 0.045,
+          "sample_count": 241
+        },
+        "core_interface": {
+          "maximum_um": 0.02200000000000013,
+          "median_um": 0.021999999999999964,
+          "minimum_um": 0.02142857142857138,
+          "p95_um": 0.02200000000000013,
+          "requested_um": 0.0225,
+          "sample_count": 176
+        }
+      },
+      "resolution_policy": "independent bulk and locally refined gap/interface targets",
+      "triangle_count": 7078
+    },
+    "mesh_order": 1,
+    "parameter_status": "implemented",
+    "profile": "production",
+    "requested_mode_count": 8,
+    "spectral_samples": 9,
+    "test_resolution_scale": null,
+    "units": {
+      "angular_frequency": "rad/s",
+      "beta": "rad/um",
+      "electric_field": "V/m",
+      "geometry": "um",
+      "magnetic_field": "A/m",
+      "power": "W",
+      "wavelength": "um"
+    },
+    "vacuum_wavelength_um": 1.55
+  },
+  "limitations": [
+    "The baseline is a lossless uniform-guide eigenproblem, not the finite-length 2B scattering problem.",
+    "No reflection, insertion loss, material absorption, or PML-derived leakage is claimed.",
+    "The two-state channel ledger is valid only after Gram, basis, evolution, tracking, and convergence gates pass.",
+    "A detuned width-mismatch case reports maximum transferable power and generalized Rabi frequency rather than inventing full transfer.",
+    "Test-profile output is reduced real-solver evidence and can never carry accepted production status."
+  ],
+  "modes": [
+    {
+      "algebraic_residual": 5.852246869358747e-14,
+      "beta_per_um": {
+        "imag": 0.0,
+        "real": 5.984752307624889
+      },
+      "classification": {
+        "bound": true,
+        "polarization": "TE",
+        "symmetry": null,
+        "te_fraction": 0.9899581072777578
+      },
+      "full_vector_mirror_overlap": {
+        "imag": 0.0,
+        "real": 0.9996668970401745
+      },
+      "integrated_longitudinal_power_w": 1.0,
+      "mode_index": 2,
+      "n_eff": {
+        "imag": 0.0,
+        "real": 1.4763795150556491
+      },
+      "parity": "even",
+      "phase_reference_integral": {
+        "imag": 0.0,
+        "real": 2.552232780064066
+      },
+      "phase_rotation": {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      "power_error": 0.0,
+      "power_w": {
+        "imag": 0.0,
+        "real": 1.0
+      }
+    },
+    {
+      "algebraic_residual": 5.528543539795685e-14,
+      "beta_per_um": {
+        "imag": 0.0,
+        "real": 6.254454570914934
+      },
+      "classification": {
+        "bound": true,
+        "polarization": "TE",
+        "symmetry": null,
+        "te_fraction": 0.9933633847476848
+      },
+      "full_vector_mirror_overlap": {
+        "imag": 0.0,
+        "real": -0.9998649820073947
+      },
+      "integrated_longitudinal_power_w": 1.0,
+      "mode_index": 0,
+      "n_eff": {
+        "imag": 0.0,
+        "real": 1.542912410022457
+      },
+      "parity": "odd",
+      "phase_reference_integral": {
+        "imag": 0.0,
+        "real": 2.685755171765935
+      },
+      "phase_rotation": {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      "power_error": 0.0,
+      "power_w": {
+        "imag": 0.0,
+        "real": 1.0
+      }
+    }
+  ],
+  "projections": [
+    {
+      "complex_amplitude": {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      "localized_guide": "A",
+      "probability": 1.0
+    },
+    {
+      "complex_amplitude": {
+        "imag": 0.0,
+        "real": 0.0
+      },
+      "localized_guide": "B",
+      "probability": 0.0
+    }
+  ],
+  "schema_version": 1,
+  "scientific_parameter_sha256": "0c0ab5e1825ccfcc0c215aed54521431832914fff3e5b8ccd15abb4152229ac4",
+  "source": {
+    "channel_ledger": {
+      "absorption": 0.0,
+      "closure": 1.0,
+      "desired_guide_power": 1.0,
+      "leaky_or_radiative_probability": 0.0,
+      "numerical_residual": 0.0,
+      "unwanted_guided_power": 0.0
+    },
+    "channel_ledger_interpretation": "leaky_or_radiative_probability is unrepresented probability; numerical residual is not propagation loss",
+    "initial_localized_amplitudes": [
+      {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      {
+        "imag": 0.0,
+        "real": 0.0
+      }
+    ],
+    "localized_basis": {
+      "B_local_per_um": [
+        [
+          {
+            "imag": 0.0,
+            "real": 6.119603439269908
+          },
+          {
+            "imag": 0.0,
+            "real": 0.13485113164505794
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 0.13485113164505794
+          },
+          {
+            "imag": 0.0,
+            "real": 6.11960343926991
+          }
+        ]
+      ],
+      "Omega_per_um": 0.13485113164505794,
+      "beta_A_per_um": 6.119603439269908,
+      "beta_B_per_um": 6.11960343926991,
+      "beta_minus_per_um": {
+        "imag": 0.0,
+        "real": 6.254454570914934
+      },
+      "beta_plus_per_um": {
+        "imag": 0.0,
+        "real": 5.984752307624889
+      },
+      "delta_beta_per_um": {
+        "imag": 0.0,
+        "real": -0.26970226329004454
+      },
+      "delta_per_um": -8.881784197001252e-16,
+      "full_global_vs_reduced_discrepancy": 7.85799303420424e-07,
+      "global_gram": [
+        [
+          {
+            "imag": 0.0,
+            "real": 1.0
+          },
+          {
+            "imag": 0.0,
+            "real": -7.657596156631329e-07
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": -7.657596156631329e-07
+          },
+          {
+            "imag": 0.0,
+            "real": 1.0
+          }
+        ]
+      ],
+      "gram_deviation": 1.0829476339884111e-06,
+      "isolated_to_onsite_discrepancy": 0.013088110009940479,
+      "kappa_per_um": 0.13485113164505794,
+      "length_50_50_um": 5.824186670266122,
+      "length_full_transfer_um": 11.648373340532242,
+      "length_peak_transfer_um": 11.648373340532242,
+      "localized_gram": [
+        [
+          {
+            "imag": 0.0,
+            "real": 1.0000000000000004
+          },
+          {
+            "imag": 0.0,
+            "real": -5.69770223288719e-17
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": -9.414017235849226e-17
+          },
+          {
+            "imag": 0.0,
+            "real": 1.0000000000000004
+          }
+        ]
+      ],
+      "localized_transform": [
+        [
+          {
+            "imag": 0.0,
+            "real": 0.7071071142657157
+          },
+          {
+            "imag": 0.0,
+            "real": -0.7071064481076375
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 0.7071069895815022
+          },
+          {
+            "imag": 0.0,
+            "real": 0.7071065727919463
+          }
+        ]
+      ],
+      "lossless_metric_hermitian_residual": 7.427410098149363e-07,
+      "maximum_transferable_power": 1.0,
+      "physical_target_basis_residual": 0.06465814791652635,
+      "positive_square_root_residual": 1.282041234616321e-15,
+      "projected_matrix_hermitian_residual": 1.7230787950539974e-16,
+      "target_projection_condition": 2.5545884384221704,
+      "target_projection_retained_powers": [
+        0.999069761684965,
+        0.9991347415285905
+      ],
+      "target_reconstruction_overlaps": [
+        {
+          "imag": 0.0,
+          "real": 0.9671591274883599
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9671307316404921
+        }
+      ],
+      "target_residual_powers": [
+        0.06460322211595448,
+        0.06465814791652635
+      ],
+      "target_span_captured_powers": [
+        0.9849657054491106,
+        0.9849660325166634
+      ],
+      "two_state_basis_residual": 1.720609033330745e-08
+    },
+    "polarization": "quasi-TE",
+    "relative_phase_rad": 0.0,
+    "spectral_response": {
+      "basis_policies": [
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt",
+        "accepted_global_and_localized_basis_reused",
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt",
+        "mesh_and_modes_rebuilt"
+      ],
+      "even_group_response": {
+        "beta1_s_per_m": 6.2224053528314694e-09,
+        "beta2_s2_per_m": 3.344789721006908e-24,
+        "group_index": 1.8654301953977035,
+        "group_velocity_m_s": 160709555.7580407
+      },
+      "full_global_vs_reduced_discrepancies": [
+        7.848710846037375e-07,
+        7.85100042896856e-07,
+        7.853312847795344e-07,
+        7.855641561581791e-07,
+        7.85799303420424e-07,
+        7.860354231796957e-07,
+        7.86273807119805e-07,
+        7.865147979324145e-07,
+        7.867567525247143e-07
+      ],
+      "global_beta_per_um": [
+        [
+          {
+            "imag": 0.0,
+            "real": 5.980972008210435
+          },
+          {
+            "imag": 0.0,
+            "real": 6.25080255942724
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.981916967147088
+          },
+          {
+            "imag": 0.0,
+            "real": 6.251715505417068
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.98286200338859
+          },
+          {
+            "imag": 0.0,
+            "real": 6.252628489330626
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.983807116894627
+          },
+          {
+            "imag": 0.0,
+            "real": 6.2535415111644195
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.984752307624889
+          },
+          {
+            "imag": 0.0,
+            "real": 6.254454570914934
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.985697575539029
+          },
+          {
+            "imag": 0.0,
+            "real": 6.255367668578669
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.9866429205967
+          },
+          {
+            "imag": 0.0,
+            "real": 6.25628080415212
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.987588342757533
+          },
+          {
+            "imag": 0.0,
+            "real": 6.257193977631784
+          }
+        ],
+        [
+          {
+            "imag": 0.0,
+            "real": 5.988533841981137
+          },
+          {
+            "imag": 0.0,
+            "real": 6.258107189014139
+          }
+        ]
+      ],
+      "localized_gates": [
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0815609379247887e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.720439904377169e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.848710846037375e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0819033525972265e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7204760200666953e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.85100042896856e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0822489162733953e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.720516694872638e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.853312847795344e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0825967146508143e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7205605917371816e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.855641561581791e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0829476339884111e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.720609033330745e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.85799303420424e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.083299890441202e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7206592207769892e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.860354231796957e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.083655251717254e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7207139808076434e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.86273807119805e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.084014201612729e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7207740340887795e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.865147979324145e-07
+          }
+        ],
+        [
+          {
+            "name": "localized_gram_deviation",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.0843744635785067e-06
+          },
+          {
+            "name": "two_state_basis_residual",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 1.7208357747477412e-08
+          },
+          {
+            "name": "full_global_vs_reduced_discrepancy",
+            "operator": "<",
+            "passed": true,
+            "threshold": 0.001,
+            "value": 7.867567525247143e-07
+          }
+        ]
+      ],
+      "odd_group_response": {
+        "beta1_s_per_m": 6.010759189681368e-09,
+        "beta2_s2_per_m": 1.642982315690994e-24,
+        "group_index": 1.8019802719206655,
+        "group_velocity_m_s": 166368335.2540048
+      },
+      "omega_rad_s": [
+        1214651446145289.5,
+        1214803353529749.8,
+        1214955260914210.2,
+        1215107168298670.5,
+        1215259075683131.0,
+        1215410983067591.2,
+        1215562890452052.0,
+        1215714797836512.2,
+        1215866705220972.5
+      ],
+      "physical_target_basis_residuals": [
+        0.06490974578775421,
+        0.06484675511136706,
+        0.0647838263843118,
+        0.06472095622249541,
+        0.06465814791652635,
+        0.06459539968667927,
+        0.06453271114998138,
+        0.06447008312988989,
+        0.06440751504799003
+      ],
+      "rebuilt_case_count": 8,
+      "relative_frequency_offsets": [
+        -0.0005,
+        -0.000375,
+        -0.00025,
+        -0.000125,
+        0.0,
+        0.000125,
+        0.00025,
+        0.000375,
+        0.0005
+      ],
+      "reported_full_relative_span": 0.001,
+      "solve_tokens": [
+        "spectral-0",
+        "spectral-1",
+        "spectral-2",
+        "spectral-3",
+        "accepted",
+        "spectral-5",
+        "spectral-6",
+        "spectral-7",
+        "spectral-8"
+      ],
+      "source_spectral_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.3212330186313491
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792705980133
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493150418199
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763113516985
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3419507710164983
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763113517424
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493150418112
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792705980133
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3212330186313491
+        }
+      ],
+      "spectral_amplitude_convention": "f_source proportional to exp[-(omega-omega0)^2/(4 sigma_omega^2)]; discrete sum |f_source|^2=1",
+      "tracking": [
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999992901990978,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999998234237651,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999996009225949,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.999999900695058,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999998227139031,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999558739343,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999999556993006,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999889703799,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.99999995574094,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999889755767,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999998230445062,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999559112864,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999996020336717,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999008184779,
+            "previous_index": 1,
+            "reason": null
+          }
+        ],
+        [
+          {
+            "accepted": true,
+            "current_index": 1,
+            "overlap": 0.9999992928338739,
+            "previous_index": 0,
+            "reason": null
+          },
+          {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999998237141254,
+            "previous_index": 1,
+            "reason": null
+          }
+        ]
+      ]
+    }
+  },
+  "status": "accepted",
+  "sweeps": {
+    "edge_gap_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "Omega_per_um": 0.15287496375770404,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4721372351790385
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5475627342657639
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": -4.440892098500626e-16,
+          "full_global_vs_reduced_discrepancy": 1.5121833674256542e-06,
+          "gram_deviation": 2.074712827308716e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.9176407357161447e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132697661689586
+              },
+              "center_um": [
+                -0.455,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4908,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128761783863087
+              },
+              "order": 1,
+              "power_error": 3.3306690738754696e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999997
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "triangle_count": 5448,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.987928571940298e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132696451811407
+              },
+              "center_um": [
+                0.455,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4908,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.512875879921265
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "triangle_count": 5444,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.15287496375770404,
+          "length_50_50_um": 5.13751986651162,
+          "length_full_transfer_um": 10.275039733023238,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 2.074712827308716e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 3.7566717240148486e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.5121833674256542e-06
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.07709978429241349,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.997272808505197,
+              0.99910927428934
+            ],
+            "minimum_observed_retained_power": 0.997272808505197,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "edge_gap_um-0",
+          "target_projection_condition": 2.777461839866888,
+          "target_projection_retained_powers": [
+            0.9993466318401728,
+            0.9992003615420644
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9606922044456732
+            },
+            {
+              "imag": 0.0,
+              "real": 0.960676956998338
+            }
+          ],
+          "target_residual_powers": [
+            0.07707048831731289,
+            0.07709978429241349
+          ],
+          "target_span_captured_powers": [
+            0.9805833289782743,
+            0.9805861559818646
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9996868925972741,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9989272129100175,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 3.7566717240148486e-08,
+          "value": 0.25
+        },
+        {
+          "Omega_per_um": 0.1348511316450606,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4763795150556487
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5429124100224565
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": -8.881784197001252e-16,
+          "full_global_vs_reduced_discrepancy": 7.85799305975445e-07,
+          "gram_deviation": 1.0829476313509166e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 5.243541763979306e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495025
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760431
+              },
+              "order": 1,
+              "power_error": 3.3306690738754696e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999997
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.2030885451405785e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132691549279854
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.512874670514963
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.1348511316450606,
+          "length_50_50_um": 5.824186670266006,
+          "length_full_transfer_um": 11.648373340532011,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.0829476313509166e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7206090320895766e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.85799305975445e-07
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.06465814791652702,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9999999999999999,
+              1.0
+            ],
+            "minimum_observed_retained_power": 0.9999999999999999,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "edge_gap_um-1",
+          "target_projection_condition": 2.5545884384221655,
+          "target_projection_retained_powers": [
+            0.9990697616849648,
+            0.99913474152859
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -2.465190328815662e-32,
+              "real": 0.9671591274883597
+            },
+            {
+              "imag": 2.4453063065102533e-32,
+              "real": 0.9671307316404918
+            }
+          ],
+          "target_residual_powers": [
+            0.0646032221159547,
+            0.06465814791652702
+          ],
+          "target_span_captured_powers": [
+            0.9849657054491101,
+            0.9849660325166634
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 1.0,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 1.0,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.7206090320895766e-08,
+          "value": 0.3
+        },
+        {
+          "Omega_per_um": 0.10545116668092733,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4838468789233048
+            },
+            {
+              "imag": 0.0,
+              "real": 1.535874409662282
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 0.0,
+          "full_global_vs_reduced_discrepancy": 4.380072414460548e-06,
+          "gram_deviation": 6.079096615070595e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.848832770288565e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132668369445071
+              },
+              "center_um": [
+                -0.53,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4836,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.51286895227777
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "triangle_count": 5376,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.02142697759887e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132668569107526
+              },
+              "center_um": [
+                0.53,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4834,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128690015325335
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "triangle_count": 5374,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.10545116668092733,
+          "length_50_50_um": 7.447979838609991,
+          "length_full_transfer_um": 14.895959677219981,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 6.079096615070595e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.50597424129824e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 4.380072414460548e-06
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.04566764966260073,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9977274564941107,
+              0.9985744472927915
+            ],
+            "minimum_observed_retained_power": 0.9977274564941107,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "edge_gap_um-2",
+          "target_projection_condition": 2.2097442733418924,
+          "target_projection_retained_powers": [
+            0.9983825070313013,
+            0.9988238458482854
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9769141668186774
+            },
+            {
+              "imag": 0.0,
+              "real": 0.9768993552753524
+            }
+          ],
+          "target_residual_powers": [
+            0.04563871066896941,
+            0.04566764966260073
+          ],
+          "target_span_captured_powers": [
+            0.9908852516675726,
+            0.9908810550989373
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9989822845145068,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.996241206544626,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 7.50597424129824e-08,
+          "value": 0.4
+        },
+        {
+          "Omega_per_um": 0.06534316044325128,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.494799687400986
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5270387170444994
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": -4.440892098500626e-16,
+          "full_global_vs_reduced_discrepancy": 1.5522318487697334e-06,
+          "gram_deviation": 2.1733828421287948e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.650447436910653e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132533724842186
+              },
+              "center_um": [
+                -0.6299999999999999,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4856,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128357367788998
+              },
+              "order": 1,
+              "power_error": 1.1102230246251565e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999999
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "triangle_count": 5392,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.0473518638020435e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.13255015215289
+              },
+              "center_um": [
+                0.6299999999999999,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4886,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.512839789234835
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "triangle_count": 5422,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.06534316044325128,
+          "length_50_50_um": 12.019592533782397,
+          "length_full_transfer_um": 24.03918506756479,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 2.1733828421287948e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.6507211180756088e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.5522318487697334e-06
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.02315520106588209,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9985250654687043,
+              0.9990800482810673
+            ],
+            "minimum_observed_retained_power": 0.9985250654687043,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "edge_gap_um-3",
+          "target_projection_condition": 1.7716479891665058,
+          "target_projection_retained_powers": [
+            0.9981914595176453,
+            0.9988785161060507
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -1.232595164407831e-32,
+              "real": 0.9883605474892668
+            },
+            {
+              "imag": 1.232595164407831e-32,
+              "real": 0.98835459169982
+            }
+          ],
+          "target_residual_powers": [
+            0.023143428166716773,
+            0.02315520106588209
+          ],
+          "target_span_captured_powers": [
+            0.9965515887228932,
+            0.9965504150899355
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.988824039178123,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9677373847748825,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.6507211180756088e-08,
+          "value": 0.6
+        },
+        {
+          "Omega_per_um": 0.041174124528466326,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.5015632859326007
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5218777888157597
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 1.3322676295501878e-15,
+          "full_global_vs_reduced_discrepancy": 1.3953952725290795e-06,
+          "gram_deviation": 1.962925961208813e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.5436141238808417e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132299036567481
+              },
+              "center_um": [
+                -0.73,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4806,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127778414904423
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "triangle_count": 5346,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.716611984489313e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132299036567481
+              },
+              "center_um": [
+                0.73,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4806,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5127778414904423
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "triangle_count": 5346,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.041174124528466326,
+          "length_50_50_um": 19.075042211388176,
+          "length_full_transfer_um": 38.150084422776345,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.962925961208813e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 9.355392393258195e-09
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.3953952725290795e-06
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.01193230078432772,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9980726718375449,
+              0.998753255376844
+            ],
+            "minimum_observed_retained_power": 0.9980726718375449,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "edge_gap_um-4",
+          "target_projection_condition": 1.5143191679315307,
+          "target_projection_retained_powers": [
+            0.9980567017093106,
+            0.9986615612178716
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.9940256348411844
+            },
+            {
+              "imag": 0.0,
+              "real": 0.994015945151622
+            }
+          ],
+          "target_residual_powers": [
+            0.011913037278580285,
+            0.01193230078432772
+          ],
+          "target_span_captured_powers": [
+            0.9986338147440683,
+            0.9986371451896936
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9652215428184681,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9167939224469104,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 9.355392393258195e-09,
+          "value": 0.8
+        }
+      ],
+      "values": [
+        0.25,
+        0.3,
+        0.4,
+        0.6,
+        0.8
+      ]
+    },
+    "relative_phase_rad": {
+      "basis_policy": "accepted_global_and_localized_basis_reused",
+      "points": [
+        {
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 0.4999999999999999,
+            "leaky_or_radiative_probability": 2.220446049250313e-16,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.4999999999999999
+          },
+          "initial_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            },
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            }
+          ],
+          "maximum_observed_guide_b_power": 0.5000000000000199,
+          "solve_token": "accepted",
+          "value": 0.0
+        },
+        {
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 0.4999999999999999,
+            "leaky_or_radiative_probability": 2.220446049250313e-16,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.4999999999999999
+          },
+          "initial_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            },
+            {
+              "imag": 0.7071067811865475,
+              "real": 4.329780281177466e-17
+            }
+          ],
+          "maximum_observed_guide_b_power": 0.9999999999999953,
+          "solve_token": "accepted",
+          "value": 1.5707963267948966
+        },
+        {
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 0.4999999999999999,
+            "leaky_or_radiative_probability": 2.220446049250313e-16,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.4999999999999999
+          },
+          "initial_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            },
+            {
+              "imag": 8.659560562354932e-17,
+              "real": -0.7071067811865475
+            }
+          ],
+          "maximum_observed_guide_b_power": 0.5000000000000199,
+          "solve_token": "accepted",
+          "value": 3.141592653589793
+        }
+      ],
+      "values": [
+        0.0,
+        1.5707963267948966,
+        3.141592653589793
+      ]
+    },
+    "wavelength_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "Omega_per_um": 0.12992535902836472,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4895537880662162
+            },
+            {
+              "imag": 0.0,
+              "real": 1.551588577433252
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 0.0,
+          "full_global_vs_reduced_discrepancy": 9.08948880160979e-07,
+          "gram_deviation": 1.2599826101546079e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.77277438584833e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.3799450727675096
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5230996924785967
+              },
+              "order": 1,
+              "power_error": 4.440892098500626e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999996
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.9160662331585044e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.379946795721675
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.523100103803605
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.12992535902836472,
+          "length_50_50_um": 6.044995136214969,
+          "length_full_transfer_um": 12.089990272429937,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.2599826101546079e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.8425162100383363e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 9.08948880160979e-07
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.04991235157078877,
+          "projection_quality": {
+            "assigned_retained_power": [
+              1.0,
+              1.0
+            ],
+            "minimum_observed_retained_power": 1.0,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "wavelength_um-0",
+          "target_projection_condition": 2.2694252653452724,
+          "target_projection_retained_powers": [
+            0.9989867658263616,
+            0.9991139512115997
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -2.465190328815662e-32,
+              "real": 0.9747538454822429
+            },
+            {
+              "imag": 0.0,
+              "real": 0.9747243961393453
+            }
+          ],
+          "target_residual_powers": [
+            0.04985494071757979,
+            0.04991235157078877
+          ],
+          "target_span_captured_powers": [
+            0.9889108542720941,
+            0.9889067507893345
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9972280651795021,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9992566373917131,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.8425162100383363e-08,
+          "value": 1.5
+        },
+        {
+          "Omega_per_um": 0.1348511316450609,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.476379515055649
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5429124100224567
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 0.0,
+          "full_global_vs_reduced_discrepancy": 7.857993033749052e-07,
+          "gram_deviation": 1.0829476396990859e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.7257574225962296e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495024
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.512874334576043
+              },
+              "order": 1,
+              "power_error": 2.220446049250313e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000002
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.1471956300744765e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132691549279852
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128746705149625
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.1348511316450609,
+          "length_50_50_um": 5.824186670265993,
+          "length_full_transfer_um": 11.648373340531984,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.0829476396990859e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.720609033507731e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.857993033749052e-07
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.06465814791652658,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9999999999999997,
+              0.9999999999999996
+            ],
+            "minimum_observed_retained_power": 0.9999999999999996,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "wavelength_um-1",
+          "target_projection_condition": 2.5545884384221544,
+          "target_projection_retained_powers": [
+            0.9990697616849653,
+            0.9991347415285905
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -2.465190328815662e-32,
+              "real": 0.9671591274883602
+            },
+            {
+              "imag": -5.836573222540262e-33,
+              "real": 0.967130731640492
+            }
+          ],
+          "target_residual_powers": [
+            0.06460322211595382,
+            0.06465814791652658
+          ],
+          "target_span_captured_powers": [
+            0.9849657054491103,
+            0.9849660325166634
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 1.0,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 1.0,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.720609033507731e-08,
+          "value": 1.55
+        },
+        {
+          "Omega_per_um": 0.1382101295096405,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.464469550385577
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5348593913354112
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 2.220446049250313e-15,
+          "full_global_vs_reduced_discrepancy": 7.885831787393731e-07,
+          "gram_deviation": 1.0791826328178474e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 5.361110959443069e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 5.904622733402359
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5035998321820223
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.510964219203195e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 5.9046238031111935
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5036001045811402
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.1382101295096405,
+          "length_50_50_um": 5.682638213161249,
+          "length_full_transfer_um": 11.365276426322497,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.0791826328178474e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.8392376449164857e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.885831787393731e-07
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.08235118410999265,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9999999999999999,
+              1.0
+            ],
+            "minimum_observed_retained_power": 0.9999999999999999,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "wavelength_um-2",
+          "target_projection_condition": 2.9066237090768006,
+          "target_projection_retained_powers": [
+            0.9991504790712343,
+            0.9991598576436782
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -7.287684626021383e-35,
+              "real": 0.9579670416582651
+            },
+            {
+              "imag": 7.287717105781369e-35,
+              "real": 0.9579398811459973
+            }
+          ],
+          "target_residual_powers": [
+            0.08229914709651187,
+            0.08235118410999265
+          ],
+          "target_span_captured_powers": [
+            0.979991888325952,
+            0.9799971723820831
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9969087820295927,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9992735996785964,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.8392376449164857e-08,
+          "value": 1.6
+        }
+      ],
+      "values": [
+        1.5,
+        1.55,
+        1.6
+      ]
+    },
+    "width_mismatch_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "Omega_per_um": 0.14096933193142225,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4697868253645952
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5393383197038473
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 0.016433722113445626,
+          "full_global_vs_reduced_discrepancy": 8.723483397055903e-05,
+          "gram_deviation": 0.00012336334068244217,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 5.126059333100957e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495023
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760427
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 4.613964094209315e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.094991866637666
+              },
+              "center_um": [
+                0.46,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4754,
+                "core": 470
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.503574529704438
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "triangle_count": 5224,
+              "width_um": 0.62
+            }
+          },
+          "kappa_per_um": 0.14000816162884774,
+          "length_50_50_um": 5.620279512188263,
+          "length_full_transfer_um": null,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 0.00012336334068244217
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 5.64230141864731e-14
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 8.723483397055903e-05
+            }
+          ],
+          "maximum_transferable_power": 0.9864099018026278,
+          "physical_target_basis_residual": 0.07642379242627051,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9987489945590573,
+              0.9991926362963981
+            ],
+            "minimum_observed_retained_power": 0.9987489945590573,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "width_mismatch_um-0",
+          "target_projection_condition": 2.7366977075709182,
+          "target_projection_retained_powers": [
+            0.9988986082303261,
+            0.9989015399817167
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 0.0,
+              "real": 0.963468948343595
+            },
+            {
+              "imag": 0.0,
+              "real": 0.961028723594529
+            }
+          ],
+          "target_residual_powers": [
+            0.0717275855776871,
+            0.07642379242627051
+          ],
+          "target_span_captured_powers": [
+            0.9845342457376812,
+            0.9798380388890985
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9966691911467714,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9972562433185438,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 5.64230141864731e-14,
+          "value": -0.04
+        },
+        {
+          "Omega_per_um": 0.13485113164506218,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.476379515055649
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5429124100224567
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": 8.881784197001252e-16,
+          "full_global_vs_reduced_discrepancy": 7.857993048030097e-07,
+          "gram_deviation": 1.082947632771743e-06,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 4.911857274314308e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495025
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760431
+              },
+              "order": 1,
+              "power_error": 1.1102230246251565e-16,
+              "power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999999
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.4305818705964044e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132691549279853
+              },
+              "center_um": [
+                0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 536
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128746705149627
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5488,
+              "width_um": 0.66
+            }
+          },
+          "kappa_per_um": 0.13485113164506218,
+          "length_50_50_um": 5.824186670265938,
+          "length_full_transfer_um": 11.648373340531874,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.082947632771743e-06
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 1.7206090387820286e-08
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 7.857993048030097e-07
+            }
+          ],
+          "maximum_transferable_power": 1.0,
+          "physical_target_basis_residual": 0.06465814791652658,
+          "projection_quality": {
+            "assigned_retained_power": [
+              1.0000000000000002,
+              0.9999999999999998
+            ],
+            "minimum_observed_retained_power": 0.9999999999999998,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "width_mismatch_um-1",
+          "target_projection_condition": 2.554588438422157,
+          "target_projection_retained_powers": [
+            0.9990697616849649,
+            0.9991347415285903
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": -1.2644291462376262e-32,
+              "real": 0.9671591274883604
+            },
+            {
+              "imag": 2.465190328815662e-32,
+              "real": 0.967130731640492
+            }
+          ],
+          "target_residual_powers": [
+            0.06460322211595337,
+            0.06465814791652658
+          ],
+          "target_span_captured_powers": [
+            0.984965705449111,
+            0.9849660325166635
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 1.0,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 1.0,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 1.7206090387820286e-08,
+          "value": 0.0
+        },
+        {
+          "Omega_per_um": 0.1309363981358674,
+          "branch_n_eff": [
+            {
+              "imag": 0.0,
+              "real": 1.4822842360845154
+            },
+            {
+              "imag": 0.0,
+              "real": 1.5468856784332876
+            }
+          ],
+          "channel_ledger": {
+            "absorption": 0.0,
+            "closure": 1.0,
+            "desired_guide_power": 1.0,
+            "leaky_or_radiative_probability": 0.0,
+            "numerical_residual": 0.0,
+            "unwanted_guided_power": 0.0
+          },
+          "delta_per_um": -0.016053566188150903,
+          "full_global_vs_reduced_discrepancy": 6.405517631963951e-05,
+          "gram_deviation": 9.059057838544913e-05,
+          "isolated_guides": {
+            "guide_A": {
+              "algebraic_residual": 5.087265160025842e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.132690187495027
+              },
+              "center_um": [
+                -0.48,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "A",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4952,
+                "core": 540
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5128743345760436
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 1.0000000000000004
+              },
+              "triangle_count": 5492,
+              "width_um": 0.66
+            },
+            "guide_B": {
+              "algebraic_residual": 5.1945280111492873e-14,
+              "beta_per_um": {
+                "imag": 0.0,
+                "real": 6.169024528016184
+              },
+              "center_um": [
+                0.5,
+                -0.0
+              ],
+              "domain_scale": 1.0,
+              "guide_name": "B",
+              "height_um": 0.3,
+              "material_cells": {
+                "cladding": 4942,
+                "core": 548
+              },
+              "mesh_scale": 0.75,
+              "n_eff": {
+                "imag": 0.0,
+                "real": 1.5218376589178295
+              },
+              "order": 1,
+              "power_error": 0.0,
+              "power_w": {
+                "imag": 0.0,
+                "real": 1.0
+              },
+              "source_convention": "1C centred unit-power quasi-TE Gaussian",
+              "source_power_w": {
+                "imag": 0.0,
+                "real": 0.9999999999999998
+              },
+              "triangle_count": 5490,
+              "width_um": 0.7000000000000001
+            }
+          },
+          "kappa_per_um": 0.12994854123627952,
+          "length_50_50_um": 6.056599034256009,
+          "length_full_transfer_um": null,
+          "localized_gates": [
+            {
+              "name": "localized_gram_deviation",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 9.059057838544913e-05
+            },
+            {
+              "name": "two_state_basis_residual",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 5.779328855870069e-14
+            },
+            {
+              "name": "full_global_vs_reduced_discrepancy",
+              "operator": "<",
+              "passed": true,
+              "threshold": 0.001,
+              "value": 6.405517631963951e-05
+            }
+          ],
+          "maximum_transferable_power": 0.9849678096681505,
+          "physical_target_basis_residual": 0.05874027798147763,
+          "projection_quality": {
+            "assigned_retained_power": [
+              0.9990439941102012,
+              0.9991824243084313
+            ],
+            "minimum_observed_retained_power": 0.9990439941102012,
+            "minimum_retained_power": 0.8,
+            "passed": true,
+            "reference_retained_power": [
+              1.0,
+              1.0
+            ]
+          },
+          "solve_token": "width_mismatch_um-2",
+          "target_projection_condition": 2.404832506273756,
+          "target_projection_retained_powers": [
+            0.9990224001955459,
+            0.9987322239585457
+          ],
+          "target_reconstruction_overlaps": [
+            {
+              "imag": 6.162975822039155e-33,
+              "real": 0.970185406001617
+            },
+            {
+              "imag": 6.162975822039155e-33,
+              "real": 0.9719180897361313
+            }
+          ],
+          "target_residual_powers": [
+            0.05874027798147763,
+            0.05537522684366947
+          ],
+          "target_span_captured_powers": [
+            0.985219280639247,
+            0.9885843317770556
+          ],
+          "tracking": [
+            {
+              "accepted": true,
+              "current_index": 1,
+              "overlap": 0.9967007728945221,
+              "previous_index": 0,
+              "reason": null
+            },
+            {
+              "accepted": true,
+              "current_index": 0,
+              "overlap": 0.9971308006531586,
+              "previous_index": 1,
+              "reason": null
+            }
+          ],
+          "two_state_basis_residual": 5.779328855870069e-14,
+          "value": 0.04
+        }
+      ],
+      "values": [
+        -0.04,
+        0.0,
+        0.04
+      ]
+    }
+  },
+  "versions": {
+    "femwell": "0.1.12",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  }
+}

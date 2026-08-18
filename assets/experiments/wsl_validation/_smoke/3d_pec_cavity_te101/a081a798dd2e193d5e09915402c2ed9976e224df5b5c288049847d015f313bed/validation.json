@@ -1,0 +1,98 @@
+{
+  "accepted": true,
+  "decisions": {
+    "coarse_frequency_relative_error": {
+      "limit": 0.0,
+      "observed": 0.005040982418442643,
+      "operator": "finite_ge",
+      "passed": true
+    },
+    "fine_algebraic_residual": {
+      "limit": 1e-08,
+      "observed": 5.686054321392025e-13,
+      "operator": "lt",
+      "passed": true
+    },
+    "fine_b_energy": {
+      "limit": 1e-10,
+      "observed": 1.0000000000000002,
+      "operator": "abs(value-1)_lt",
+      "passed": true
+    },
+    "fine_error_lower_than_coarse": {
+      "limit": null,
+      "observed": {
+        "coarse": 0.005040982418442643,
+        "fine": 0.00034205508203463876
+      },
+      "operator": "fine_lt_coarse",
+      "passed": true
+    },
+    "fine_frequency_relative_error": {
+      "limit": 0.02,
+      "observed": 0.00034205508203463876,
+      "operator": "finite_ge_lt",
+      "passed": true
+    },
+    "fine_global_dof_count": {
+      "limit": 250000.0,
+      "observed": 152366,
+      "operator": "le",
+      "passed": true
+    },
+    "fine_te101_overlap": {
+      "limit": 0.95,
+      "observed": 0.9982811843386262,
+      "operator": "gt",
+      "passed": true
+    },
+    "mpi_rank_consistent": {
+      "limit": true,
+      "observed": true,
+      "operator": "eq",
+      "passed": true
+    },
+    "mpi_ranks": {
+      "limit": [
+        0,
+        1
+      ],
+      "observed": [
+        0,
+        1
+      ],
+      "operator": "eq",
+      "passed": true
+    },
+    "mpi_size": {
+      "limit": 2,
+      "observed": 2,
+      "operator": "eq",
+      "passed": true
+    },
+    "serial_mpi_relative_difference": {
+      "limit": 1e-08,
+      "observed": 8.452929520602444e-16,
+      "operator": "lt",
+      "passed": true
+    }
+  },
+  "failures": [],
+  "metrics": {
+    "coarse_frequency_relative_error": 0.005040982418442643,
+    "fine_algebraic_residual": 5.686054321392025e-13,
+    "fine_b_energy": 1.0000000000000002,
+    "fine_frequency_relative_error": 0.00034205508203463876,
+    "fine_global_dof_count": 152366,
+    "fine_te101_overlap": 0.9982811843386262,
+    "mpi_rank_consistent": true,
+    "mpi_ranks": [
+      0,
+      1
+    ],
+    "mpi_size": 2,
+    "serial_mpi_relative_difference": 8.452929520602444e-16
+  },
+  "schema_version": 1,
+  "status": "smoke-test"
+}

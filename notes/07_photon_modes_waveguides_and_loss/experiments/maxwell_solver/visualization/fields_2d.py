@@ -252,16 +252,28 @@ def _convergence_figure(result: BackendResult) -> plt.Figure:
     names = [name for name in limits if name in result.metrics]
     if not names:
         names = [name for name in result.metrics if np.isscalar(result.metrics[name])][:8]
-    observed = [float(result.metrics[name]) for name in names]
-    thresholds = [
-        float(limits.get(name, {}).get("limit", observed[index]))
-        for index, name in enumerate(names)
-    ]
+    utilization: list[float] = []
+    for name in names:
+        observed = float(result.metrics[name])
+        declaration = limits.get(name, {})
+        threshold = float(declaration.get("limit", observed or 1.0))
+        operator = declaration.get("operator")
+        if operator in {"lt", "le"}:
+            ratio = observed / threshold if threshold != 0.0 else float("inf")
+        elif operator in {"gt", "ge"}:
+            ratio = threshold / observed if observed != 0.0 else float("inf")
+        elif operator == "eq":
+            scale = max(abs(threshold), 1.0)
+            ratio = abs(observed - threshold) / scale
+        else:
+            ratio = observed
+        utilization.append(float(ratio))
     figure, axis = plt.subplots(figsize=(10.5, 5.8), constrained_layout=True)
     positions = np.arange(len(names))
-    axis.bar(positions - 0.18, observed, width=0.36, label="observed")
-    axis.bar(positions + 0.18, thresholds, width=0.36, label="threshold")
+    axis.bar(positions, utilization, width=0.62, label="acceptance utilization")
+    axis.axhline(1.0, color="black", linestyle="--", label="acceptance boundary")
     axis.set_xticks(positions, names, rotation=28, ha="right")
+    axis.set_ylabel("observed / acceptance boundary")
     axis.set_title(f"{result.case_id}: convergence and acceptance metrics")
     axis.legend()
     axis.grid(axis="y", alpha=0.25)

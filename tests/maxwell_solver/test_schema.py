@@ -7,6 +7,9 @@ from pathlib import Path
 import pytest
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
 def _schema():
     from experiments.maxwell_solver import schema
 
@@ -37,6 +40,7 @@ def valid_case() -> dict:
         "source": {
             "amplitude": {"real": 1.0, "imag": 0.0},
             "polarization": {"value": "LP01", "unit": "label"},
+            "gaussian_width": {"value": 4.1, "unit": "um"},
         },
         "solver": {"target_modes": 1},
         "outputs": {"fields": True, "plots": True},
@@ -130,8 +134,7 @@ def test_nonphysical_material_index_is_rejected() -> None:
 
 
 def test_zero_mismatch_is_allowed_but_negative_mismatch_is_rejected() -> None:
-    raw = valid_case()
-    raw["geometry"]["width_mismatch"] = {"value": 0.0, "unit": "um"}
+    raw = json.loads((PROJECT_ROOT / "cases/2a_uniform_pair.json").read_text())
     assert _schema().validate_case(raw).geometry["width_mismatch"]["value"] == 0.0
 
     raw["geometry"]["width_mismatch"]["value"] = -0.01

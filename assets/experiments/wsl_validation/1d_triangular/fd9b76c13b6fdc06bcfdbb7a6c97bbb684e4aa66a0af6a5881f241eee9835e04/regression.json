@@ -1,0 +1,609 @@
+{
+  "artifact_directory": "1d_triangular/fd9b76c13b6fdc06bcfdbb7a6c97bbb684e4aa66a0af6a5881f241eee9835e04",
+  "backend_versions": {
+    "femwell": "0.1.12",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  },
+  "case_fingerprint": "fd9b76c13b6fdc06bcfdbb7a6c97bbb684e4aa66a0af6a5881f241eee9835e04",
+  "case_id": "1d_triangular",
+  "common_plots": [
+    "geometry.png",
+    "mesh.png",
+    "electric_field.png",
+    "magnetic_field.png",
+    "intensity.png",
+    "phase.png",
+    "poynting_vector.png",
+    "source_projection.png",
+    "convergence.png"
+  ],
+  "decisions": [
+    {
+      "limit": 0.001,
+      "message": "n_eff_absolute_error: passed",
+      "name": "n_eff_absolute_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "beta_per_um_relative_error: passed",
+      "name": "beta_per_um_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.001,
+      "message": "core_confinement_relative_error: passed",
+      "name": "core_confinement_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 8.189548725710411e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "effective_area_um2_relative_error: passed",
+      "name": "effective_area_um2_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 3.4681174113051187e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "overlap_amplitude_relative_error: passed",
+      "name": "overlap_amplitude_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 2.3625132515221135e-16
+    },
+    {
+      "limit": 0.001,
+      "message": "guided_probability_relative_error: passed",
+      "name": "guided_probability_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 5.027340218873641e-16
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Ex_absolute_overlap: passed",
+      "name": "principal_Ex_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Ex_phase_aligned_relative_error: passed",
+      "name": "principal_Ex_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 3.622181580126304e-15
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Ey_absolute_overlap: passed",
+      "name": "principal_Ey_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Ey_phase_aligned_relative_error: passed",
+      "name": "principal_Ey_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 5.3832644405696756e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Ez_absolute_overlap: passed",
+      "name": "principal_Ez_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Ez_phase_aligned_relative_error: passed",
+      "name": "principal_Ez_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.1651406502637246e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Hx_absolute_overlap: passed",
+      "name": "principal_Hx_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999994
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Hx_phase_aligned_relative_error: passed",
+      "name": "principal_Hx_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 2.327703594220318e-13
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Hy_absolute_overlap: passed",
+      "name": "principal_Hy_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9999999999999999
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Hy_phase_aligned_relative_error: passed",
+      "name": "principal_Hy_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.3915994098771714e-14
+    },
+    {
+      "limit": 0.8,
+      "message": "principal_Hz_absolute_overlap: passed",
+      "name": "principal_Hz_absolute_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 1.0,
+      "message": "principal_Hz_phase_aligned_relative_error: passed",
+      "name": "principal_Hz_phase_aligned_relative_error",
+      "operator": "le",
+      "passed": true,
+      "value": 1.2324984456010267e-14
+    },
+    {
+      "limit": 1.0,
+      "message": "artifact_inventory_match: passed",
+      "name": "artifact_inventory_match",
+      "operator": "eq",
+      "passed": true,
+      "value": 1.0
+    },
+    {
+      "limit": 0.001,
+      "message": "order_spot_neff_drift: passed",
+      "name": "order_spot_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.00043794412492026424
+    },
+    {
+      "limit": 0.001,
+      "message": "mesh_neff_drift: passed",
+      "name": "mesh_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.00020700750583579897
+    },
+    {
+      "limit": 0.001,
+      "message": "domain_neff_drift: passed",
+      "name": "domain_neff_drift",
+      "operator": "lt",
+      "passed": true,
+      "value": 3.909110936906046e-05
+    },
+    {
+      "limit": 1e-06,
+      "message": "power_error: passed",
+      "name": "power_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 4.440892098500626e-16
+    },
+    {
+      "limit": 1e-08,
+      "message": "eigenpair_residual: passed",
+      "name": "eigenpair_residual",
+      "operator": "lt",
+      "passed": true,
+      "value": 2.4111223449158864e-13
+    },
+    {
+      "limit": 0.001,
+      "message": "probability_closure_error: passed",
+      "name": "probability_closure_error",
+      "operator": "lt",
+      "passed": true,
+      "value": 0.0
+    },
+    {
+      "limit": 0.8,
+      "message": "tracked_overlap: passed",
+      "name": "tracked_overlap",
+      "operator": "ge",
+      "passed": true,
+      "value": 0.9849167982351043
+    }
+  ],
+  "driver_artifacts": [
+    "1d_convergence.png",
+    "1d_corner_parameter_sweeps.png",
+    "1d_fields.npz",
+    "1d_geometry.png",
+    "1d_intensity_poynting.png",
+    "1d_mesh.msh",
+    "1d_mode_components.png",
+    "1d_photon_projection.png",
+    "1d_results.json"
+  ],
+  "failures": [],
+  "generator_source_identity": {
+    "aggregate_sha256": "dc697860cae5efe0c3e79e380d4274a6533d44e1df751c1deca57ee87aa1c7c9",
+    "algorithm": "sha256",
+    "files": [
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/__init__.py",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/__init__.py",
+        "sha256": "1fab840e27d08fb0f404c700faf2892aa5ace676f62f398e25e2e2537570b169"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/circular/generate_1a_figures.py",
+        "sha256": "7ad7f0c62425be133f086074b215a7ef4807be89c45999e3c0c0243ed4606e50"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/rectangular/__init__.py",
+        "sha256": "13238cd1b43bd276cca8666c15e3df225153b3320993c62c263b2b640a756f29"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/rectangular/run_1c.py",
+        "sha256": "b9d4d272dec1739a4ff621ac2375ac9402cd5fd70b0837b83b1b2b87b8088bff"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/slab/__init__.py",
+        "sha256": "6f6aae33d4a7aa2907a8c2cb6c28a4afb8d04427b776e5bc0c43e7b02f1b5ba7"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/slab/run_1b.py",
+        "sha256": "1449dd4867fa96ddb7372989c6dea010b7fc63f29d8da9e7053a67036935ec1f"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/slab/slab_analytic.py",
+        "sha256": "e33daccbb0165320d8bef8f4e1453c07d15936eb58c56f0011f831f0e42e0e0f"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/triangular/__init__.py",
+        "sha256": "0dd39c00a383044b790d3188c875d7e9cf624a3cd73bc7be4e2ee346a7466d9f"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch01_single_waveguide/triangular/run_1d.py",
+        "sha256": "34b7778fabaaad6ee025dddcd0e1133c45b73c71b5c0b568cd533eca70879ac2"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch02_two_waveguides/__init__.py",
+        "sha256": "5b766315adef87c75e5bb57a4c0eafe47d340184ee958f73029670aa035de0ed"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch02_two_waveguides/uniform_pair/__init__.py",
+        "sha256": "fc7c22b7908d70760df116bbd663949e3de06a0fb78f0e05208a80e498bebdff"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/ch02_two_waveguides/uniform_pair/run_2a.py",
+        "sha256": "f02adcf2a53aa60b146ad9309dd6a1c32664e36adb850a344ae2f08ac0e159e6"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/__init__.py",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/convergence.py",
+        "sha256": "18d412ad9545ee06244d167b8d97fef6ed4930ca2835fdd63c98b895f9e4637e"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/experiment_artifacts.py",
+        "sha256": "a1aa609e0e568d53b0c41a1673475c9d7b8ae34fb6ae9b41f430748c818a5221"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/experiment_plots.py",
+        "sha256": "754d5d276db360b8d95f4461e4f35f8cdd3cddad44c4151dd6636938c9473b71"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/fem_geometry.py",
+        "sha256": "bb5b34e93ed43088e10c12a7e88e181bcf025bdc21523b090ac2cae43173ed39"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/fem_modes.py",
+        "sha256": "37eeb8fd22e86ca46a38036a206fd11d0bd2dda4c26f9a3e0b2b03f6652a668a"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/modal_analysis.py",
+        "sha256": "fcd97a0ce7b41d4f07c6f90863e53d0cf3514b578d7d4b8830e2ca7afd9caffa"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/parameter_schema.py",
+        "sha256": "3ace8602111f2e628dbeab8ed2c34c25c5b393b6321e7664867a471e6db465ee"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/paths.py",
+        "sha256": "86474fff66cd4b7e11f337cc0d5fcb5db69b0cf44c94926acbcdcdf52d40b2af"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/common/photon_sources.py",
+        "sha256": "477698bc3a1a9448121b8ac4c61f11fbb28bc5737ca8adaa211c47d65bc6a756"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
+        "sha256": "966b65a26bf7d956111717c8f30cb6ba9bea8b8b644390a7cb8bca88c1957a70"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/__init__.py",
+        "sha256": "5fb793f2a78297c25e48df40b957e7eea55d48a5ef5a1e8f2795d776a8423edb"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/path_safety.py",
+        "sha256": "6631a77cd4c549e442516626f589abc44350bae6abf6a7aae1961ea5c3c154e0"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/publication.py",
+        "sha256": "21fcbba625a7b20ac379073b78813932dfa867a667855fbfe3ebc9c418f4be92"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/artifacts/records.py",
+        "sha256": "ed9a544f45c8cd84ec630be375c93438df030bddf663f63f1aeb6d17148372de"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backend_registry.py",
+        "sha256": "c4a876963954476d3c54b4c915a92f3c5d87dbe5ff137bd4d1bd5fa59ef3bd58"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/__init__.py",
+        "sha256": "adfd11e9a8bc6606495d30898aef8421780d61051afcb54e3e25c9feb7a7f30c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/analytic.py",
+        "sha256": "12990249ffa3b88628649231ff4f02daa28ed5107334ba32215633fb68dd6c49"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_mesh.py",
+        "sha256": "af3cc001f2ce4e390188077c5d3622ddd1ce384f7b98c7a879fdb8fe809f2f8c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/cavity_reference.py",
+        "sha256": "19db16c11fc441b9a6d5b781c5682156eb5d5fa228c223c1f470135eded48564"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/dolfinx_3d.py",
+        "sha256": "f4c56ec8b34fa5d93804c7b167d307ffd6ede1f58ddf2e733a734fddce5ff538"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/backends/femwell_2d.py",
+        "sha256": "cbadc7636160ce39bafd9a03796388294fc176217f8efec32bc10cbd3115fb1b"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/cli.py",
+        "sha256": "d502e5ee88de788bcc1b8f8c8bafae5038b495cecdd10e710d0d03fd6be3b4cf"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/model.py",
+        "sha256": "d48eecc5977136cdd4991b86e4a575c384108b306faf5ada4cfa1880d5a7d7ec"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/schema.py",
+        "sha256": "922318d7bfebcbe4ff7cf6d57c6417fb623f7f0e0bb9997c71c5a3a32ded7db4"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/__init__.py",
+        "sha256": "eab285ea0be21a7ed1b220ec626fde50d9486c281f409709c2dc9f5232bbcee8"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/convergence.py",
+        "sha256": "599b4d6d868645f7f8351e4d7ea38d1847ef7510f7175501208645e60cfd92c2"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/normalization.py",
+        "sha256": "9ce9d3c14eb6f28e30bf4f92bbc40e5205b560b2c59022757a1f9a6e348a1bd7"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/regression.py",
+        "sha256": "85dddd9cdeb709176425da229d4a61262b0d69d01f27de0b6f8c58d50ad0cc9c"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/regression_2d.py",
+        "sha256": "6f93752c1d95ff5003b9e83bd772a65bb9cfa19dff9a803b707bb6b7eb16de8f"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/validation/residuals.py",
+        "sha256": "b6bd59c225cb63f7e969756d6ce93956a902b05968b5e794d58778a0332deb49"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/__init__.py",
+        "sha256": "ae3e0ebb201cbc7d8f7e4e8c59a0e5907dcc8f688dfebada2750dc4231fd2fcc"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_2d.py",
+        "sha256": "a04ce2ce9d340a51ea72ddee1662d27faa4c69e5ff7e2f52eca6e1bdccf9f520"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/fields_3d.py",
+        "sha256": "fd024b171dbce67e32f1ecf91eab9616c43f6181b2227def8502012e4e6671a9"
+      },
+      {
+        "path": "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/visualization/owned_2d.py",
+        "sha256": "6794ad8a5d2a4760a7cfce71e7dde176561f377356b3995fbdca76834fb4357c"
+      },
+      {
+        "path": "scripts/qualify_maxwell_2d.py",
+        "sha256": "c81ddf67194e2d94f463d3c2c07aaa1c03a26d1af2f0e4a18d15552d9a64d001"
+      }
+    ],
+    "qualification_inputs": {
+      "fem_baseline_pins": {
+        "accepted_parameter_sha256": "7ab5802aab680764be5775bbd648f8c244cf62b41e49334fadcfe961109f4014"
+      },
+      "windows_reference": {
+        "fields": {
+          "name": "1d_fields.npz",
+          "sha256": "75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8"
+        },
+        "result": {
+          "name": "1d_results.json",
+          "sha256": "f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01"
+        }
+      }
+    }
+  },
+  "limits": {
+    "artifact_inventory_match": {
+      "limit": 1.0,
+      "operator": "eq"
+    },
+    "beta_per_um_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "core_confinement_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "domain_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "effective_area_um2_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "guided_probability_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "mesh_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "n_eff_absolute_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "order_spot_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "overlap_amplitude_relative_error": {
+      "limit": 0.001,
+      "operator": "le"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "principal_Ex_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Ex_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "principal_Ey_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Ey_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "principal_Ez_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Ez_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "principal_Hx_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Hx_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "principal_Hy_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Hy_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "principal_Hz_absolute_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "principal_Hz_phase_aligned_relative_error": {
+      "limit": 1.0,
+      "operator": "le"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    }
+  },
+  "linux_environment_lock_sha256": "5f4f42697ae09fd29f9d3b377bd1521658fe1808bf770f3f6f50a362d54bc98a",
+  "metrics": {
+    "artifact_inventory_match": 1.0,
+    "beta_per_um_relative_error": 0.0,
+    "core_confinement_relative_error": 8.189548725710411e-16,
+    "domain_neff_drift": 3.909110936906046e-05,
+    "effective_area_um2_relative_error": 3.4681174113051187e-16,
+    "eigenpair_residual": 2.4111223449158864e-13,
+    "guided_probability_relative_error": 5.027340218873641e-16,
+    "mesh_neff_drift": 0.00020700750583579897,
+    "n_eff_absolute_error": 0.0,
+    "order_spot_neff_drift": 0.00043794412492026424,
+    "overlap_amplitude_relative_error": 2.3625132515221135e-16,
+    "power_error": 4.440892098500626e-16,
+    "principal_Ex_absolute_overlap": 1.0,
+    "principal_Ex_phase_aligned_relative_error": 3.622181580126304e-15,
+    "principal_Ey_absolute_overlap": 1.0,
+    "principal_Ey_phase_aligned_relative_error": 5.3832644405696756e-14,
+    "principal_Ez_absolute_overlap": 1.0,
+    "principal_Ez_phase_aligned_relative_error": 1.1651406502637246e-14,
+    "principal_Hx_absolute_overlap": 0.9999999999999994,
+    "principal_Hx_phase_aligned_relative_error": 2.327703594220318e-13,
+    "principal_Hy_absolute_overlap": 0.9999999999999999,
+    "principal_Hy_phase_aligned_relative_error": 1.3915994098771714e-14,
+    "principal_Hz_absolute_overlap": 1.0,
+    "principal_Hz_phase_aligned_relative_error": 1.2324984456010267e-14,
+    "principal_shared_phase_rotation_rad": 2.9973311791711773e-33,
+    "probability_closure_error": 0.0,
+    "tracked_overlap": 0.9849167982351043
+  },
+  "profile": "production",
+  "schema_version": 1,
+  "status": "accepted",
+  "windows_reference": {
+    "fields": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch01/triangular/1d_fields.npz",
+    "fields_sha256": "75a1d5ea72f67b1371af98d78d2f5570f0cb4ca037ea687d503173c2785455b8",
+    "result": "notes/07_photon_modes_waveguides_and_loss/assets/experiments/ch01/triangular/1d_results.json",
+    "result_sha256": "f0b9f0f6b6b54a87dfff1002929cbad1bfeaac48e6140421852ef7b0c11e2c01"
+  }
+}

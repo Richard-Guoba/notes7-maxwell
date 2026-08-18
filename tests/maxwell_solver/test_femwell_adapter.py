@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -83,6 +84,40 @@ def test_materialization_uses_case_values_without_mutating_frozen_baseline():
     assert baseline.read_bytes() == before
 
 
+def test_materialization_hashes_and_parses_one_baseline_byte_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from experiments.maxwell_solver.backends import femwell_2d
+
+    case = load_case(PROJECT_ROOT / "cases" / "1b_slab_fem.json")
+    source = femwell_2d.baseline_for_case(case.case_id)
+    baseline = tmp_path / "baseline_parameters.json"
+    original = source.read_bytes()
+    baseline.write_bytes(original)
+    forged = json.loads(original.decode("utf-8"))
+    forged["experiment_id"] = "FORGED_AFTER_HASH"
+    forged_bytes = (json.dumps(forged, indent=2) + "\n").encode("utf-8")
+    monkeypatch.setitem(femwell_2d._BASELINES, case.case_id, baseline)
+    real_read_bytes = Path.read_bytes
+    swapped = False
+
+    def swap_after_first_read(path: Path) -> bytes:
+        nonlocal swapped
+        data = real_read_bytes(path)
+        if path == baseline and not swapped:
+            swapped = True
+            baseline.write_bytes(forged_bytes)
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", swap_after_first_read)
+
+    materialized = femwell_2d.materialize_parameters(case)
+
+    assert swapped
+    assert materialized["experiment_id"] == "1B"
+    assert baseline.read_bytes() == forged_bytes
+
+
 def test_adapter_never_writes_windows_or_local_reference_tree(tmp_path):
     from experiments.maxwell_solver.backends.femwell_2d import solve
 
@@ -117,6 +152,68 @@ def test_adapter_publishes_portable_transient_driver_provenance(tmp_path):
         "test",
     ]
     assert not any(part.startswith("/") for part in command)
+
+
+def test_adapter_native_temporary_workspace_is_outside_frozen_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from experiments.maxwell_solver.backends import femwell_2d
+
+    case = load_case(PROJECT_ROOT / "cases" / "1b_slab_fem.json")
+    output = tmp_path / "driver-output"
+    output.mkdir()
+    real_driver = femwell_2d.driver_for_case(case.case_id)
+    observed: list[Path] = []
+
+    def run(parameter_path, driver_output, *, profile):
+        observed.extend((Path(parameter_path), Path(driver_output)))
+        return real_driver.run(parameter_path, driver_output, profile=profile)
+
+    monkeypatch.setattr(
+        femwell_2d,
+        "driver_for_case",
+        lambda _case_id: SimpleNamespace(__name__=real_driver.__name__, run=run),
+    )
+
+    result = femwell_2d.solve(case, output, profile="test")
+
+    assert result.metadata["compatibility_staging"].startswith("external native")
+    assert observed
+    assert all(not path.resolve().is_relative_to(NOTES_ROOT) for path in observed)
+
+
+def test_adapter_workspace_remains_bound_when_staging_directory_is_swapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from experiments.maxwell_solver.backends import femwell_2d
+
+    case = load_case(PROJECT_ROOT / "cases" / "1b_slab_fem.json")
+    output = tmp_path / "driver-output"
+    output.mkdir()
+    preserved = tmp_path / "preserved-driver-output"
+    real_driver = femwell_2d.driver_for_case(case.case_id)
+    swapped = False
+
+    def run(parameter_path, driver_output, *, profile):
+        nonlocal swapped
+        output.rename(preserved)
+        output.mkdir()
+        swapped = True
+        return real_driver.run(parameter_path, driver_output, profile=profile)
+
+    monkeypatch.setattr(
+        femwell_2d,
+        "driver_for_case",
+        lambda _case_id: SimpleNamespace(__name__=real_driver.__name__, run=run),
+    )
+
+    result = femwell_2d.solve(case, output, profile="test")
+
+    assert swapped
+    assert tuple(output.iterdir()) == ()
+    assert {path.name for path in preserved.iterdir()} == set(
+        result.metadata["artifact_names"]
+    )
 
 
 @pytest.mark.parametrize(

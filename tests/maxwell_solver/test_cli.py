@@ -21,10 +21,20 @@ def valid_case() -> dict:
         },
         "wavelength": {"vacuum": {"value": 1.55, "unit": "um"}},
         "boundary_conditions": {"radial": "decay_at_infinity"},
-        "source": {},
-        "solver": {},
-        "outputs": {},
-        "acceptance": {},
+        "source": {
+            "polarization": {"value": "LP01", "unit": "label"},
+            "gaussian_width": {"value": 4.1, "unit": "um"},
+            "amplitude": {"real": 1.0, "imag": 0.0},
+        },
+        "solver": {"target_modes": 1},
+        "outputs": {"fields": True, "plots": True},
+        "acceptance": {
+            "root_residual": {"operator": "lt", "limit": 1e-12},
+            "normalization_error": {"operator": "lt", "limit": 1e-6},
+            "source_normalization_error": {"operator": "lt", "limit": 1e-6},
+            "probability_closure_error": {"operator": "lt", "limit": 1e-12},
+            "overlap_amplitude": {"operator": "ge", "limit": 0.9},
+        },
     }
 
 
@@ -69,6 +79,76 @@ def test_cli_reports_structured_input_error(
     assert error["error_type"] == "CaseValidationError"
     assert "unsupported analysis_type: fdtd" in error["message"]
     assert error["timestamp_utc"].endswith("+00:00")
+
+
+@pytest.mark.parametrize(
+    ("case_name", "path", "value", "message"),
+    [
+        (
+            "1b_slab_fem.json",
+            ("case_id",),
+            "renamed_slab",
+            "unsupported FEMWELL case_id",
+        ),
+        (
+            "1c_rectangular.json",
+            ("solver", "accepted_parameter_sha256"),
+            "0" * 64,
+            "accepted parameter hash mismatch",
+        ),
+        (
+            "2a_uniform_pair.json",
+            ("solver", "accepted_guide_parameter_sha256"),
+            "0" * 64,
+            "accepted 1C guide parameter hash mismatch",
+        ),
+        (
+            "3d_pec_cavity_te101.json",
+            ("geometry", "length_x", "value"),
+            31.0,
+            "materialized locked case",
+        ),
+        (
+            "3d_pec_cavity_te101.json",
+            ("case_id",),
+            "renamed_cavity",
+            "materialized locked case",
+        ),
+        (
+            "1b_slab_analytic.json",
+            ("solver", "root_tolerance", "value"),
+            0.0,
+            "root_tolerance.value must be positive",
+        ),
+        (
+            "1b_slab_analytic.json",
+            ("solver", "grid_spacing", "value"),
+            -0.1,
+            "grid_spacing.value must be positive",
+        ),
+    ],
+)
+def test_check_rejects_cases_the_selected_backend_cannot_execute(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case_name: str,
+    path: tuple[str, ...],
+    value: object,
+    message: str,
+) -> None:
+    project = Path(__file__).resolve().parents[2]
+    record = json.loads((project / "cases" / case_name).read_text(encoding="utf-8"))
+    target = record
+    for component in path[:-1]:
+        target = target[component]
+    target[path[-1]] = value
+    case_path = tmp_path / case_name
+    case_path.write_text(json.dumps(record), encoding="utf-8")
+
+    assert _cli().main(["check", str(case_path)]) == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["stage"] == "input-validation"
+    assert message in error["message"]
 
 
 def test_list_backends_json(

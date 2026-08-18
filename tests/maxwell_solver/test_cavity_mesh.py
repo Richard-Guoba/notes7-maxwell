@@ -15,7 +15,7 @@ from dolfinx import mesh as dmesh
 from mpi4py import MPI
 
 from experiments.maxwell_solver.backends.cavity_mesh import build_cavity_mesh
-from experiments.maxwell_solver.schema import load_case, validate_case
+from experiments.maxwell_solver.schema import CaseValidationError, load_case, validate_case
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -116,57 +116,69 @@ def test_mesh_levels_have_locked_cells_facets_and_actual_dofs(
         ) == expected[level]
 
 
-def _changed_case(cavity_case, change):
+def _changed_record(cavity_case, change):
     raw = deepcopy(cavity_case.materialized_record())
     change(raw)
-    return validate_case(raw)
+    return raw
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("change", "schema_message", "mesh_message"),
     [
         (
             lambda raw: raw["solver"].update(
                 {"target_mode": {"family": "TM", "indices": [1, 0, 1]}}
             ),
-            "TE101",
+            "solver.target_mode.family",
+            None,
         ),
         (
             lambda raw: raw["solver"].update(
                 {"target_mode": {"family": "TE", "indices": [1, 1, 0]}}
             ),
-            "TE101",
+            "solver.target_mode.indices",
+            None,
         ),
         (
             lambda raw: raw["geometry"]["length_x"].update({"unit": "GHz"}),
-            "length unit",
+            "geometry.length_x.unit",
+            None,
         ),
         (
             lambda raw: raw["geometry"]["length_x"].update({"value": 29.0}),
+            None,
             "locked dimensions",
         ),
         (
             lambda raw: raw["boundary_conditions"].update({"x_min": "pmc"}),
-            "PEC",
+            "boundary_conditions.x_min",
+            None,
         ),
         (
             lambda raw: raw["solver"].update({"element_family": "Lagrange"}),
-            "Nedelec",
+            "solver.element_family",
+            None,
         ),
         (
             lambda raw: raw["source"].update(
                 {"target_mode": {"family": "TM", "indices": [9, 9, 9]}}
             ),
-            "source.*TE101",
+            "source.target_mode.family",
+            None,
         ),
     ],
 )
 def test_locked_mesh_rejects_unsupported_case_variants(
-    cavity_case, change, message
+    cavity_case, change, schema_message, mesh_message
 ) -> None:
-    invalid_case = _changed_case(cavity_case, change)
+    raw = _changed_record(cavity_case, change)
+    if schema_message is not None:
+        with pytest.raises(CaseValidationError, match=schema_message):
+            validate_case(raw)
+        return
 
-    with pytest.raises(ValueError, match=message):
+    invalid_case = validate_case(raw)
+    with pytest.raises(ValueError, match=mesh_message):
         build_cavity_mesh(invalid_case, "coarse", MPI.COMM_SELF)
 
 

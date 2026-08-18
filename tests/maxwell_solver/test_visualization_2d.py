@@ -148,6 +148,67 @@ def test_source_projection_figure_contains_channel_values():
         plt.close(figure)
 
 
+def test_owned_renderer_remains_bound_during_output_root_swap(
+    tmp_path, monkeypatch
+):
+    from experiments.maxwell_solver.artifacts.path_safety import open_owned_directory
+    from experiments.maxwell_solver.visualization import owned_2d
+
+    output = tmp_path / "output"
+    output.mkdir()
+    preserved = tmp_path / "preserved-output"
+    replacement = output
+    real_figures = owned_2d._figures
+    swapped = False
+
+    def swapping_figures(result):
+        factories = dict(real_figures(result))
+        name = next(iter(factories))
+        real_factory = factories[name]
+
+        def swap_then_render():
+            nonlocal swapped
+            output.rename(preserved)
+            replacement.mkdir()
+            swapped = True
+            return real_factory()
+
+        factories[name] = swap_then_render
+        return factories
+
+    monkeypatch.setattr(owned_2d, "_figures", swapping_figures)
+    with open_owned_directory(
+        output, trusted_root=tmp_path, label="test render output"
+    ) as owned:
+        records = owned_2d.render_2d_owned(_synthetic_result(), owned)
+
+    assert swapped
+    assert tuple(replacement.iterdir()) == ()
+    assert {record.path.name for record in records} == {
+        path.name for path in preserved.iterdir()
+    }
+
+
+def test_convergence_figure_normalizes_mixed_scale_acceptance_metrics():
+    import matplotlib.pyplot as plt
+
+    from experiments.maxwell_solver.visualization.fields_2d import (
+        _convergence_figure,
+    )
+
+    result = _synthetic_result()
+    figure = _convergence_figure(result)
+    try:
+        axis = figure.axes[0]
+        heights = [patch.get_height() for patch in axis.patches]
+        np.testing.assert_allclose(heights, [0.2, 0.04, 0.8 / 0.99], rtol=1e-9)
+        assert axis.get_ylabel() == "observed / acceptance boundary"
+        assert len(axis.lines) == 1
+        np.testing.assert_allclose(axis.lines[0].get_ydata(), [1.0, 1.0])
+    finally:
+        plt.close(figure)
+
+
 def test_source_projection_rejects_missing_explicit_source_fields():
     from experiments.maxwell_solver.visualization.fields_2d import _source_figure
 

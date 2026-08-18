@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import BytesIO
 import json
 import math
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
 from ..model import BackendResult
-from .convergence import AcceptanceReport, evaluate_gates
+from .convergence import AcceptanceReport, evaluate_gates, merge_locked_limits
 from .regression import absolute_overlap
 
 
@@ -32,9 +33,12 @@ def _complex_component(value: Any) -> complex:
     return complex(value)
 
 
-def accepted_result_reference(path: Path) -> dict[str, Any]:
+def accepted_result_reference(source: Path | bytes) -> dict[str, Any]:
     """Extract cross-platform physical scalars from an accepted result JSON."""
-    record = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(source, bytes):
+        record = json.loads(source.decode("utf-8"))
+    else:
+        record = json.loads(Path(source).read_text(encoding="utf-8"))
     metrics: dict[str, float] = {}
     modes = record.get("modes", [])
     if modes:
@@ -76,10 +80,11 @@ def accepted_result_reference(path: Path) -> dict[str, Any]:
     }
 
 
-def load_complex_npz(path: Path) -> dict[str, np.ndarray]:
+def load_complex_npz(source: Path | bytes) -> dict[str, np.ndarray]:
     """Reconstruct every explicit ``*_real``/``*_imag`` array pair."""
     fields: dict[str, np.ndarray] = {}
-    with np.load(path, allow_pickle=False) as archive:
+    archive_source = BytesIO(source) if isinstance(source, bytes) else source
+    with np.load(archive_source, allow_pickle=False) as archive:
         for real_name in archive.files:
             if not real_name.endswith("_real"):
                 continue
@@ -91,7 +96,7 @@ def load_complex_npz(path: Path) -> dict[str, np.ndarray]:
                 archive[imaginary_name], dtype=float
             )
     if not fields:
-        raise ValueError(f"field archive contains no complex array pairs: {path}")
+        raise ValueError("field archive contains no complex array pairs")
     return fields
 
 
@@ -291,6 +296,8 @@ def compare_reference(
     limits["artifact_inventory_match"] = {"operator": "eq", "limit": 1.0}
 
     direct_gates = {
+        "mesh_neff_drift": {"operator": "lt", "limit": 1e-3},
+        "domain_neff_drift": {"operator": "lt", "limit": 1e-3},
         "power_error": {"operator": "lt", "limit": 1e-6},
         "eigenpair_residual": {"operator": "lt", "limit": 1e-8},
         "probability_closure_error": {"operator": "lt", "limit": 1e-3},
@@ -302,10 +309,12 @@ def compare_reference(
             "limit": 1e-3,
         },
     }
+    protected: dict[str, dict[str, float | str]] = {}
     for name, declaration in direct_gates.items():
         if name in linux_result.metrics:
             metrics[name] = float(linux_result.metrics[name])
-            limits[name] = declaration
+            protected[name] = declaration
+    policy_failures: list[str] = []
     for metadata_name in ("acceptance_limits", "driver_acceptance_limits"):
         declared_limits = linux_result.metadata.get(metadata_name, {})
         if not isinstance(declared_limits, Mapping):
@@ -313,5 +322,25 @@ def compare_reference(
         for name, declaration in declared_limits.items():
             if name in linux_result.metrics:
                 metrics[name] = float(linux_result.metrics[name])
-            limits[name] = dict(declaration)
-    return evaluate_gates(metrics, limits)
+            if name in protected:
+                merged, failures = merge_locked_limits(
+                    {name: protected[name]},
+                    {name: declaration},
+                    require_declarations=False,
+                )
+                protected[name] = merged[name]
+                policy_failures.extend(
+                    f"{metadata_name}.{failure}" for failure in failures
+                )
+            else:
+                limits[name] = dict(declaration)
+    limits.update(protected)
+    numerical = evaluate_gates(metrics, limits)
+    failures = tuple(policy_failures) + numerical.failures
+    return AcceptanceReport(
+        accepted=not failures,
+        decisions=numerical.decisions,
+        metrics=numerical.metrics,
+        limits=numerical.limits,
+        failures=failures,
+    )

@@ -18,16 +18,24 @@ Failed gates return nonzero, remain `computed-unaccepted`, and cannot replace
 accepted evidence. Reduced 2D profiles and the 3D cavity are kept under the
 smoke namespace. Plot regeneration verifies the source manifest and writes
 only PNG files to a new sibling/output directory. Solve and convergence
-artifacts use distinct workflow-bound fingerprints; convergence artifacts
-carry the actual backend-declared levels and gate comparisons. Plot outputs
-are rejected before creation when they are the source bundle, one of its
-descendants, or under `/mnt`. A rejected 3D convergence is retained as a
+artifacts use distinct workflow-bound fingerprints for analytic/2D cases;
+convergence artifacts carry the actual backend-declared levels and gate
+comparisons. The 3D smoke workflow remains deliberately workflow-neutral.
+Plot outputs are rejected before creation when they are the source bundle,
+one of its descendants, under `/mnt`, or inside the frozen Notes tree. A
+rejected 3D convergence is retained as a
 manifest-backed `computed-unaccepted` bundle through the same atomic
 no-replace directory boundary used by accepted publication.
 
 User and extension documentation is in `README.md` and
-`docs/adding-a-backend.md`. The standard MIT License names copyright holder
+`docs/operation-manual.md`; backend authors use `docs/adding-a-backend.md`.
+The standard MIT License names copyright holder
 Richard-Guoba.
+
+The qualified execution contract is Ubuntu 24.04 under WSL2 on an
+x86-64-v3-capable processor, with `/usr/bin/python3.12` used to bootstrap the
+2D virtual environment. No portability claim is made for a different Linux
+distribution, native Windows Python, macOS, or a pre-x86-64-v3 processor.
 
 ## Accepted evidence carried into the release
 
@@ -45,13 +53,13 @@ S-parameter, finite-device, optimization, or research-scale 3D claims.
 
 ## Verification commands
 
-The final release audit uses:
+The checked-in release runner contains the literal environment-correct file
+selections:
 
 ```bash
 git diff --check
-.environments/maxwell-2d/bin/python -m pytest -q \
-  <all tests/maxwell_solver modules except the four import-time DOLFINx modules>
-.environments/maxwell-3d/bin/python -m pytest -q -m maxwell_3d
+bash scripts/verify_release.sh --2d
+bash scripts/verify_release.sh --3d
 bin/notes7-maxwell verify-environment
 bin/notes7-maxwell check cases/2a_uniform_pair.json
 bin/notes7-maxwell check cases/3d_pec_cavity_te101.json
@@ -61,10 +69,18 @@ git log --oneline --decorate
 
 The stale plan selector `requires_3d` was not introduced. The binding
 repository marker is `maxwell_3d`. The literal 2D `-m "not maxwell_3d"`
-command cannot collect import-time DOLFINx modules in the 2D environment, so
-explicit file selection is required for that interpreter. Exact final counts,
-wall times, source-manifest results, and commit identity are recorded in the
-Task 15 implementation report.
+command cannot collect the five marked 3D modules in the 2D environment, so
+the runner names every 2D module explicitly, runs `test_environment_3d.py`
+separately in the 3D interpreter, and then names all five `maxwell_3d`
+modules. It also runs `tests/test_import_notes7_snapshot.py`; historical
+duplicate-basename tests below frozen `docs/.../snapshots/` are immutable
+source evidence rather than live discovery targets. The final 2D release gate
+passed `334` tests plus `6` snapshot-tool tests before production
+qualification. After production, the four current 2D accepted fingerprints are
+`8f8f7e170f6f...f18da`, `984b13c25ad6...c6bc`,
+`fd9b76c13b6f...5e04`, and `e3ec92090200...7e58`; the accepted production
+summary is
+`assets/experiments/wsl_validation/_summaries/ab4438a507896d3a66e39be7f82dd2bb430f4de6024ba3eefc28dc4a1fd572be.json`.
 
 The Windows source manifest contains 349 entries. Both the WSL frozen copy
 and the manifest-declared `/mnt/d` source rehash with zero missing and zero
@@ -73,10 +89,11 @@ the end-to-end tests; every test passes a temporary output root.
 
 ## Runtime and risk notes
 
-The 2D workflows are practical for interactive use. The fine 3D serial solve
-was about 13–15 seconds on the qualification host, but the required two-rank
-fine MPI audit was about 770 seconds and dominates the full 3D suite. This is
-accepted equivalence evidence, not evidence that MPI is faster on this host.
+The 2D workflows are practical for interactive use. The retained fine 3D
+serial solve was 15.567 seconds on the qualification host, but the required
+two-rank fine MPI audit was 823.128 seconds and dominates the full 3D suite.
+This is accepted equivalence evidence, not evidence that MPI is faster on
+this host.
 
 The release depends on the committed environment locks and Linux/WSL runtime.
 It does not modify WSL memory, swap, `.wslconfig`, MPI/UCX settings, Windows
@@ -97,6 +114,7 @@ Draft pull request/release summary:
 > CLI for analytic, accepted FEMWELL 2D, and smoke-only DOLFINx 3D cases;
 > immutable fingerprinted artifacts and numerical gates; environment and
 > source audits; portable signed/complex field visualizations; extension and
-> user documentation; and the MIT License. The accepted 1A–2A regression
-> corpus remains unchanged, and the 3D claim is limited to the analytically
+> user documentation; and the MIT License. Frozen Windows references and all
+> historical evidence remain unchanged, while current Linux 1B–2A evidence is
+> newly source-bound; the 3D claim remains limited to the analytically
 > verifiable PEC TE101 smoke benchmark.

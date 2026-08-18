@@ -1,7 +1,7 @@
 {
   "attempt": "obsolete binding-build-label attempt",
   "command": [
-    "/home/guoba/anaconda3/bin/conda",
+    "external:conda",
     "create",
     "--yes",
     "--prefix",

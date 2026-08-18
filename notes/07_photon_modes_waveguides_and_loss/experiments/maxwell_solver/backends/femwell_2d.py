@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import hashlib
 import importlib
@@ -11,13 +11,13 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import tempfile
 from types import ModuleType
 from typing import Any, Mapping
 
 import numpy as np
 
 from ..model import BackendResult, CaseValidationError, MaxwellCase
+from ..artifacts.path_safety import OwnedDirectory, open_owned_directory
 
 
 BACKEND_NAME = "femwell-2d"
@@ -91,22 +91,18 @@ def baseline_for_case(case_id: str) -> Path:
         raise CaseValidationError(f"unsupported FEMWELL case_id: {case_id}") from error
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _verify_parameter_pins(case: MaxwellCase, baseline: Path) -> None:
+def _verify_parameter_pins(case: MaxwellCase, baseline_bytes: bytes) -> None:
     expected = case.solver.get("accepted_parameter_sha256")
     if not isinstance(expected, str) or len(expected) != 64:
         raise CaseValidationError("solver.accepted_parameter_sha256 is required")
-    observed = _sha256(baseline)
+    observed = hashlib.sha256(baseline_bytes).hexdigest()
     if observed != expected:
         raise CaseValidationError(
             f"accepted parameter hash mismatch: expected {expected}, observed {observed}"
         )
     if case.case_id == "2a_uniform_pair":
         guide_expected = case.solver.get("accepted_guide_parameter_sha256")
-        guide_observed = _sha256(_GUIDE_BASELINE)
+        guide_observed = hashlib.sha256(_GUIDE_BASELINE.read_bytes()).hexdigest()
         if guide_expected != guide_observed:
             raise CaseValidationError(
                 "accepted 1C guide parameter hash mismatch: "
@@ -158,8 +154,9 @@ def _overlay_section(
 def materialize_parameters(case: MaxwellCase) -> dict[str, Any]:
     """Overlay case values onto a verified deep copy of the frozen baseline."""
     baseline = baseline_for_case(case.case_id)
-    _verify_parameter_pins(case, baseline)
-    record = json.loads(baseline.read_text(encoding="utf-8"))
+    baseline_bytes = baseline.read_bytes()
+    _verify_parameter_pins(case, baseline_bytes)
+    record = json.loads(baseline_bytes.decode("utf-8"))
     for section_name, values in (
         ("geometry", case.geometry),
         ("materials", case.materials),
@@ -210,18 +207,24 @@ def _copy_driver_artifacts(source: Path, destination: Path) -> tuple[str, ...]:
     return tuple(entry.name for entry in entries)
 
 
-def _portable_output_path_within_notes(output_path: Path) -> Path:
-    """Linux-safe equivalent of the frozen Windows reparse-point guard."""
-    from experiments.common.paths import NOTES_ROOT as ACCEPTED_NOTES_ROOT
-    from experiments.common.paths import require_within_notes
-
+def _portable_native_output_path(output_path: Path, allowed_root: Path) -> Path:
+    """Constrain one frozen driver to its retained external native workspace."""
     raw_path = Path(output_path)
     if not raw_path.is_absolute():
         raw_path = Path.cwd() / raw_path
     raw_path = raw_path.absolute()
-    notes_root = ACCEPTED_NOTES_ROOT.resolve()
-    current = raw_path
-    while True:
+    raw_root = Path(allowed_root)
+    if not raw_root.is_absolute():
+        raw_root = Path.cwd() / raw_root
+    raw_root = raw_root.absolute()
+    native_root = raw_root.resolve(strict=True)
+    resolved = raw_path.resolve(strict=False)
+    if resolved != native_root and not resolved.is_relative_to(native_root):
+        raise ValueError(f"Output path escaped native adapter staging: {raw_path}")
+    relative = resolved.relative_to(native_root)
+    anchored = raw_root / relative
+    current = anchored
+    while current != raw_root:
         is_junction = getattr(current, "is_junction", lambda: False)()
         try:
             status = current.stat(follow_symlinks=False)
@@ -232,32 +235,33 @@ def _portable_output_path_within_notes(output_path: Path) -> Path:
         reparse_attribute = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
         if current.is_symlink() or is_junction or attributes & reparse_attribute:
             raise ValueError(f"Output path contains a reparse point: {current}")
-        if current == notes_root:
-            break
         parent = current.parent
         if parent == current:
-            break
+            raise ValueError(f"Output path escaped native adapter staging: {raw_path}")
         current = parent
-    resolved = require_within_notes(raw_path)
     if not resolved.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {resolved.parent}")
-    return resolved
+    return anchored
 
 
 @contextmanager
-def _linux_geometry_path_compatibility():
+def _linux_geometry_path_compatibility(allowed_root: Path):
     """Scope the Linux stat compatibility patch to one accepted driver call."""
-    from experiments.common import fem_geometry
+    from experiments.common import experiment_artifacts, fem_geometry
 
     if hasattr(os.stat(NOTES_ROOT), "st_file_attributes"):
         yield
         return
-    original = fem_geometry._output_path_within_notes
-    fem_geometry._output_path_within_notes = _portable_output_path_within_notes
+    original_geometry = fem_geometry._output_path_within_notes
+    original_artifacts = experiment_artifacts._validated_notes_path
+    validator = lambda path: _portable_native_output_path(path, allowed_root)
+    fem_geometry._output_path_within_notes = validator
+    experiment_artifacts._validated_notes_path = validator
     try:
         yield
     finally:
-        fem_geometry._output_path_within_notes = original
+        experiment_artifacts._validated_notes_path = original_artifacts
+        fem_geometry._output_path_within_notes = original_geometry
 
 
 def _complex_component(value: Any) -> complex:
@@ -434,13 +438,20 @@ def _publish_portable_driver_provenance(
         isinstance(part, str) for part in command
     ):
         raise RuntimeError("accepted driver command must be a list of strings")
-    replacements = {
-        str(parameter_path): "<adapter-staging>/materialized-parameters.json",
-        str(output): "<adapter-staging>/driver-output",
-    }
-    if not set(replacements).issubset(command):
+    parameter_aliases = {str(parameter_path), str(parameter_path.resolve(strict=True))}
+    output_aliases = {str(output), str(output.resolve(strict=True))}
+    if not any(part in parameter_aliases for part in command) or not any(
+        part in output_aliases for part in command
+    ):
         raise RuntimeError("accepted driver command omits transient adapter paths")
-    portable["command"] = [replacements.get(part, part) for part in command]
+    portable["command"] = [
+        "<adapter-staging>/materialized-parameters.json"
+        if part in parameter_aliases
+        else "<adapter-staging>/driver-output"
+        if part in output_aliases
+        else part
+        for part in command
+    ]
 
     artifacts = portable.get("artifacts")
     if not isinstance(artifacts, Mapping):
@@ -461,7 +472,7 @@ def _publish_portable_driver_provenance(
 
 def solve(
     case: MaxwellCase,
-    staging_dir: Path,
+    staging_dir: Path | OwnedDirectory,
     *,
     profile: str | None = None,
 ) -> BackendResult:
@@ -473,7 +484,6 @@ def solve(
         raise CaseValidationError(
             f"FEMWELL backend does not support {case.analysis_type}"
         )
-    staging = _validated_external_staging(staging_dir)
     selected_profile = profile or str(case.solver.get("profile", "production"))
     if selected_profile not in {"test", "production"}:
         raise CaseValidationError("profile must be 'test' or 'production'")
@@ -481,43 +491,55 @@ def solve(
     driver = driver_for_case(case.case_id)
     expected_experiment = _EXPECTED_EXPERIMENTS[case.case_id]
 
-    with tempfile.TemporaryDirectory(
-        dir=NOTES_ROOT, prefix=".maxwell-adapter-"
-    ) as internal_name:
-        internal = Path(internal_name)
-        parameter_path = internal / "materialized-parameters.json"
-        output = internal / "driver-output"
-        output.mkdir()
-        parameter_path.write_text(
-            json.dumps(record, indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-        with _linux_geometry_path_compatibility():
-            result = driver.run(parameter_path, output, profile=selected_profile)
-        result = _publish_portable_driver_provenance(
-            result, parameter_path=parameter_path, output=output
-        )
-        if result.get("experiment_id") != expected_experiment:
-            raise RuntimeError(
-                f"driver returned experiment_id={result.get('experiment_id')}, "
-                f"expected {expected_experiment}"
+    with ExitStack() as stack:
+        if isinstance(staging_dir, OwnedDirectory):
+            external = staging_dir
+        else:
+            requested_staging = _validated_external_staging(staging_dir)
+            external = stack.enter_context(
+                open_owned_directory(
+                    requested_staging,
+                    trusted_root=requested_staging.parent,
+                    label="external FEM adapter staging",
+                )
             )
-        expected_status = "test" if selected_profile == "test" else "accepted"
-        if result.get("status") != expected_status:
-            raise RuntimeError(
-                f"driver returned status={result.get('status')}, "
-                f"expected {expected_status}"
+        staging = external.kernel_path
+        if external.names():
+            raise ValueError(f"staging_dir must be empty: {external.path}")
+        with external.temporary(prefix="native-adapter-") as internal_owned:
+            internal = internal_owned.kernel_path
+            parameter_path = internal / "materialized-parameters.json"
+            output = internal / "driver-output"
+            output.mkdir()
+            parameter_path.write_text(
+                json.dumps(record, indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
             )
-        declared_names = set(result.get("artifacts", {}).values())
-        actual_names = {path.name for path in output.iterdir()}
-        if declared_names != actual_names:
-            raise RuntimeError(
-                "accepted driver artifact inventory mismatch: "
-                f"declared={sorted(declared_names)}, actual={sorted(actual_names)}"
-            )
-        artifact_names = _copy_driver_artifacts(output, staging)
-
-    arrays = _load_arrays(staging)
+            with _linux_geometry_path_compatibility(internal):
+                result = driver.run(parameter_path, output, profile=selected_profile)
+                result = _publish_portable_driver_provenance(
+                    result, parameter_path=parameter_path, output=output
+                )
+            if result.get("experiment_id") != expected_experiment:
+                raise RuntimeError(
+                    f"driver returned experiment_id={result.get('experiment_id')}, "
+                    f"expected {expected_experiment}"
+                )
+            expected_status = "test" if selected_profile == "test" else "accepted"
+            if result.get("status") != expected_status:
+                raise RuntimeError(
+                    f"driver returned status={result.get('status')}, "
+                    f"expected {expected_status}"
+                )
+            declared_names = set(result.get("artifacts", {}).values())
+            actual_names = {path.name for path in output.iterdir()}
+            if declared_names != actual_names:
+                raise RuntimeError(
+                    "accepted driver artifact inventory mismatch: "
+                    f"declared={sorted(declared_names)}, actual={sorted(actual_names)}"
+                )
+            artifact_names = _copy_driver_artifacts(output, staging)
+        arrays = _load_arrays(staging)
     metrics = _translate_metrics(result)
     return BackendResult(
         case_id=case.case_id,
@@ -539,7 +561,7 @@ def solve(
             "acceptance_limits": dict(case.acceptance),
             "driver_acceptance_limits": _driver_acceptance_limits(result),
             "compatibility_staging": (
-                "frozen drivers run in a transient directory under Notes 7; "
+                "external native transient workspace constrains frozen drivers; "
                 "only validated flat artifacts are copied to external staging"
             ),
         },

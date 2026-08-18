@@ -201,6 +201,36 @@ def test_case_and_driver_numerical_limits_are_included():
     assert report.metrics["order_spot_neff_drift"] == 3e-4
 
 
+@pytest.mark.parametrize("gate", ["mesh_neff_drift", "domain_neff_drift"])
+def test_canonical_drift_limits_cannot_be_weakened_by_driver_metadata(
+    gate: str,
+) -> None:
+    from experiments.maxwell_solver.validation.regression_2d import compare_reference
+
+    linux = BackendResult(
+        case_id="locked-drift-gate",
+        analysis_type="waveguide_mode_2d",
+        backend_name="femwell-2d",
+        metrics={gate: 5e-3},
+        arrays={},
+        metadata={
+            "artifact_names": [],
+            "driver_acceptance_limits": {
+                gate: {"operator": "lt", "limit": 1e-2}
+            },
+        },
+    )
+
+    report = compare_reference(linux, {"metrics": {}, "artifact_names": []}, {})
+
+    assert not report.accepted
+    assert report.limits[gate] == {"operator": "lt", "limit": 1e-3}
+    assert any(
+        f"driver_acceptance_limits.{gate}" in failure and "weaker" in failure
+        for failure in report.failures
+    )
+
+
 def test_accepted_reference_helpers_extract_physics_and_complex_fields():
     from experiments.maxwell_solver.validation.regression_2d import (
         accepted_result_reference,

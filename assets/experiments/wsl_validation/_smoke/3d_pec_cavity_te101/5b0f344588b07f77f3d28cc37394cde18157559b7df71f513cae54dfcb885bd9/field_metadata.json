@@ -1,0 +1,59 @@
+{
+  "arrays": {
+    "E_imag": {
+      "physical_meaning": "imaginary Cartesian electric-field components",
+      "units": "normalized B-energy amplitude"
+    },
+    "E_magnitude": {
+      "physical_meaning": "Euclidean magnitude of the complex electric-field vector",
+      "units": "normalized B-energy amplitude"
+    },
+    "E_phase": {
+      "physical_meaning": "component-wise complex electric-field phase",
+      "units": "rad"
+    },
+    "E_real": {
+      "physical_meaning": "real Cartesian electric-field components",
+      "units": "normalized B-energy amplitude"
+    }
+  },
+  "container_units": "mixed",
+  "isosurface": {
+    "dominant_cell_fraction": 0.9999359508102222,
+    "level": 459.8633473418307,
+    "raw_cell_count": 15613,
+    "raw_connected_components": 2,
+    "rendered_cell_count": 15612,
+    "rendered_connected_components": 1
+  },
+  "phase_mask": "component amplitude below 5% of maximum is hidden",
+  "plotting_only_continuous_grid": {
+    "cell_count": 122222,
+    "connected_components": 1,
+    "method": "1e-15 m coordinate-key merge with deterministic arithmetic averaging of DG1 values",
+    "not_solver_data": true,
+    "point_count": 23279,
+    "signed_component_ranges": {
+      "x": [
+        -27.01305395489546,
+        25.14438044380953
+      ],
+      "y": [
+        -1.7254663745711045,
+        836.9247432851281
+      ],
+      "z": [
+        -93.60975165288531,
+        79.15996685267646
+      ]
+    },
+    "te101_absolute_correlation": 0.999773508811024
+  },
+  "portable_dg1_grid": {
+    "cell_count": 122222,
+    "minimum_signed_tetra_volume_m3": 1.0766572198259789e-11,
+    "point_count": 488888,
+    "representation": "fully cell-duplicated vector DG1 tetrahedral mesh"
+  },
+  "schema_version": 1
+}

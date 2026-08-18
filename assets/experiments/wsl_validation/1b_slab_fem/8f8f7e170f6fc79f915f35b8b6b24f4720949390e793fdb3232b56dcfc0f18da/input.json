@@ -1,0 +1,78 @@
+{
+  "acceptance": {
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    }
+  },
+  "analysis_type": "waveguide_mode_2d",
+  "boundary_conditions": {
+    "transverse": "decay_at_infinity"
+  },
+  "case_id": "1b_slab_fem",
+  "geometry": {
+    "half_width": {
+      "unit": "um",
+      "value": 0.25
+    },
+    "kind": "symmetric_slab"
+  },
+  "materials": {
+    "cladding_index": {
+      "unit": "1",
+      "value": 1.44
+    },
+    "core_index": {
+      "unit": "1",
+      "value": 2.0
+    }
+  },
+  "outputs": {
+    "fields": true,
+    "mesh": false,
+    "plots": true
+  },
+  "schema_version": 1,
+  "solver": {
+    "accepted_parameter_sha256": "5bf0cfbbdc4ed5ff57c221ce8cbf7c687df5ec72a050d9b21d42954075828a7a",
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 2
+  },
+  "source": {
+    "gaussian_width": {
+      "unit": "um",
+      "value": 0.4
+    },
+    "lateral_offset": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "polarization": {
+      "unit": "label",
+      "value": "TE"
+    },
+    "relative_phase": {
+      "unit": "rad",
+      "value": 0.0
+    }
+  },
+  "wavelength": {
+    "vacuum_wavelength": {
+      "unit": "um",
+      "value": 1.55
+    }
+  }
+}

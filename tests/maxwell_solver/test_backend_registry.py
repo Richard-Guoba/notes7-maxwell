@@ -1,39 +1,25 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
-from experiments.maxwell_solver.schema import validate_case
+from experiments.maxwell_solver.model import CaseValidationError
+from experiments.maxwell_solver.schema import load_case, validate_case
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def case_for(analysis_type: str):
-    geometry_kind = {
-        "analytic_mode": "circular_step_index",
-        "waveguide_mode_2d": "rectangular",
-        "coupled_waveguide_mode_2d": "uniform_pair",
-        "cavity_eigenmode_3d": "rectangular_cavity",
+    case_name = {
+        "analytic_mode": "1a_circular_analytic.json",
+        "waveguide_mode_2d": "1c_rectangular.json",
+        "coupled_waveguide_mode_2d": "2a_uniform_pair.json",
+        "cavity_eigenmode_3d": "3d_pec_cavity_te101.json",
     }[analysis_type]
-    return validate_case(
-        {
-            "schema_version": 1,
-            "case_id": "backend_case",
-            "analysis_type": analysis_type,
-            "geometry": {
-                "kind": geometry_kind,
-                "width": {"value": 1.0, "unit": "um"},
-            },
-            "materials": {
-                "refractive_index": {"value": 1.5, "unit": "1"}
-            },
-            "wavelength": {"vacuum": {"value": 1.55, "unit": "um"}},
-            "boundary_conditions": {"outer": "pec"},
-            "source": {},
-            "solver": {},
-            "outputs": {},
-            "acceptance": {},
-        }
-    )
+    return load_case(PROJECT_ROOT / "cases" / case_name)
 
 
 def _registry():
@@ -61,8 +47,8 @@ def test_explicit_incompatible_backend_is_rejected() -> None:
     record = case_for("analytic_mode").materialized_record()
     record["solver"]["backend"] = "dolfinx-3d"
 
-    with pytest.raises(ValueError, match="does not support analytic_mode"):
-        _registry().backend_for(validate_case(record))
+    with pytest.raises(CaseValidationError, match="solver.backend"):
+        validate_case(record)
 
 
 def test_backend_listing_has_stable_capabilities() -> None:
@@ -74,4 +60,3 @@ def test_backend_listing_has_stable_capabilities() -> None:
         ("dolfinx-3d", "maxwell-3d"),
     ]
     assert specs[-1].research_capable is False
-

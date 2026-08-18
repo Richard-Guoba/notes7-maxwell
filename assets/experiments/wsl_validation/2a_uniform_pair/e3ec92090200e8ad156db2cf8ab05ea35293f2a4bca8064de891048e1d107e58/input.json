@@ -1,0 +1,132 @@
+{
+  "acceptance": {
+    "domain_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "eigenpair_residual": {
+      "limit": 1e-08,
+      "operator": "lt"
+    },
+    "full_global_vs_reduced_discrepancy": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "localized_gram_deviation": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "mesh_neff_drift": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "power_error": {
+      "limit": 1e-06,
+      "operator": "lt"
+    },
+    "probability_closure_error": {
+      "limit": 0.001,
+      "operator": "lt"
+    },
+    "tracked_overlap": {
+      "limit": 0.8,
+      "operator": "ge"
+    },
+    "two_state_basis_residual": {
+      "limit": 0.001,
+      "operator": "lt"
+    }
+  },
+  "analysis_type": "coupled_waveguide_mode_2d",
+  "boundary_conditions": {
+    "longitudinal": "coupled_modal_ansatz",
+    "outer": "finite_cladding_dirichlet"
+  },
+  "case_id": "2a_uniform_pair",
+  "geometry": {
+    "edge_gap": {
+      "unit": "um",
+      "value": 0.3
+    },
+    "guide_a_experiment": {
+      "unit": "experiment-id",
+      "value": "1C"
+    },
+    "guide_b_experiment": {
+      "unit": "experiment-id",
+      "value": "1C"
+    },
+    "height_mismatch": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "kind": "uniform_rectangular_pair",
+    "lateral_offset": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "vertical_offset": {
+      "unit": "um",
+      "value": 0.0
+    },
+    "width_mismatch": {
+      "unit": "um",
+      "value": 0.0
+    }
+  },
+  "materials": {
+    "guide_a_material_model": {
+      "unit": "label",
+      "value": "SiN/SiO2"
+    },
+    "guide_b_material_model": {
+      "unit": "label",
+      "value": "SiN/SiO2"
+    },
+    "index_mismatch": {
+      "unit": "1",
+      "value": 0.0
+    }
+  },
+  "outputs": {
+    "fields": true,
+    "mesh": true,
+    "plots": true
+  },
+  "schema_version": 1,
+  "solver": {
+    "accepted_guide_parameter_sha256": "3e2fc8483d7919fb7cb9617e743b3f55fc6d0b9f656d5416db68cf842ce2dc10",
+    "accepted_parameter_sha256": "553ac3f3edd16a5521bd444b361cca6ceed46878184f5bc730e010e437a48cff",
+    "backend": "femwell-2d",
+    "profile": "production",
+    "target_modes": 8
+  },
+  "source": {
+    "excited_guide": {
+      "unit": "label",
+      "value": "A"
+    },
+    "guide_a_amplitude": {
+      "imag": 0.0,
+      "real": 1.0
+    },
+    "guide_b_amplitude": {
+      "imag": 0.0,
+      "real": 0.0
+    },
+    "polarization": {
+      "unit": "label",
+      "value": "quasi-TE"
+    },
+    "relative_phase": {
+      "unit": "rad",
+      "value": 0.0
+    }
+  },
+  "wavelength": {
+    "vacuum_wavelength": {
+      "unit": "um",
+      "value": 1.55
+    }
+  }
+}

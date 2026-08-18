@@ -124,5 +124,5 @@ def test_backend_rejects_an_unknown_analytic_geometry():
         "radius": {"value": 4.1, "unit": "um"},
     }
 
-    with pytest.raises(CaseValidationError, match="analytic geometry"):
+    with pytest.raises(CaseValidationError, match="backend semantics"):
         solve(validate_case(record))

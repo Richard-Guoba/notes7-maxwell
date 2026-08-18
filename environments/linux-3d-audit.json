@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "status": "accepted",
-  "verified_at": "2026-08-17T17:06:13.582066+00:00",
+  "verified_at": "2026-08-18T12:43:44.776694+00:00",
   "python": {
-    "executable": "/home/guoba/projects/summer-research/.environments/maxwell-3d/bin/python3.12",
+    "executable": "environment:bin/python3.12",
     "version": "3.12.13",
     "version_info": [
       3,
       12,
       13
     ],
-    "prefix": "/home/guoba/projects/summer-research/.environments/maxwell-3d"
+    "prefix": "environment:maxwell-3d"
   },
   "platform": {
     "system": "Linux",
@@ -46,17 +46,17 @@
     ]
   },
   "module_paths": {
-    "dolfinx": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/dolfinx/__init__.py",
-    "petsc4py": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/petsc4py/__init__.py",
-    "slepc4py": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/slepc4py/__init__.py",
-    "mpi4py": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/mpi4py/__init__.py",
-    "gmsh": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/gmsh.py",
-    "meshio": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/meshio/__init__.py",
-    "numpy": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/numpy/__init__.py",
-    "scipy": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/scipy/__init__.py",
-    "pyvista": "/home/guoba/projects/summer-research/.environments/maxwell-3d/lib/python3.12/site-packages/pyvista/__init__.py"
+    "dolfinx": "environment:lib/python3.12/site-packages/dolfinx/__init__.py",
+    "petsc4py": "environment:lib/python3.12/site-packages/petsc4py/__init__.py",
+    "slepc4py": "environment:lib/python3.12/site-packages/slepc4py/__init__.py",
+    "mpi4py": "environment:lib/python3.12/site-packages/mpi4py/__init__.py",
+    "gmsh": "environment:lib/python3.12/site-packages/gmsh.py",
+    "meshio": "environment:lib/python3.12/site-packages/meshio/__init__.py",
+    "numpy": "environment:lib/python3.12/site-packages/numpy/__init__.py",
+    "scipy": "environment:lib/python3.12/site-packages/scipy/__init__.py",
+    "pyvista": "environment:lib/python3.12/site-packages/pyvista/__init__.py"
   },
-  "project_provenance": "/home/guoba/projects/summer-research/.worktrees/maxwell-solver/notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
+  "project_provenance": "project:notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/__init__.py",
   "packages": [
     {
       "base_url": "https://conda.anaconda.org/conda-forge",
@@ -3909,6 +3909,14 @@
     "rows": 9,
     "columns": 9
   },
+  "explicit_lock": {
+    "status": "matched",
+    "lock": "environments/maxwell-3d-explicit.lock.txt",
+    "lock_sha256": "67d889e805ad457655524c19cd57e8dc57f6275e3a8d6df560ccc075c9839b80",
+    "lock_inventory_sha256": "443909dedb26274e6c42a977586a7e0c1989537db2163550900ae8798cba96db",
+    "inventory_sha256": "443909dedb26274e6c42a977586a7e0c1989537db2163550900ae8798cba96db",
+    "package_count": 372
+  },
   "command_history": {
     "bootstrap": [
       "bash",
@@ -3916,19 +3924,37 @@
       "--refresh-lock"
     ],
     "verification": [
-      "/home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-3d/bin/python",
+      "environment:bin/python",
       "scripts/verify_maxwell_3d.py",
       "--output",
       "environments/linux-3d-audit.json"
     ],
     "mpi_probe": [
-      "/home/guoba/projects/summer-research/.environments/maxwell-3d/bin/mpiexec",
+      "environment:bin/mpiexec",
       "-n",
       "2",
-      "/home/guoba/projects/summer-research/.environments/maxwell-3d/bin/python3.12",
+      "environment:bin/python",
       "scripts/verify_maxwell_3d.py",
       "--mpi-probe"
     ],
-    "conda_executable": "/home/guoba/anaconda3/bin/conda"
+    "conda_executable": "external:conda"
+  },
+  "two_rank_probe": {
+    "gathered_ranks": [
+      0,
+      1
+    ],
+    "petsc_version": [
+      3,
+      25,
+      4
+    ],
+    "scalar_type": "complex128",
+    "size": 2,
+    "slepc_version": [
+      3,
+      25,
+      1
+    ]
   }
 }

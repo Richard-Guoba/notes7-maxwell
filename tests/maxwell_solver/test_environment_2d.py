@@ -18,6 +18,77 @@ DECLARATIONS = PROJECT_ROOT / "environments" / "requirements-linux-2d.in"
 SYSTEM_PACKAGES = PROJECT_ROOT / "environments" / "system-packages-linux-2d.txt"
 
 
+def test_audit_writer_does_not_follow_a_planted_predictable_temp_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import verify_maxwell_2d
+
+    output = tmp_path / "audit.json"
+    victim = tmp_path / "victim.json"
+    victim.write_text("preserve victim\n", encoding="utf-8")
+    output.with_suffix(".json.tmp").symlink_to(victim)
+    report = {
+        "schema_version": 1,
+        "status": "accepted",
+        "smoke": {"triangle_count": 1, "effective_index": 1.5},
+    }
+    monkeypatch.setattr(verify_maxwell_2d, "verify_environment", lambda: report)
+
+    assert verify_maxwell_2d.main(["--output", str(output)]) == 0
+    assert victim.read_text(encoding="utf-8") == "preserve victim\n"
+    assert not output.is_symlink()
+    assert json.loads(output.read_text(encoding="utf-8")) == report
+
+
+def test_audit_writer_never_creates_parents_through_an_ancestor_symlink(
+    tmp_path: Path,
+) -> None:
+    from scripts import verify_maxwell_2d
+
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(victim, target_is_directory=True)
+    output = linked / "new-parent" / "audit.json"
+
+    with pytest.raises(ValueError, match="link"):
+        verify_maxwell_2d._write_audit(
+            output,
+            {
+                "schema_version": 1,
+                "status": "accepted",
+                "smoke": {"triangle_count": 1, "effective_index": 1.5},
+            },
+        )
+
+    assert tuple(victim.iterdir()) == ()
+
+
+def test_audit_writer_rejects_frozen_notes_output_without_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import verify_maxwell_2d
+
+    frozen = tmp_path / "frozen-notes"
+    frozen.mkdir()
+    marker = frozen / "marker.txt"
+    marker.write_text("immutable\n", encoding="utf-8")
+    monkeypatch.setattr(verify_maxwell_2d, "NOTES_ROOT", frozen)
+
+    with pytest.raises(ValueError, match="frozen Notes"):
+        verify_maxwell_2d._write_audit(
+            frozen / "audit.json",
+            {
+                "schema_version": 1,
+                "status": "accepted",
+                "smoke": {"triangle_count": 1, "effective_index": 1.5},
+            },
+        )
+
+    assert tuple(path.name for path in frozen.iterdir()) == ("marker.txt",)
+    assert marker.read_text(encoding="utf-8") == "immutable\n"
+
+
 def test_direct_dependencies_are_exact_and_include_the_local_project():
     declarations = {
         line.strip()
@@ -76,7 +147,8 @@ def environment_audit(tmp_path_factory):
 def test_environment_uses_python_312_and_locked_femwell(environment_audit):
     assert environment_audit["status"] == "accepted"
     assert environment_audit["python"]["version_info"][:2] == [3, 12]
-    assert Path(environment_audit["python"]["executable"]) == ENVIRONMENT_PYTHON.absolute()
+    assert environment_audit["python"]["executable"] == "system:usr/bin/python3.12"
+    assert environment_audit["python"]["prefix"] == "environment:maxwell-2d"
     assert environment_audit["dependencies"]["femwell"] == "0.1.12"
 
 
@@ -92,15 +164,11 @@ def test_environment_runs_mesh_and_eigenmode_smokes(environment_audit):
 
 
 def test_direct_packages_resolve_only_inside_environment_or_project(environment_audit):
-    allowed_roots = {
-        ENVIRONMENT_ROOT.resolve(),
-        PROJECT_ROOT.resolve(),
-    }
     for package, raw_path in environment_audit["module_paths"].items():
-        package_path = Path(raw_path).resolve()
-        assert any(package_path.is_relative_to(root) for root in allowed_roots), (
-            f"{package} escaped the isolated environment: {package_path}"
+        assert raw_path.startswith(("environment:", "project:")), (
+            f"{package} has no portable isolated-environment role: {raw_path}"
         )
+        assert not raw_path.startswith(("/home/", "/tmp/", "/mnt/"))
 
 
 def test_visualization_package_imports_without_dolfinx_or_basix_in_2d_environment():

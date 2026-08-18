@@ -13,6 +13,9 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
+import secrets
+import stat
 import sys
 import tempfile
 
@@ -27,6 +30,13 @@ from experiments.environment.verify_environment import (  # noqa: E402
     DIRECT_IMPORTS,
     run_mesh_and_mode_smoke,
     verify_imports,
+)
+from experiments.maxwell_solver.artifacts.path_safety import (  # noqa: E402
+    _remove_owned_named_entry,
+    open_owned_directory,
+)
+from experiments.maxwell_solver.artifacts.records import (  # noqa: E402
+    _read_owned_file,
 )
 
 
@@ -64,6 +74,27 @@ def _assert_isolated(module_paths: dict[str, str]) -> None:
             )
 
 
+def _portable_role_path(path: str | Path) -> str:
+    resolved = Path(path).resolve(strict=True)
+    environment = Path(sys.prefix).resolve(strict=True)
+    project = PROJECT_ROOT.resolve(strict=True)
+    if resolved.is_relative_to(environment):
+        return f"environment:{resolved.relative_to(environment).as_posix()}"
+    if resolved.is_relative_to(project):
+        return f"project:{resolved.relative_to(project).as_posix()}"
+    if resolved == Path("/usr/bin/python3.12"):
+        return "system:usr/bin/python3.12"
+    raise RuntimeError(f"path has no portable release role: {resolved}")
+
+
+def _portable_configuration(text: str) -> str:
+    return re.sub(
+        r"(?<!:)(?:/home|/tmp|/mnt)/[^\s'\"]+",
+        "<build-path>",
+        text,
+    )
+
+
 def verify_environment() -> dict[str, object]:
     """Return a machine-readable audit, raising on any failed acceptance gate."""
     if sys.version_info[:2] != (3, 12):
@@ -77,6 +108,7 @@ def verify_environment() -> dict[str, object]:
     _assert_isolated(module_paths)
     with tempfile.TemporaryDirectory(prefix="notes7-maxwell-2d-") as temporary:
         smoke = run_mesh_and_mode_smoke(Path(temporary))
+    smoke["mesh_path"] = "temporary:smoke_mesh.msh"
     if smoke["triangle_count"] < 1:
         raise RuntimeError("Gmsh smoke produced no triangular cells")
     if not math.isfinite(smoke["effective_index"]):
@@ -88,7 +120,7 @@ def verify_environment() -> dict[str, object]:
         Path(sys.prefix) / ".runtime" / "usr" / "lib" / "x86_64-linux-gnu"
     )
     runtime_libraries = {
-        name: str((runtime_library_directory / name).resolve(strict=True))
+        name: _portable_role_path(runtime_library_directory / name)
         for name in ("libOpenGL.so.0", "libGLU.so.1")
     }
     return {
@@ -96,10 +128,10 @@ def verify_environment() -> dict[str, object]:
         "status": "accepted",
         "verified_at": datetime.now(timezone.utc).isoformat(),
         "python": {
-            "executable": str(Path(sys.executable).absolute()),
+            "executable": _portable_role_path(sys.executable),
             "version": platform.python_version(),
             "version_info": list(sys.version_info[:3]),
-            "prefix": str(Path(sys.prefix).resolve()),
+            "prefix": "environment:maxwell-2d",
         },
         "platform": {
             "system": platform.system(),
@@ -109,14 +141,24 @@ def verify_environment() -> dict[str, object]:
             "cpu_count": os.cpu_count(),
         },
         "dependencies": versions,
-        "module_paths": module_paths,
-        "blas_lapack": _numpy_configuration(),
+        "module_paths": {
+            name: _portable_role_path(path) for name, path in module_paths.items()
+        },
+        "blas_lapack": _portable_configuration(_numpy_configuration()),
         "runtime_libraries": runtime_libraries,
         "smoke": smoke,
         "command_history": {
-            "verification": [sys.executable, *sys.argv],
-            "working_directory": str(Path.cwd()),
-            "bootstrap_logs": [str(path) for path in bootstrap_logs],
+            "verification": [
+                "environment:bin/python",
+                "scripts/verify_maxwell_2d.py",
+                "--output",
+                "environments/linux-2d-audit.json",
+            ],
+            "working_directory": "project:.",
+            "bootstrap_logs": [
+                f"project:{path.relative_to(PROJECT_ROOT).as_posix()}"
+                for path in bootstrap_logs
+            ],
         },
     }
 
@@ -127,6 +169,49 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _write_audit(path: Path, report: dict[str, object]) -> None:
+    """Atomically replace one regular audit beneath a retained parent dirfd."""
+    output = Path(path).absolute()
+    resolved = output.resolve(strict=False)
+    notes = Path(NOTES_ROOT).resolve(strict=False)
+    if resolved == notes or notes in resolved.parents:
+        raise ValueError(
+            f"2D audit output must not be under frozen Notes tree: {output}"
+        )
+    encoded = (json.dumps(report, indent=2) + "\n").encode("utf-8")
+    with open_owned_directory(
+        output.parent,
+        trusted_root=output.parent.parent,
+        label="2D audit output parent",
+    ) as parent:
+        name = output.name
+        if parent.exists(name) and not stat.S_ISREG(parent.lstat(name).st_mode):
+            raise ValueError("2D audit output must be a regular file")
+        temporary_name = f".{name}.tmp-{secrets.token_hex(12)}"
+        parent.write_new_atomic(temporary_name, encoded)
+        temporary_identity = parent.lstat(temporary_name)
+        try:
+            if parent.exists(name) and not stat.S_ISREG(parent.lstat(name).st_mode):
+                raise ValueError("2D audit output must be a regular file")
+            os.replace(
+                temporary_name,
+                name,
+                src_dir_fd=parent.fd,
+                dst_dir_fd=parent.fd,
+            )
+            os.fsync(parent.fd)
+        except BaseException:
+            _remove_owned_named_entry(
+                parent.fd,
+                temporary_name,
+                temporary_identity,
+                directory=False,
+            )
+            raise
+        if _read_owned_file(parent, name) != encoded:
+            raise RuntimeError("2D audit changed during publication")
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
@@ -134,10 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         print(f"2D environment verification failed: {error}", file=sys.stderr)
         return 1
-    arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = arguments.output.with_suffix(arguments.output.suffix + ".tmp")
-    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(arguments.output)
+    _write_audit(arguments.output, report)
     print(arguments.output)
     print(
         "2D environment accepted: "

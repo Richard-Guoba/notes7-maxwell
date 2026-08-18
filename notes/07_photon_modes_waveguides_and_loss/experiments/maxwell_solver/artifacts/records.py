@@ -19,6 +19,10 @@ from .path_safety import OwnedDirectory
 _CAVITY_GENERATOR_ENTRYPOINTS = (
     "scripts/qualify_maxwell_3d.py",
 )
+_ANALYTIC_2D_GENERATOR_ENTRYPOINTS = (
+    "scripts/qualify_maxwell_2d.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_solver/cli.py",
+)
 _NOTES_ROOT = Path("notes/07_photon_modes_waveguides_and_loss")
 _LOCAL_PACKAGE = "experiments"
 
@@ -76,7 +80,8 @@ def _module_context(root: Path, source: Path) -> tuple[str, str] | None:
     package_root = root / _NOTES_ROOT / _LOCAL_PACKAGE
     if not source.is_relative_to(package_root):
         return None
-    relative = source.relative_to(root / _NOTES_ROOT).with_suffix("")
+    relative = source.relative_to(root / _NOTES_ROOT)
+    relative = relative.parent if source.name == "__init__.py" else relative.with_suffix("")
     module = ".".join(relative.parts)
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
     return module, package
@@ -93,8 +98,12 @@ def _relative_import(package: str, level: int, module: str | None) -> str:
     return ".".join(resolved)
 
 
-def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
-    """Discover the complete local import closure of the 3D qualifier."""
+def discover_local_generator_sources(
+    project_root: Path,
+    *,
+    entrypoints: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Mechanically discover the complete local Python import/source closure."""
     root = Path(project_root).resolve(strict=True)
     package_root = root / _NOTES_ROOT / _LOCAL_PACKAGE
     discovered: set[Path] = set()
@@ -118,7 +127,7 @@ def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
                 break
             current = current.parent
 
-    for relative in _CAVITY_GENERATOR_ENTRYPOINTS:
+    for relative in entrypoints:
         add(root / relative)
     while pending:
         source = pending.pop()
@@ -135,9 +144,27 @@ def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
                 targets.extend(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom):
                 if node.level:
-                    targets.append(_relative_import(package, node.level, node.module))
+                    base = _relative_import(package, node.level, node.module)
                 elif node.module:
-                    targets.append(node.module)
+                    base = node.module
+                else:
+                    continue
+                targets.append(base)
+                targets.extend(
+                    f"{base}.{alias.name}"
+                    for alias in node.names
+                    if alias.name != "*"
+                )
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and (
+                    node.value == _LOCAL_PACKAGE
+                    or node.value.startswith(f"{_LOCAL_PACKAGE}.")
+                )
+            ):
+                # Include literal dynamic-import tables such as FEM driver maps.
+                targets.append(node.value)
         for target in targets:
             imported = _local_module_source(root, target)
             if imported is not None:
@@ -145,6 +172,20 @@ def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
 
     return tuple(
         sorted(path.relative_to(root).as_posix() for path in discovered)
+    )
+
+
+def cavity_generator_sources(project_root: Path) -> tuple[str, ...]:
+    """Discover the complete local import closure of the 3D qualifier."""
+    return discover_local_generator_sources(
+        project_root, entrypoints=_CAVITY_GENERATOR_ENTRYPOINTS
+    )
+
+
+def analytic_2d_generator_sources(project_root: Path) -> tuple[str, ...]:
+    """Discover every local source boundary that can generate 2D evidence."""
+    return discover_local_generator_sources(
+        project_root, entrypoints=_ANALYTIC_2D_GENERATOR_ENTRYPOINTS
     )
 
 
@@ -319,6 +360,7 @@ def build_manifest(
     fingerprint: str,
     *,
     descriptions: Mapping[str, Mapping[str, str]],
+    generator_source_identity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Hash a flat run inventory and attach physical metadata."""
     artifacts: list[dict[str, Any]] = []
@@ -341,8 +383,13 @@ def build_manifest(
                 "case_fingerprint": fingerprint,
             }
         )
-    return {
+    manifest = {
         "schema_version": 1,
         "case_fingerprint": fingerprint,
         "artifacts": artifacts,
     }
+    if generator_source_identity is not None:
+        manifest["generator_source_identity"] = json_ready(
+            generator_source_identity
+        )
+    return manifest

@@ -1,0 +1,1069 @@
+{
+  "acceptance": [
+    {
+      "name": "mesh_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 4.379146193866923e-05
+    },
+    {
+      "name": "domain_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 2.358865684826128e-05
+    },
+    {
+      "name": "power_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-06,
+      "value": 4.440892098500626e-16
+    },
+    {
+      "name": "eigenpair_residual",
+      "operator": "<",
+      "passed": true,
+      "threshold": 1e-08,
+      "value": 2.3003926269908126e-13
+    },
+    {
+      "name": "tracked_overlap",
+      "operator": ">=",
+      "passed": true,
+      "threshold": 0.8,
+      "value": 0.9938062687575101
+    },
+    {
+      "name": "probability_closure_error",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 0.0
+    },
+    {
+      "name": "order_spot_neff_drift",
+      "operator": "<",
+      "passed": true,
+      "threshold": 0.001,
+      "value": 8.312615643624177e-05
+    }
+  ],
+  "artifacts": {
+    "1c_convergence.png": "1c_convergence.png",
+    "1c_fields.npz": "1c_fields.npz",
+    "1c_geometry.png": "1c_geometry.png",
+    "1c_intensity_poynting.png": "1c_intensity_poynting.png",
+    "1c_mesh.msh": "1c_mesh.msh",
+    "1c_mode_components.png": "1c_mode_components.png",
+    "1c_parameter_sweeps.png": "1c_parameter_sweeps.png",
+    "1c_photon_projection.png": "1c_photon_projection.png",
+    "1c_results.json": "1c_results.json"
+  },
+  "command": [
+    "python",
+    "run_1c.py",
+    "--parameters",
+    "<adapter-staging>/materialized-parameters.json",
+    "--output-dir",
+    "<adapter-staging>/driver-output",
+    "--profile",
+    "production"
+  ],
+  "convergence": [
+    {
+      "accepted_array_policy": "fine 0.75 at nominal domain 1.00",
+      "family": "mesh_scale",
+      "points": [
+        {
+          "algebraic_residual": 1.983935080956265e-14,
+          "domain_scale": 1.0,
+          "mesh_scale": 1.5,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.512724371643782
+          },
+          "order": 1,
+          "power_error": 1.1102230246251565e-16,
+          "solve_token": "mesh-0",
+          "triangle_count": 1700
+        },
+        {
+          "algebraic_residual": 4.248951815441571e-14,
+          "domain_scale": 1.0,
+          "mesh_scale": 1.0,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129159432854797
+          },
+          "order": 1,
+          "power_error": 0.0,
+          "solve_token": "mesh-1",
+          "triangle_count": 3614
+        },
+        {
+          "algebraic_residual": 8.387272697690592e-14,
+          "domain_scale": 1.0,
+          "mesh_scale": 0.75,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129597347474184
+          },
+          "order": 1,
+          "power_error": 0.0,
+          "solve_token": "mesh-2",
+          "triangle_count": 6672
+        }
+      ]
+    },
+    {
+      "enlargement_gate": 1.25,
+      "family": "domain_scale",
+      "points": [
+        {
+          "algebraic_residual": 8.155427002920703e-14,
+          "domain_scale": 0.8,
+          "mesh_scale": 0.75,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5128374941421978
+          },
+          "order": 1,
+          "power_error": 2.220446049250313e-16,
+          "solve_token": "domain-0",
+          "triangle_count": 5194
+        },
+        {
+          "algebraic_residual": 8.331120652113726e-14,
+          "domain_scale": 1.0,
+          "mesh_scale": 0.75,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129597347474175
+          },
+          "order": 1,
+          "power_error": 0.0,
+          "solve_token": "domain-1",
+          "triangle_count": 6672
+        },
+        {
+          "algebraic_residual": 8.721336896595865e-14,
+          "domain_scale": 1.25,
+          "mesh_scale": 0.75,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129833234042658
+          },
+          "order": 1,
+          "power_error": 2.220446049250313e-16,
+          "solve_token": "domain-2",
+          "triangle_count": 9764
+        }
+      ]
+    },
+    {
+      "family": "order",
+      "points": [
+        {
+          "algebraic_residual": 4.248951815441571e-14,
+          "domain_scale": 1.0,
+          "mesh_scale": 1.0,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129159432854797
+          },
+          "order": 1,
+          "power_error": 0.0,
+          "solve_token": "order-1-medium-nominal",
+          "triangle_count": 3614
+        },
+        {
+          "algebraic_residual": 2.3003926269908126e-13,
+          "domain_scale": 1.0,
+          "mesh_scale": 1.0,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.512999069441916
+          },
+          "order": 2,
+          "power_error": 0.0,
+          "solve_token": "order-2-medium-nominal",
+          "triangle_count": 3614
+        }
+      ],
+      "spot_check_policy": "order-2 medium/nominal"
+    }
+  ],
+  "experiment_id": "1C",
+  "generated_at_utc": "2026-08-18T13:16:15.368205+00:00",
+  "input_parameter_file_sha256": "7e4a0428313f37bc0090facd390da47beab6fe8e5d66886d41084400a18c701d",
+  "inputs": {
+    "accepted_domain_scale": 1.0,
+    "accepted_mesh_scale": 0.75,
+    "cladding_index": 1.44,
+    "core_index": 2.0,
+    "eigenvalue_search_center": 1.7,
+    "height_um": 0.3,
+    "mesh": {
+      "artifact": "1c_mesh.msh",
+      "bounds_um": [
+        -2.0,
+        -2.0,
+        2.0,
+        2.0
+      ],
+      "bulk_mesh_size_um": 0.045,
+      "cladding_resolution_um": 0.15000000000000002,
+      "core_interface_resolution_um": 0.0225,
+      "material_cells": {
+        "cladding": 5584,
+        "core": 1088
+      },
+      "resolution_policy": "shared single-core resolution uses the frozen corner/interface value conservatively",
+      "triangle_count": 6672
+    },
+    "mesh_order": 1,
+    "parameter_status": "implemented",
+    "profile": "production",
+    "requested_mode_count": 6,
+    "spectral_samples": 9,
+    "test_resolution_scale": null,
+    "units": {
+      "beta_per_um": "rad/um",
+      "effective_area": "um^2",
+      "electric_field": "V/m",
+      "electric_intensity": "(V/m)^2",
+      "geometry": "um",
+      "longitudinal_poynting": "W/um^2",
+      "magnetic_field": "A/m",
+      "power": "W",
+      "spectral_angular_frequency": "rad/s",
+      "wavelength": "um"
+    },
+    "vacuum_wavelength_um": 1.55,
+    "width_um": 0.66
+  },
+  "limitations": [
+    "The retained guided-mode basis does not represent every radiation or cladding channel.",
+    "Unrepresented source probability is not propagation attenuation or material loss.",
+    "The frozen baseline is nondispersive and lossless; material absorption is zero by construction.",
+    "A uniform cross-section eigenmode calculation does not determine reflection.",
+    "Test-profile output is reduced real-solver evidence and can never carry accepted production status."
+  ],
+  "modes": [
+    {
+      "algebraic_residual": 8.092344104996022e-14,
+      "beta_per_um": {
+        "imag": 0.0,
+        "real": 6.133036371431808
+      },
+      "classification": {
+        "bound": true,
+        "polarization": "TE",
+        "symmetry": null,
+        "te_fraction": 0.9919128126615336
+      },
+      "core_confinement": 0.4496360162535769,
+      "effective_area_um2": 1.134184118579018,
+      "longitudinal_poynting_w_per_um2": {
+        "maximum": 2.8547686925234688,
+        "mean": 2.6869949239355115,
+        "minimum": 2.5986005982964864
+      },
+      "mode_index": 0,
+      "n_eff": {
+        "imag": 0.0,
+        "real": 1.512959734747418
+      },
+      "phase_reference_integral": {
+        "imag": 0.0,
+        "real": 3.682035310967195
+      },
+      "phase_rotation": {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      "power_error": 2.220446049250313e-16,
+      "power_w": {
+        "imag": 0.0,
+        "real": 0.9999999999999998
+      },
+      "role": "principal_quasi_te"
+    },
+    {
+      "algebraic_residual": 7.419516882308019e-14,
+      "beta_per_um": {
+        "imag": 0.0,
+        "real": 5.976961439650812
+      },
+      "classification": {
+        "bound": true,
+        "polarization": "TM",
+        "symmetry": null,
+        "te_fraction": 0.006993146983200773
+      },
+      "core_confinement": 0.2244239312010369,
+      "effective_area_um2": 1.9688154735977923,
+      "longitudinal_poynting_w_per_um2": {
+        "maximum": 1.4366925107362958,
+        "mean": 1.3891892567176984,
+        "minimum": 1.3654254440678166
+      },
+      "mode_index": 1,
+      "n_eff": {
+        "imag": 0.0,
+        "real": 1.4744575845746206
+      },
+      "phase_reference_integral": {
+        "imag": 3.062047460624326e-16,
+        "real": 2.5003514995149967
+      },
+      "phase_rotation": {
+        "imag": -1.2246467991473532e-16,
+        "real": -1.0
+      },
+      "power_error": 2.220446049250313e-16,
+      "power_w": {
+        "imag": 0.0,
+        "real": 0.9999999999999998
+      },
+      "role": "retained_bound_mode"
+    }
+  ],
+  "projections": [
+    {
+      "classification": {
+        "bound": true,
+        "polarization": "TE",
+        "symmetry": null,
+        "te_fraction": 0.9919128126615336
+      },
+      "complex_amplitude": {
+        "imag": 0.0,
+        "real": 0.9649105305820329
+      },
+      "mode_index": 0,
+      "probability": 0.9310523320281002,
+      "role": "principal_quasi_te"
+    },
+    {
+      "classification": {
+        "bound": true,
+        "polarization": "TM",
+        "symmetry": null,
+        "te_fraction": 0.006993146983200773
+      },
+      "complex_amplitude": {
+        "imag": 1.8862126305912913e-21,
+        "real": 1.5402094970603565e-05
+      },
+      "mode_index": 1,
+      "probability": 2.372245294834916e-10,
+      "role": "retained_bound_mode"
+    }
+  ],
+  "schema_version": 1,
+  "scientific_parameter_sha256": "ac8447b917e2666a7537d0ad50b3c92c2ed717e3600eccc6a567c8cdd3caf268",
+  "source": {
+    "complex_bound_mode_amplitudes": [
+      {
+        "imag": 0.0,
+        "real": 0.9649105305820329
+      },
+      {
+        "imag": 1.8862126305912913e-21,
+        "real": 1.5402094970603565e-05
+      }
+    ],
+    "electric_scale": {
+      "imag": 0.0,
+      "real": 35124262.54272831
+    },
+    "integration_bounds_um": [
+      -2.0,
+      2.0,
+      -2.0,
+      2.0
+    ],
+    "jones": [
+      {
+        "imag": 0.0,
+        "real": 1.0
+      },
+      {
+        "imag": 0.0,
+        "real": 0.0
+      }
+    ],
+    "normalization": "unit forward time-averaged power on the finite FEM domain",
+    "offset_um": [
+      0.0,
+      0.0
+    ],
+    "power_w": {
+      "imag": 0.0,
+      "real": 1.0000000000000004
+    },
+    "retained_bound_mode_probability_ledger": {
+      "guided_power": 0.9310523322653248,
+      "guided_probability": 0.9310523322653244,
+      "numerical_closure_error": 0.0,
+      "radiation_or_unrepresented_probability": 0.06894766773467564,
+      "source_power": 1.0000000000000004
+    },
+    "retained_bound_mode_probability_ledger_interpretation": "radiation_or_unrepresented_probability is unrepresented source probability, not propagation loss",
+    "spectral_response": {
+      "beta1_s_per_m": 6.060496495477523e-09,
+      "beta2_s2_per_m": 2.465579709467921e-24,
+      "beta_per_um": [
+        {
+          "imag": 0.0,
+          "real": 6.1293542900471545
+        },
+        {
+          "imag": 0.0,
+          "real": 6.130274725002306
+        },
+        {
+          "imag": 0.0,
+          "real": 6.131195216893936
+        },
+        {
+          "imag": 0.0,
+          "real": 6.132115765708332
+        },
+        {
+          "imag": 0.0,
+          "real": 6.133036371431806
+        },
+        {
+          "imag": 0.0,
+          "real": 6.13395703405065
+        },
+        {
+          "imag": 0.0,
+          "real": 6.134877753551101
+        },
+        {
+          "imag": 0.0,
+          "real": 6.135798529919434
+        },
+        {
+          "imag": 0.0,
+          "real": 6.136719363141948
+        }
+      ],
+      "group_index": 1.8168911410795925,
+      "group_velocity_m_s": 165002982.9645512,
+      "modal_spectral_amplitude": [
+        {
+          "imag": 3.795232510435622e-17,
+          "real": 0.30990425264476346
+        },
+        {
+          "imag": 3.900619565441213e-17,
+          "real": 0.31850975874488674
+        },
+        {
+          "imag": 3.9777350013424285e-17,
+          "real": 0.3248067119525305
+        },
+        {
+          "imag": 4.0248077779990643e-17,
+          "real": 0.32865049586552564
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3299518998944637
+        },
+        {
+          "imag": 4.0251759790406004e-17,
+          "real": 0.3286805617622228
+        },
+        {
+          "imag": 3.97846281680653e-17,
+          "real": 0.3248661425952765
+        },
+        {
+          "imag": 3.901690169769621e-17,
+          "real": 0.3185971802225858
+        },
+        {
+          "imag": 0.0,
+          "real": 0.31001767104810635
+        }
+      ],
+      "omega_rad_s": [
+        1214651446145289.5,
+        1214803353529749.8,
+        1214955260914210.2,
+        1215107168298670.5,
+        1215259075683131.0,
+        1215410983067591.2,
+        1215562890452052.0,
+        1215714797836512.2,
+        1215866705220972.5
+      ],
+      "overlap_amplitude_c_m": [
+        {
+          "imag": 1.1814577861907392e-16,
+          "real": 0.964733494598864
+        },
+        {
+          "imag": 1.1815121031927522e-16,
+          "real": 0.964777847796905
+        },
+        {
+          "imag": 1.1815663432579088e-16,
+          "real": 0.9648221381712354
+        },
+        {
+          "imag": 1.1816205064270057e-16,
+          "real": 0.9648663657551678
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9649105305820304
+        },
+        {
+          "imag": 1.1817286044841312e-16,
+          "real": 0.9649546345173947
+        },
+        {
+          "imag": 1.1817825372115823e-16,
+          "real": 0.9649986739314432
+        },
+        {
+          "imag": 1.1818363932063059e-16,
+          "real": 0.9650426506884651
+        },
+        {
+          "imag": 0.0,
+          "real": 0.9650865666579759
+        }
+      ],
+      "relative_frequency_offsets": [
+        -0.0005,
+        -0.000375,
+        -0.00025,
+        -0.000125,
+        0.0,
+        0.000125,
+        0.00025,
+        0.000375,
+        0.0005
+      ],
+      "source_spectral_amplitude": [
+        {
+          "imag": 0.0,
+          "real": 0.3212330186313491
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792705980133
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493150418199
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763113516985
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3419507710164983
+        },
+        {
+          "imag": 0.0,
+          "real": 0.34061763113517424
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3366493150418112
+        },
+        {
+          "imag": 0.0,
+          "real": 0.33013792705980133
+        },
+        {
+          "imag": 0.0,
+          "real": 0.3212330186313491
+        }
+      ],
+      "spectral_amplitude_convention": "f_source proportional to exp[-(omega-omega0)^2/(4 sigma_omega^2)]; discrete sum |f_source|^2=1; f_m=c_m f_source",
+      "tracking": [
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999996344970623,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999997944633662,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999999086765007,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999999771756531,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999999999999998,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999999771897162,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999999087829461,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999997948188349,
+          "previous_index": 0,
+          "reason": null
+        },
+        {
+          "accepted": true,
+          "current_index": 0,
+          "overlap": 0.9999996353405505,
+          "previous_index": 0,
+          "reason": null
+        }
+      ]
+    },
+    "waist_x_um": 0.45,
+    "waist_y_um": 0.3
+  },
+  "status": "accepted",
+  "sweeps": {
+    "height_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "complex_principal_amplitude": {
+            "imag": 0.0,
+            "real": 0.93435207707669
+          },
+          "guided_probability": 0.8730138357432081,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.4879047322402053
+          },
+          "solve_token": "height_um-0",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9938062687575101,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.25
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 1.1816745927408592e-16,
+            "real": 0.9649105305820316
+          },
+          "guided_probability": 0.9310523322653218,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.512959734747418
+          },
+          "solve_token": "height_um-1",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999999999998,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.3
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 1.1991585268579192e-16,
+            "real": 0.9791872462270919
+          },
+          "guided_probability": 0.9588076917801459,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5380576151052492
+          },
+          "solve_token": "height_um-2",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9967437274124124,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.35
+        }
+      ],
+      "values": [
+        0.25,
+        0.3,
+        0.35
+      ]
+    },
+    "source_offset_x_um": {
+      "basis_policy": "accepted_modal_basis_reused",
+      "points": [
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.8943872833331208
+            },
+            {
+              "imag": 1.141221387281198e-21,
+              "real": 9.318779815337461e-06
+            }
+          ],
+          "guided_probability": 0.7999286126748397,
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.7999286126748397,
+            "guided_probability": 0.7999286126748397,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.20007138732516028,
+            "source_power": 1.0
+          },
+          "solve_token": "accepted",
+          "value": -0.25
+        },
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.9649105305820329
+            },
+            {
+              "imag": 1.8862126305912913e-21,
+              "real": 1.5402094970603565e-05
+            }
+          ],
+          "guided_probability": 0.9310523322653244,
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.9310523322653248,
+            "guided_probability": 0.9310523322653244,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.06894766773467564,
+            "source_power": 1.0000000000000004
+          },
+          "solve_token": "accepted",
+          "value": 0.0
+        },
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.8943885644717916
+            },
+            {
+              "imag": 2.2847877329679397e-21,
+              "real": 1.865670766917194e-05
+            }
+          ],
+          "guided_probability": 0.7999309046059849,
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.7999309046059849,
+            "guided_probability": 0.7999309046059849,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.20006909539401507,
+            "source_power": 1.0
+          },
+          "solve_token": "accepted",
+          "value": 0.25
+        }
+      ],
+      "values": [
+        -0.25,
+        0.0,
+        0.25
+      ]
+    },
+    "source_polarization": {
+      "basis_policy": "accepted_modal_basis_reused",
+      "points": [
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.9649105305820329
+            },
+            {
+              "imag": 1.8862126305912913e-21,
+              "real": 1.5402094970603565e-05
+            }
+          ],
+          "guided_probability": 0.9310523322653244,
+          "jones": [
+            {
+              "imag": 0.0,
+              "real": 1.0
+            },
+            {
+              "imag": 0.0,
+              "real": 0.0
+            }
+          ],
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.9310523322653248,
+            "guided_probability": 0.9310523322653244,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.06894766773467564,
+            "source_power": 1.0000000000000004
+          },
+          "solve_token": "accepted",
+          "value": "x"
+        },
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": 0.6822782185572085
+            },
+            {
+              "imag": 7.743915875887493e-17,
+              "real": 0.632338718500641
+            }
+          ],
+          "guided_probability": 0.865355822432631,
+          "jones": [
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            },
+            {
+              "imag": 0.0,
+              "real": 0.7071067811865475
+            }
+          ],
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.865355822432631,
+            "guided_probability": 0.865355822432631,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.13464417756736902,
+            "source_power": 1.0
+          },
+          "solve_token": "accepted",
+          "value": "45-deg"
+        },
+        {
+          "complex_bound_mode_amplitudes": [
+            {
+              "imag": 0.0,
+              "real": -2.3420586673821736e-05
+            },
+            {
+              "imag": 1.0951362236293361e-16,
+              "real": 0.8942465896222589
+            }
+          ],
+          "guided_probability": 0.7996769635995643,
+          "jones": [
+            {
+              "imag": 0.0,
+              "real": 0.0
+            },
+            {
+              "imag": 0.0,
+              "real": 1.0
+            }
+          ],
+          "retained_bound_mode_probability_ledger": {
+            "guided_power": 0.7996769635995646,
+            "guided_probability": 0.7996769635995643,
+            "numerical_closure_error": 0.0,
+            "radiation_or_unrepresented_probability": 0.2003230364004357,
+            "source_power": 1.0000000000000004
+          },
+          "solve_token": "accepted",
+          "value": "y"
+        }
+      ],
+      "values": [
+        "x",
+        "45-deg",
+        "y"
+      ]
+    },
+    "wavelength_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "complex_principal_amplitude": {
+            "imag": 1.1934946156079747e-16,
+            "real": 0.9745623117121868
+          },
+          "guided_probability": 0.949771699548863,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5232361956972793
+          },
+          "solve_token": "wavelength_um-0",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9984991115801164,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 1.5
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 1.1816745927408607e-16,
+            "real": 0.9649105305820328
+          },
+          "guided_probability": 0.9310523322653241,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5129597347474175
+          },
+          "solve_token": "wavelength_um-1",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999999999998,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 1.55
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 0.0,
+            "real": 0.9518365169849777
+          },
+          "guided_probability": 0.9059927553859843,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5036169683935103
+          },
+          "solve_token": "wavelength_um-2",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9984700110864645,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 1.6
+        }
+      ],
+      "values": [
+        1.5,
+        1.55,
+        1.6
+      ]
+    },
+    "width_um": {
+      "basis_policy": "mesh_and_modes_rebuilt",
+      "points": [
+        {
+          "complex_principal_amplitude": {
+            "imag": 0.0,
+            "real": 0.9509720258537208
+          },
+          "guided_probability": 0.9043478275227327,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.498883847405819
+          },
+          "solve_token": "width_um-0",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9981695587087425,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.6
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 0.0,
+            "real": 0.9649105305820307
+          },
+          "guided_probability": 0.9310523322653201,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.512959734747418
+          },
+          "solve_token": "width_um-1",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.9999999999999998,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.66
+        },
+        {
+          "complex_principal_amplitude": {
+            "imag": 0.0,
+            "real": 0.9738607599047832
+          },
+          "guided_probability": 0.9484047882772813,
+          "n_eff": {
+            "imag": 0.0,
+            "real": 1.5263116965314252
+          },
+          "solve_token": "width_um-2",
+          "tracking": {
+            "accepted": true,
+            "current_index": 0,
+            "overlap": 0.998830560321971,
+            "previous_index": 0,
+            "reason": null
+          },
+          "value": 0.72
+        }
+      ],
+      "values": [
+        0.6,
+        0.66,
+        0.72
+      ]
+    }
+  },
+  "versions": {
+    "femwell": "0.1.12",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "python": "3.12.3",
+    "scikit-fem": "12.0.2",
+    "scipy": "1.18.0"
+  }
+}

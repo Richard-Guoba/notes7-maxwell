@@ -1,0 +1,5 @@
+case_id=1b_slab_fem
+profile=production
+status=accepted
+backend=femwell-2d
+fingerprint=8c5cf1f7a577f4aefe1c5d61fa6669791ef857bdf2bf248d28afed597aaa471c

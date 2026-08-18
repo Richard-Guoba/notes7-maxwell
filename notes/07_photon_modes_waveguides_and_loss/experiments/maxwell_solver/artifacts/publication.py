@@ -313,6 +313,35 @@ def publish_smoke(
                 return _actual_path(case_directory) / fingerprint
 
 
+def publish_directory_no_replace(
+    staging: Path | OwnedDirectory,
+    root: Path | OwnedDirectory,
+    destination_name: str,
+    *,
+    label: str,
+) -> Path:
+    """Promote an owned auxiliary directory through rename-no-replace."""
+    destination_name = _safe_component(destination_name, "destination_name")
+    with ExitStack() as stack:
+        owned_staging = _open_for_operation(
+            staging, label=f"{label} staging", stack=stack
+        )
+        owned_root = _open_for_operation(root, label=f"{label} root", stack=stack)
+        if not stat.S_ISDIR(os.fstat(owned_staging.fd).st_mode):
+            raise PublicationError(f"{label} staging is not a directory")
+        if owned_root.exists(destination_name):
+            raise FileExistsError(
+                f"{label} destination already exists: "
+                f"{_actual_path(owned_root) / destination_name}"
+            )
+        if os.fstat(owned_staging.fd).st_dev != os.fstat(owned_root.fd).st_dev:
+            raise PublicationError(
+                f"{label} staging and publication root are on different filesystems"
+            )
+        owned_staging.rename_to(owned_root, destination_name)
+        return _actual_path(owned_root) / destination_name
+
+
 def find_cached_result(
     root: Path | OwnedDirectory, case_id: str, fingerprint: str
 ) -> Path | None:

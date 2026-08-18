@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
@@ -10,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,23 +19,44 @@ from types import SimpleNamespace
 from typing import Any, Mapping, Sequence
 
 from .artifacts.publication import (
-    find_cached_result,
-    find_cached_smoke,
+    PublicationError,
+    _actual_path,
+    _validated_cache_path,
     publish_accepted,
+    publish_directory_no_replace,
     publish_smoke,
 )
+from .artifacts.path_safety import (
+    OwnedDirectory,
+    _validate_native_mount,
+    open_owned_directory,
+)
 from .artifacts.records import (
+    _read_owned_file,
+    analytic_2d_generator_sources,
     build_manifest,
     case_fingerprint,
+    generator_source_identity,
+    verify_generator_source_identity,
     write_json_record,
 )
-from .backend_registry import BackendSpec, backend_for, list_backends
+from .backend_registry import (
+    BackendSpec,
+    backend_for,
+    list_backends,
+    validate_backend_case,
+)
 from .model import BackendResult, CaseValidationError, MaxwellCase
-from .schema import SUPPORTED_ANALYSIS_TYPES, load_case
-from .validation.convergence import AcceptanceError, AcceptanceReport, evaluate_gates
+from .schema import SUPPORTED_ANALYSIS_TYPES, load_case, validate_case
+from .validation.convergence import (
+    AcceptanceError,
+    AcceptanceReport,
+    evaluate_locked_gates,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
+NOTES_ROOT = PROJECT_ROOT / "notes" / "07_photon_modes_waveguides_and_loss"
 DEFAULT_OUTPUT = PROJECT_ROOT / "assets" / "experiments" / "wsl_validation"
 FORBIDDEN_OUTPUT_ROOT = Path("/mnt")
 _ENVIRONMENTS = ("maxwell-2d", "maxwell-3d")
@@ -103,7 +126,7 @@ def _emit_error(stage: str, error: BaseException) -> None:
 
 def _check(path: Path) -> int:
     case = load_case(path)
-    backend = backend_for(case)
+    backend = validate_backend_case(case, project_root=PROJECT_ROOT)
     print(
         json.dumps(
             {
@@ -159,11 +182,17 @@ def _environment_lock(backend: BackendSpec) -> tuple[str, str]:
 
 def _validated_output_path(path: Path | None) -> Path:
     output = (DEFAULT_OUTPUT if path is None else Path(path)).absolute()
-    unresolved = output.resolve(strict=False)
+    resolved = output.resolve(strict=False)
     forbidden = FORBIDDEN_OUTPUT_ROOT.resolve(strict=False)
-    if unresolved == forbidden or forbidden in unresolved.parents:
+    if resolved == forbidden or forbidden in resolved.parents:
         raise ValueError(
             f"output root must not resolve under {FORBIDDEN_OUTPUT_ROOT}: {output}"
+        )
+    notes = NOTES_ROOT.resolve(strict=False)
+    if resolved == notes or notes in resolved.parents:
+        raise ValueError(
+            f"output root must not resolve under frozen Notes tree {NOTES_ROOT}: "
+            f"{output}"
         )
     current = output
     while True:
@@ -176,11 +205,40 @@ def _validated_output_path(path: Path | None) -> Path:
 
 
 def _safe_output_root(path: Path | None) -> Path:
+    """Create one output root through retained no-follow directory descriptors."""
     output = _validated_output_path(path)
-    output.mkdir(parents=True, exist_ok=True)
-    if output.is_symlink() or not output.is_dir():
-        raise ValueError(f"output root must be a regular directory: {output}")
-    return output.resolve(strict=True)
+    with ExitStack() as stack:
+        owned = stack.enter_context(
+            open_owned_directory(
+                Path("/"),
+                trusted_root=Path("/"),
+                label="output root filesystem",
+            )
+        )
+        for component in output.parts[1:]:
+            owned = stack.enter_context(owned.child(component, create=True))
+        retained = os.fstat(owned.fd)
+        actual = owned.kernel_path.resolve(strict=True)
+        _validate_native_mount(owned.fd, actual, label="output root")
+        notes = NOTES_ROOT.resolve(strict=False)
+        forbidden = FORBIDDEN_OUTPUT_ROOT.resolve(strict=False)
+        if actual == notes or notes in actual.parents:
+            raise ValueError(
+                f"output root must not resolve under frozen Notes tree "
+                f"{NOTES_ROOT}: {actual}"
+            )
+        if actual == forbidden or forbidden in actual.parents:
+            raise ValueError(
+                f"output root must not resolve under {FORBIDDEN_OUTPUT_ROOT}: "
+                f"{actual}"
+            )
+        visible = os.stat(output, follow_symlinks=False)
+        if not stat.S_ISDIR(visible.st_mode) or (
+            visible.st_dev,
+            visible.st_ino,
+        ) != (retained.st_dev, retained.st_ino):
+            raise ValueError(f"output root changed during creation: {output}")
+        return actual
 
 
 def _workflow_fingerprint(
@@ -188,6 +246,7 @@ def _workflow_fingerprint(
     versions: Mapping[str, str],
     lock_sha256: str,
     workflow: str,
+    source_identity: Mapping[str, Any],
 ) -> str:
     fingerprint_input = {
         "materialized_case": case.materialized_record(),
@@ -197,6 +256,7 @@ def _workflow_fingerprint(
         fingerprint_input,
         versions,
         environment_lock_sha256=lock_sha256,
+        generator_source_identity=source_identity,
     )
 
 
@@ -355,18 +415,21 @@ def _render_line_result(
 def _solve_backend(
     case: MaxwellCase,
     backend: BackendSpec,
-    staging: Path,
+    staging: Path | OwnedDirectory,
     *,
     profile: str,
 ) -> tuple[BackendResult, tuple[Any, ...]]:
+    staging_path = (
+        staging.kernel_path if isinstance(staging, OwnedDirectory) else staging
+    )
     if backend.name == "scipy-analytic":
         import numpy as np
 
         from .backends.analytic import solve
 
         result = solve(case)
-        np.savez(staging / "fields.npz", **result.arrays)
-        rendered = _render_line_result(result, staging)
+        np.savez(staging_path / "fields.npz", **result.arrays)
+        rendered = _render_line_result(result, staging_path)
         return result, rendered
     if backend.name == "femwell-2d":
         from .backends.femwell_2d import solve
@@ -374,16 +437,16 @@ def _solve_backend(
         result = solve(case, staging, profile=profile)
         sample = result.arrays.get("principal_Ex")
         if sample is None:
-            rendered = _render_line_result(result, staging)
+            rendered = _render_line_result(result, staging_path)
         else:
             import numpy as np
 
             if np.asarray(sample).ndim < 2:
-                rendered = _render_line_result(result, staging)
+                rendered = _render_line_result(result, staging_path)
             else:
-                from .visualization.fields_2d import render_2d
+                from .visualization.owned_2d import render_2d_owned
 
-                rendered = render_2d(result, staging)
+                rendered = render_2d_owned(result, staging)
         return result, rendered
     raise RuntimeError("the 3D backend must execute in maxwell-3d")
 
@@ -462,22 +525,49 @@ def _solve_2d(
     profile: str,
     workflow: str,
 ) -> int:
+    output_path = Path(output_root)
+    with open_owned_directory(
+        output_path,
+        trusted_root=output_path.parent,
+        label="2D output root",
+    ) as owned_output:
+        return _solve_2d_owned(
+            case,
+            owned_output,
+            profile=profile,
+            workflow=workflow,
+        )
+
+
+def _solve_2d_owned(
+    case: MaxwellCase,
+    output_root: OwnedDirectory,
+    *,
+    profile: str,
+    workflow: str,
+) -> int:
     backend = backend_for(case)
     lock_name, lock_sha256 = _environment_lock(backend)
-    with tempfile.TemporaryDirectory(
-        dir=output_root, prefix=f".{case.case_id}-"
-    ) as temporary:
-        staging = Path(temporary)
+    source_paths = analytic_2d_generator_sources(PROJECT_ROOT)
+    source_identity = generator_source_identity(PROJECT_ROOT, source_paths)
+    verify_generator_source_identity(
+        PROJECT_ROOT,
+        source_identity,
+        relative_paths=source_paths,
+        phase="before 2D solve",
+    )
+    with output_root.temporary(prefix=f"{case.case_id}-") as owned_staging:
+        staging = owned_staging.kernel_path
         result, rendered = _solve_backend(
-            case, backend, staging, profile=profile
+            case, backend, owned_staging, profile=profile
         )
         versions = dict(result.metadata.get("backend_versions", {}))
         if not versions:
             raise RuntimeError("backend returned no version identity")
         fingerprint = _workflow_fingerprint(
-            case, versions, lock_sha256, workflow
+            case, versions, lock_sha256, workflow, source_identity
         )
-        report = evaluate_gates(result.metrics, case.acceptance)
+        report = evaluate_locked_gates(case, result.metrics)
         status = (
             "computed-unaccepted"
             if not report.accepted
@@ -494,6 +584,7 @@ def _solve_2d(
             "analysis_type": case.analysis_type,
             "case_fingerprint": fingerprint,
             "backend": {"name": result.backend_name, "versions": versions},
+            "generator_source_identity": source_identity,
             "metrics": result.metrics,
         }
         if workflow == "converge":
@@ -509,6 +600,7 @@ def _solve_2d(
                 "lock": lock_name,
                 "lock_sha256": lock_sha256,
                 "backend_versions": versions,
+                "generator_source_identity": source_identity,
                 "python": platform.python_version(),
             },
             staging / "environment.json",
@@ -516,40 +608,71 @@ def _solve_2d(
         (staging / "solver.log").write_text(
             f"case_id={case.case_id}\nworkflow={workflow}\nprofile={profile}\n"
             f"status={status}\nbackend={result.backend_name}\n"
-            f"fingerprint={fingerprint}\n",
+            f"fingerprint={fingerprint}\n"
+            f"generator_source_sha256={source_identity['aggregate_sha256']}\n",
             encoding="utf-8",
         )
         manifest = build_manifest(
-            staging,
+            owned_staging,
             fingerprint,
             descriptions=_artifact_descriptions(staging, rendered),
+            generator_source_identity=source_identity,
         )
         write_json_record(manifest, staging / "manifest.json")
+        verify_generator_source_identity(
+            PROJECT_ROOT,
+            source_identity,
+            relative_paths=source_paths,
+            phase="during 2D evidence generation",
+        )
 
         if status == "accepted":
-            destination = find_cached_result(
-                output_root, case.case_id, fingerprint
+            destination = _verified_workflow_cache(
+                output_root,
+                case.case_id,
+                fingerprint,
+                case_record=case.materialized_record(),
+                backend_name=backend.name,
+                environment_name=backend.environment,
+                status="accepted",
+                source_identity=source_identity,
+                lock_sha256=lock_sha256,
+                backend_versions=versions,
+                workflow=workflow,
+                require_manifest_identity=True,
             )
             if destination is None:
                 destination = publish_accepted(
-                    staging, output_root, case.case_id, fingerprint
+                    owned_staging, output_root, case.case_id, fingerprint
                 )
         elif status == "smoke-test":
-            destination = find_cached_smoke(
-                output_root, case.case_id, fingerprint
+            destination = _verified_workflow_cache(
+                output_root,
+                case.case_id,
+                fingerprint,
+                case_record=case.materialized_record(),
+                backend_name=backend.name,
+                environment_name=backend.environment,
+                status="smoke-test",
+                source_identity=source_identity,
+                lock_sha256=lock_sha256,
+                backend_versions=versions,
+                workflow=workflow,
+                require_manifest_identity=True,
             )
             if destination is None:
                 destination = publish_smoke(
-                    staging, output_root, case.case_id, fingerprint
+                    owned_staging, output_root, case.case_id, fingerprint
                 )
         else:
-            destination = output_root / "_unaccepted" / case.case_id / fingerprint
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if destination.exists() or destination.is_symlink():
-                raise FileExistsError(
-                    f"unaccepted destination already exists: {destination}"
-                )
-            staging.replace(destination)
+            with output_root.child("_unaccepted", create=True) as rejected:
+                with rejected.child(case.case_id, create=True) as rejected_case:
+                    destination = publish_directory_no_replace(
+                        owned_staging,
+                        rejected_case,
+                        fingerprint,
+                        label="unaccepted",
+                    )
 
         _emit_workflow_result(status, destination)
         if not report.accepted:
@@ -561,6 +684,122 @@ def _solve_2d(
             )
             return 4
         return 0
+
+
+def _verified_workflow_cache(
+    root: Path | OwnedDirectory,
+    case_id: str,
+    fingerprint: str,
+    *,
+    case_record: Mapping[str, Any],
+    backend_name: str,
+    environment_name: str,
+    status: str,
+    source_identity: Mapping[str, Any],
+    lock_sha256: str,
+    backend_versions: Mapping[str, str],
+    workflow: str | None,
+    require_manifest_identity: bool,
+) -> Path | None:
+    """Return one cache path only when its bound records match expectations."""
+    with ExitStack() as stack:
+        if isinstance(root, OwnedDirectory):
+            owned_root = root
+        else:
+            root_path = Path(root)
+            owned_root = stack.enter_context(
+                open_owned_directory(
+                    root_path,
+                    trusted_root=root_path.parent,
+                    label="workflow cache root",
+                )
+            )
+        try:
+            cache_root = (
+                stack.enter_context(owned_root.child("_smoke"))
+                if status == "smoke-test"
+                else owned_root
+            )
+            case_root = stack.enter_context(cache_root.child(case_id))
+            destination = stack.enter_context(case_root.child(fingerprint))
+        except FileNotFoundError:
+            return None
+        try:
+            _validated_cache_path(destination, fingerprint, status=status)
+            result, _cached_case, payloads = _validated_result_directory(destination)
+
+            def captured_record(name: str) -> dict[str, Any]:
+                value = json.loads(
+                    payloads[name].decode("utf-8"),
+                    parse_constant=lambda token: (_ for _ in ()).throw(
+                        ValueError(f"non-standard JSON constant: {token}")
+                    ),
+                )
+                if not isinstance(value, dict):
+                    raise ValueError(f"cached {name} must contain an object")
+                return value
+
+            environment = captured_record("environment.json")
+            cached_input = captured_record("input.json")
+            validation = captured_record("validation.json")
+            manifest = captured_record("manifest.json")
+            expected_source = dict(source_identity)
+            expected_versions = dict(backend_versions)
+            consistent = (
+                result.get("status") == status
+                and result.get("case_id") == case_id
+                and result.get("case_fingerprint") == fingerprint
+                and result.get("analysis_type") == case_record.get("analysis_type")
+                and result.get("generator_source_identity") == expected_source
+                and environment.get("generator_source_identity") == expected_source
+                and environment.get("environment") == environment_name
+                and environment.get("lock_sha256") == lock_sha256
+                and environment.get("backend_versions") == expected_versions
+                and cached_input == dict(case_record)
+                and validation.get("status") == status
+                and validation.get("accepted") is True
+                and validation.get("failures") in ([], ())
+            )
+            result_backend = result.get("backend")
+            if workflow is not None:
+                consistent = (
+                    consistent
+                    and result.get("workflow") == workflow
+                    and isinstance(result_backend, Mapping)
+                    and result_backend.get("name") == backend_name
+                    and result_backend.get("versions") == expected_versions
+                )
+            elif result_backend is not None:
+                consistent = (
+                    consistent
+                    and isinstance(result_backend, Mapping)
+                    and result_backend.get("name") == backend_name
+                    and result_backend.get("versions") == expected_versions
+                )
+            manifest_source = manifest.get("generator_source_identity")
+            if require_manifest_identity:
+                consistent = consistent and manifest_source == expected_source
+            elif manifest_source is not None:
+                consistent = consistent and manifest_source == expected_source
+            if not consistent:
+                raise RuntimeError(
+                    "existing workflow cache metadata does not match current identity"
+                )
+            _validated_cache_path(destination, fingerprint, status=status)
+            _final_result, _final_case, final_payloads = (
+                _validated_result_directory(destination)
+            )
+            if final_payloads != payloads:
+                raise RuntimeError(
+                    "existing workflow cache changed during retained verification"
+                )
+            return _actual_path(destination)
+        except RuntimeError:
+            raise
+        except (OSError, UnicodeError, ValueError, json.JSONDecodeError, PublicationError) as error:
+            raise RuntimeError(
+                "existing workflow cache metadata failed retained verification"
+            ) from error
 
 
 def _sanitized_environment() -> dict[str, str]:
@@ -575,7 +814,9 @@ def _sanitized_environment() -> dict[str, str]:
     return environment
 
 
-def _run_cli_in_3d(arguments: Sequence[str]) -> int:
+def _run_cli_in_3d(
+    arguments: Sequence[str], *, pass_fds: Sequence[int] = ()
+) -> int:
     python = PROJECT_ROOT / ".environments" / "maxwell-3d" / "bin" / "python"
     if not python.is_file():
         raise FileNotFoundError(f"environment Python is missing: {python}")
@@ -591,6 +832,7 @@ def _run_cli_in_3d(arguments: Sequence[str]) -> int:
         text=True,
         capture_output=True,
         check=False,
+        pass_fds=tuple(pass_fds),
     )
     sys.stdout.write(completed.stdout)
     sys.stderr.write(completed.stderr)
@@ -769,8 +1011,26 @@ def _solve_3d(
         environment_lock_sha256=lock_sha256(_LOCK),
         generator_source_identity=source_identity,
     )
-    cached = find_cached_smoke(output_root, case.case_id, fingerprint)
+    cached = _verified_workflow_cache(
+        output_root,
+        case.case_id,
+        fingerprint,
+        case_record=case.materialized_record(),
+        backend_name=backend_for(case).name,
+        environment_name="maxwell-3d",
+        status="smoke-test",
+        source_identity=source_identity,
+        lock_sha256=lock_sha256(_LOCK),
+        backend_versions=versions,
+        workflow=None,
+        require_manifest_identity=False,
+    )
     if cached is not None:
+        verify_generator_source_identity(
+            PROJECT_ROOT,
+            source_identity,
+            phase="before 3D cache return",
+        )
         _emit_workflow_result("smoke-test", cached)
         return 0
     # Repeat the identity scan at the solve boundary rather than trusting the
@@ -818,7 +1078,7 @@ def _run_workflow(
     workflow: str,
 ) -> int:
     case = _effective_case(load_case(case_path), profile)
-    backend = backend_for(case)
+    backend = validate_backend_case(case, project_root=PROJECT_ROOT)
     output_root = _safe_output_root(output)
     if backend.environment == "maxwell-3d":
         if profile == "test":
@@ -833,53 +1093,121 @@ def _run_workflow(
     )
 
 
-def _validated_result_directory(path: Path) -> tuple[dict[str, Any], MaxwellCase]:
-    directory = Path(path).resolve(strict=True)
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError(f"result directory is invalid: {directory}")
-    entries = tuple(directory.iterdir())
-    if any(entry.is_symlink() or not entry.is_file() for entry in entries):
-        raise ValueError("result directory must contain only flat regular files")
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+def _validated_result_directory(
+    path: Path | OwnedDirectory,
+) -> tuple[dict[str, Any], MaxwellCase, dict[str, bytes]]:
+    if isinstance(path, OwnedDirectory):
+        directory = path
+        payloads: dict[str, bytes] = {}
+        for name in directory.names():
+            if not stat.S_ISREG(directory.lstat(name).st_mode):
+                raise ValueError("result directory must contain only flat regular files")
+            payloads[name] = _read_owned_file(directory, name)
+        display_path = directory.path
+    else:
+        display_path = Path(path).resolve(strict=True)
+        if display_path.is_symlink() or not display_path.is_dir():
+            raise ValueError(f"result directory is invalid: {display_path}")
+        entries = tuple(display_path.iterdir())
+        if any(entry.is_symlink() or not entry.is_file() for entry in entries):
+            raise ValueError("result directory must contain only flat regular files")
+        payloads = {entry.name: entry.read_bytes() for entry in entries}
+    def parse_record(name: str) -> dict[str, Any]:
+        try:
+            value = json.loads(
+                payloads[name].decode("utf-8"),
+                parse_constant=lambda token: (_ for _ in ()).throw(
+                    ValueError(f"non-standard JSON constant: {token}")
+                ),
+            )
+        except (KeyError, UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"result record is invalid: {name}") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"result record must contain an object: {name}")
+        return value
+
+    try:
+        manifest = parse_record("manifest.json")
+    except ValueError as error:
+        raise ValueError(f"result manifest is invalid: {display_path}") from error
     declared = manifest.get("artifacts")
     if not isinstance(declared, list):
         raise ValueError("manifest artifacts must be a list")
-    actual = {entry.name for entry in entries if entry.name != "manifest.json"}
+    actual = set(payloads) - {"manifest.json"}
     names: set[str] = set()
-    for record in declared:
-        name = record.get("path")
+    for artifact_record in declared:
+        name = artifact_record.get("path")
         if not isinstance(name, str) or Path(name).name != name or name in names:
             raise ValueError("manifest contains an invalid artifact path")
         names.add(name)
-        data = (directory / name).read_bytes()
-        if record.get("size") != len(data) or record.get("sha256") != hashlib.sha256(
+        try:
+            data = payloads[name]
+        except KeyError as error:
+            raise ValueError(f"manifest artifact is missing: {name}") from error
+        if artifact_record.get("size") != len(data) or artifact_record.get("sha256") != hashlib.sha256(
             data
         ).hexdigest():
             raise ValueError(f"manifest verification failed: {name}")
-        if record.get("case_fingerprint") != manifest.get("case_fingerprint"):
+        if artifact_record.get("case_fingerprint") != manifest.get("case_fingerprint"):
             raise ValueError(f"manifest fingerprint mismatch: {name}")
     if names != actual:
         raise ValueError("manifest inventory does not match result directory")
-    result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-    case = load_case(directory / "input.json")
+    try:
+        result = parse_record("result.json")
+        case_record = parse_record("input.json")
+        validation = parse_record("validation.json")
+        environment = parse_record("environment.json")
+    except ValueError as error:
+        raise ValueError(f"result records are invalid: {display_path}") from error
+    case = validate_case(case_record)
     if result.get("case_id") != case.case_id:
         raise ValueError("result case_id does not match input")
-    return result, case
+    fingerprint = manifest.get("case_fingerprint")
+    if result.get("case_fingerprint") != fingerprint:
+        raise ValueError("result fingerprint does not match manifest")
+    if result.get("analysis_type") != case.analysis_type:
+        raise ValueError("result analysis_type does not match input")
+    status = result.get("status")
+    if validation.get("status") != status:
+        raise ValueError("result status does not match validation")
+    if status in {"accepted", "smoke-test"} and (
+        validation.get("accepted") is not True
+        or validation.get("failures") not in ([], ())
+    ):
+        raise ValueError("accepted result has failing validation")
+
+    result_source = result.get("generator_source_identity")
+    environment_source = environment.get("generator_source_identity")
+    manifest_source = manifest.get("generator_source_identity")
+    if result_source is None and environment_source is None:
+        if manifest_source is not None:
+            raise ValueError("manifest source identity has no matching records")
+    elif (
+        result_source is None
+        or environment_source is None
+        or result_source != environment_source
+        or (manifest_source is not None and manifest_source != result_source)
+    ):
+        raise ValueError("result records contain conflicting source identity")
+    return result, case, payloads
 
 
 def _portable_backend_result(
-    directory: Path, record: Mapping[str, Any], case: MaxwellCase
+    directory: Path | OwnedDirectory,
+    record: Mapping[str, Any],
+    case: MaxwellCase,
 ) -> BackendResult:
     import numpy as np
 
-    fields = directory / "fields.npz"
+    source = directory.kernel_path if isinstance(directory, OwnedDirectory) else directory
+    fields = source / "fields.npz"
     if fields.is_file():
         with np.load(fields, allow_pickle=False) as loaded:
             arrays = {name: loaded[name] for name in loaded.files}
     else:
         from .backends.femwell_2d import _load_arrays
 
-        arrays = _load_arrays(directory)
+        arrays = _load_arrays(source)
     backend = record.get("backend", {})
     return BackendResult(
         case_id=case.case_id,
@@ -892,15 +1220,18 @@ def _portable_backend_result(
 
 
 def _render_3d_from_portable(
-    directory: Path, record: Mapping[str, Any], output: Path
+    directory: Path | OwnedDirectory,
+    record: Mapping[str, Any],
+    output: Path,
 ) -> tuple[str, ...]:
     import meshio
     import numpy as np
 
     from .visualization import fields_3d
 
-    fields_3d.validate_portable_export(directory / "fields.xdmf")
-    loaded = meshio.read(directory / "fields.xdmf")
+    source = directory.kernel_path if isinstance(directory, OwnedDirectory) else directory
+    fields_3d.validate_portable_export(source / "fields.xdmf")
+    loaded = meshio.read(source / "fields.xdmf")
     points = np.asarray(loaded.points, dtype=float)
     cells = np.asarray(loaded.get_cells_type("tetra"), dtype=np.int64)
     values = np.asarray(loaded.point_data["E_real"]) + 1j * np.asarray(
@@ -1000,51 +1331,97 @@ def _plot_output_parent(directory: Path, requested_output: Path | None) -> Path:
     return _safe_output_root(validated)
 
 
-def _plot(path: Path, requested_output: Path | None) -> int:
-    directory = Path(path).resolve(strict=True)
-    record, case = _validated_result_directory(directory)
-    if case.analysis_type == "cavity_eigenmode_3d" and not _running_in_environment(
-        "maxwell-3d"
-    ):
-        arguments = ["plot", str(directory)]
-        if requested_output is not None:
-            arguments.extend(("--output", str(requested_output)))
-        return _run_cli_in_3d(arguments)
-    parent = _plot_output_parent(directory, requested_output)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    destination = parent / f"{case.case_id}-plots-{timestamp}"
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"plot destination exists: {destination}")
-    with tempfile.TemporaryDirectory(
-        dir=parent, prefix=f".{case.case_id}-plots-"
-    ) as temporary:
-        staging = Path(temporary)
-        if case.analysis_type == "cavity_eigenmode_3d":
-            names = _render_3d_from_portable(directory, record, staging)
+def _open_plot_source(path: Path) -> OwnedDirectory:
+    """Open a lexical source or duplicate an explicitly inherited proc fd."""
+    directory = Path(path).absolute()
+    parts = directory.parts
+    if len(parts) == 5 and parts[:4] == ("/", "proc", "self", "fd"):
+        try:
+            inherited = int(parts[4])
+        except ValueError:
+            pass
         else:
-            result = _portable_backend_result(directory, record, case)
-            sample = result.arrays.get("principal_Ex")
-            if sample is None:
-                rendered = _render_line_result(result, staging)
-            else:
-                import numpy as np
+            descriptor = os.dup(inherited)
+            try:
+                if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                    raise ValueError("inherited plot source fd is not a directory")
+            except BaseException:
+                os.close(descriptor)
+                raise
+            return OwnedDirectory(directory, descriptor, None, None)
+    return open_owned_directory(
+        directory,
+        trusted_root=directory.parent,
+        label="plot source result",
+    )
 
-                if np.asarray(sample).ndim < 2:
-                    rendered = _render_line_result(result, staging)
-                else:
-                    from .visualization.fields_2d import render_2d
 
-                    rendered = render_2d(result, staging)
-            names = tuple(item.path.name for item in rendered)
-        if any(path.suffix != ".png" for path in staging.iterdir()):
-            raise RuntimeError("plot staging contains a non-PNG artifact")
-        staging.replace(destination)
+def _plot(path: Path, requested_output: Path | None) -> int:
+    directory = Path(path).absolute()
+    with _open_plot_source(directory) as owned_directory:
+        record, case, payloads = _validated_result_directory(owned_directory)
+        source_path = owned_directory.kernel_path.resolve(strict=True)
+        parent = _plot_output_parent(source_path, requested_output)
+        if case.analysis_type == "cavity_eigenmode_3d" and not _running_in_environment(
+            "maxwell-3d"
+        ):
+            arguments = [
+                "plot",
+                str(owned_directory.kernel_path),
+                "--output",
+                str(parent),
+            ]
+            return _run_cli_in_3d(arguments, pass_fds=(owned_directory.fd,))
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%S%fz")
+        destination_name = f"{case.case_id}-plots-{timestamp}"
+        with open_owned_directory(
+            parent,
+            trusted_root=parent.parent,
+            label="plot output parent",
+        ) as owned_parent:
+            if owned_parent.exists(destination_name):
+                raise FileExistsError(
+                    f"plot destination exists: {parent / destination_name}"
+                )
+            with owned_parent.temporary(prefix="plot-source-snapshot-") as snapshot:
+                for name, data in payloads.items():
+                    snapshot.write_new_atomic(name, data)
+                with owned_parent.temporary(
+                    prefix=f"{case.case_id}-plots-"
+                ) as owned_staging:
+                    staging = owned_staging.kernel_path
+                    if case.analysis_type == "cavity_eigenmode_3d":
+                        names = _render_3d_from_portable(snapshot, record, staging)
+                    else:
+                        result = _portable_backend_result(snapshot, record, case)
+                        sample = result.arrays.get("principal_Ex")
+                        if sample is None:
+                            rendered = _render_line_result(result, staging)
+                        else:
+                            import numpy as np
+
+                            if np.asarray(sample).ndim < 2:
+                                rendered = _render_line_result(result, staging)
+                            else:
+                                from .visualization.owned_2d import render_2d_owned
+
+                                rendered = render_2d_owned(result, owned_staging)
+                        names = tuple(item.path.name for item in rendered)
+                    if any(path.suffix != ".png" for path in staging.iterdir()):
+                        raise RuntimeError("plot staging contains a non-PNG artifact")
+                    _validated_result_directory(owned_directory)
+                    destination = publish_directory_no_replace(
+                        owned_staging,
+                        owned_parent,
+                        destination_name,
+                        label="plot",
+                    )
     print(
         json.dumps(
             {
                 "schema_version": 1,
                 "status": "plotted",
-                "source_directory": str(directory),
+                "source_directory": str(source_path),
                 "output_directory": str(destination),
                 "plots": sorted(names),
             },

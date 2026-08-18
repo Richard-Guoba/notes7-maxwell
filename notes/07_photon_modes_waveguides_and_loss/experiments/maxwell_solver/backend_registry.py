@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from .model import MaxwellCase
+from .model import CaseValidationError, MaxwellCase
 
 
 @dataclass(frozen=True)
@@ -82,3 +83,35 @@ def backend_for(case: MaxwellCase) -> BackendSpec:
         raise ValueError(f"unknown backend: {requested}")
     raise ValueError(f"backend {requested} does not support {case.analysis_type}")
 
+
+def validate_backend_case(
+    case: MaxwellCase, *, project_root: Path | None = None
+) -> BackendSpec:
+    """Reject a schema-valid case the selected locked backend cannot execute."""
+    backend = backend_for(case)
+    if backend.name == "femwell-2d":
+        from .backends.femwell_2d import materialize_parameters
+
+        materialize_parameters(case)
+    elif backend.name == "dolfinx-3d":
+        from .schema import load_case
+
+        root = (
+            Path(project_root)
+            if project_root is not None
+            else Path(__file__).resolve().parents[4]
+        )
+        locked = load_case(root / "cases" / "3d_pec_cavity_te101.json")
+        if case.materialized_record() != locked.materialized_record():
+            raise CaseValidationError(
+                "cavity backend requires the materialized locked case"
+            )
+    else:
+        for name in ("root_tolerance", "domain_half_width", "grid_spacing"):
+            declaration = case.solver.get(name)
+            if declaration is None:
+                continue
+            value = float(declaration["value"])
+            if value <= 0.0:
+                raise CaseValidationError(f"solver.{name}.value must be positive")
+    return backend

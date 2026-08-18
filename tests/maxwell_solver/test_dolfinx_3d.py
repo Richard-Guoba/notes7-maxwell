@@ -17,7 +17,7 @@ import ufl
 
 from experiments.maxwell_solver.backends.cavity_mesh import build_cavity_mesh
 from experiments.maxwell_solver.backends import dolfinx_3d as dolfinx_backend
-from experiments.maxwell_solver.schema import load_case, validate_case
+from experiments.maxwell_solver.schema import CaseValidationError, load_case, validate_case
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -323,10 +323,9 @@ def test_dof_cap_is_inclusive() -> None:
 def test_unsupported_case_and_mesh_level_fail_explicitly(cavity_case) -> None:
     raw = deepcopy(cavity_case.materialized_record())
     raw["solver"]["element_order"] = 2
-    unsupported = validate_case(raw)
 
-    with pytest.raises(ValueError, match="Nedelec order one"):
-        solve_case(unsupported, "coarse", MPI.COMM_SELF)
+    with pytest.raises(CaseValidationError, match="Nedelec order one"):
+        validate_case(raw)
     with pytest.raises(ValueError, match="unknown cavity mesh level"):
         solve_case(cavity_case, "missing", MPI.COMM_SELF)
 
