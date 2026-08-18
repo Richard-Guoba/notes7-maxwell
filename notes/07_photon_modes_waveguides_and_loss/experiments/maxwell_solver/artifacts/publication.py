@@ -182,6 +182,44 @@ def _owned_directory_snapshot(
     return _stat_snapshot(os.fstat(directory.fd)), entries
 
 
+def _require_retained_directory_binding(
+    directory: OwnedDirectory,
+) -> os.stat_result:
+    """Prove the retained fd is still named by its retained parent entry."""
+    if directory.parent_fd is None or directory.name is None:
+        raise PublicationError("cache directory has no retained parent binding")
+    retained = os.fstat(directory.fd)
+    try:
+        named = os.stat(
+            directory.name,
+            dir_fd=directory.parent_fd,
+            follow_symlinks=False,
+        )
+    except FileNotFoundError as error:
+        raise PublicationError("cache directory binding disappeared") from error
+    if not stat.S_ISDIR(named.st_mode) or (
+        retained.st_dev,
+        retained.st_ino,
+    ) != (named.st_dev, named.st_ino):
+        raise PublicationError("cache directory binding changed")
+    return retained
+
+
+def _require_path_matches_retained_directory(
+    path: Path,
+    retained: os.stat_result,
+) -> None:
+    try:
+        visible = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError as error:
+        raise PublicationError("validated cache path disappeared") from error
+    if not stat.S_ISDIR(visible.st_mode) or (
+        retained.st_dev,
+        retained.st_ino,
+    ) != (visible.st_dev, visible.st_ino):
+        raise PublicationError("validated cache path changed")
+
+
 def _validated_cache_path(
     destination: OwnedDirectory,
     fingerprint: str,
@@ -189,16 +227,24 @@ def _validated_cache_path(
     status: str,
 ) -> Path:
     """Close the validation-to-return handoff window on a retained directory."""
+    retained = _require_retained_directory_binding(destination)
     before = _owned_directory_snapshot(destination)
     _validate_staging(destination, fingerprint, status=status)
+    _require_retained_directory_binding(destination)
     between = _owned_directory_snapshot(destination)
     _validate_staging(destination, fingerprint, status=status)
+    _require_retained_directory_binding(destination)
     after = _owned_directory_snapshot(destination)
     if before != between or between != after:
         raise PublicationError("cache changed during validation handoff")
+    _require_retained_directory_binding(destination)
     actual = _actual_path(destination)
+    _require_retained_directory_binding(destination)
+    _require_path_matches_retained_directory(actual, retained)
     if _owned_directory_snapshot(destination) != after:
         raise PublicationError("cache changed before validated path return")
+    _require_retained_directory_binding(destination)
+    _require_path_matches_retained_directory(actual, retained)
     return actual
 
 
@@ -283,6 +329,8 @@ def find_cached_result(
             actual = _validated_cache_path(
                 destination, fingerprint, status="accepted"
             )
+            retained = _require_retained_directory_binding(destination)
+            _require_path_matches_retained_directory(actual, retained)
     except (OSError, ValueError, PublicationError):
         return None
     return actual
@@ -305,6 +353,8 @@ def find_cached_smoke(
             actual = _validated_cache_path(
                 destination, fingerprint, status="smoke-test"
             )
+            retained = _require_retained_directory_binding(destination)
+            _require_path_matches_retained_directory(actual, retained)
     except (OSError, ValueError, PublicationError):
         return None
     return actual

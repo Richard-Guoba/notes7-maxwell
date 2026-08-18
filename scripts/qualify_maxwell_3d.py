@@ -296,7 +296,9 @@ def _publish_cavity_evidence_owned(
         verify_generator_source_identity(
             PROJECT_ROOT, source_identity, phase="before cache return"
         )
-        return cached
+        cached = find_cached_smoke(output, case.case_id, fingerprint)
+        if cached is not None:
+            return cached
 
     with output.temporary(prefix=f"{case.case_id}-") as staging:
         staging_path = staging.kernel_path
@@ -398,12 +400,14 @@ def main(
             verify_generator_source_identity(
                 PROJECT_ROOT, source_identity, phase="before cache return"
             )
-            print(
-                cached.relative_to(PROJECT_ROOT)
-                if cached.is_relative_to(PROJECT_ROOT)
-                else cached
-            )
-            return 0
+            cached = find_cached_smoke(output, case.case_id, fingerprint)
+            if cached is not None:
+                print(
+                    cached.relative_to(PROJECT_ROOT)
+                    if cached.is_relative_to(PROJECT_ROOT)
+                    else cached
+                )
+                return 0
         convergence = converge_cavity(
             case, expected_generator_source_identity=source_identity
         )

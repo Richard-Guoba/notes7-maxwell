@@ -31,6 +31,10 @@ if _RENAMEAT2 is not None:
     _RENAMEAT2.restype = ctypes.c_int
 
 
+class _OwnedChildExists(FileExistsError):
+    """Internal signal that an exclusive child name was already occupied."""
+
+
 def _lexical_absolute(path: Path) -> Path:
     raw = Path(path)
     if ".." in raw.parts:
@@ -147,21 +151,108 @@ def _rename_noreplace(
 
 
 def _remove_contents(descriptor: int) -> None:
-    for name in os.listdir(descriptor):
-        metadata = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
-        if stat.S_ISDIR(metadata.st_mode):
-            child = os.open(name, _DIRECTORY_FLAGS, dir_fd=descriptor)
-            try:
-                _remove_contents(child)
-            finally:
-                os.close(child)
-            os.rmdir(name, dir_fd=descriptor)
-        else:
-            os.unlink(name, dir_fd=descriptor)
+    before = _directory_snapshot(os.fstat(descriptor))
+    names = tuple(sorted(os.listdir(descriptor)))
+    observations: list[tuple[str, os.stat_result]] = []
+    # Opposite scan orders ensure a one-shot change to a later lexical entry
+    # cannot occur before that entry's identity is observed in both passes.
+    for name in reversed(names):
+        observed = _named_entry(descriptor, name)
+        if observed is None:
+            raise RuntimeError(
+                "entry changed during recursive cleanup; directory inventory "
+                f"has no stable snapshot: {name}"
+            )
+        observations.append((name, observed))
+    observations.sort(key=lambda item: item[0])
+    verified_names = tuple(sorted(os.listdir(descriptor)))
+    verified_observations: list[tuple[str, os.stat_result]] = []
+    for name in verified_names:
+        observed = _named_entry(descriptor, name)
+        if observed is None:
+            raise RuntimeError(
+                "entry changed during recursive cleanup; directory inventory "
+                f"has no stable snapshot: {name}"
+            )
+        verified_observations.append((name, observed))
+    after = _directory_snapshot(os.fstat(descriptor))
+    identities_match = len(observations) == len(verified_observations) and all(
+        first_name == second_name and _same_immutable_entry(first, second)
+        for (first_name, first), (second_name, second) in zip(
+            observations, verified_observations, strict=True
+        )
+    )
+    if names != verified_names or not identities_match or before != after:
+        raise RuntimeError(
+            "entry changed during recursive cleanup; directory inventory did "
+            "not retain a stable snapshot"
+        )
+    for name, observed in observations:
+        if not _remove_observed_named_entry(
+            descriptor,
+            name,
+            observed,
+            quarantine_prefix=".cleanup-child-",
+        ):
+            raise RuntimeError(
+                f"entry changed during recursive cleanup: {name}"
+            )
+
+
+def _directory_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
+    return _immutable_stat_snapshot(metadata)
+
+
+def _immutable_stat_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_mode,
+        metadata.st_nlink,
+        metadata.st_uid,
+        metadata.st_gid,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+    )
 
 
 def _same_inode(first: os.stat_result, second: os.stat_result) -> bool:
     return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
+def _same_entry(first: os.stat_result, second: os.stat_result) -> bool:
+    return _same_inode(first, second) and stat.S_IFMT(first.st_mode) == stat.S_IFMT(
+        second.st_mode
+    )
+
+
+def _same_immutable_entry(
+    first: os.stat_result, second: os.stat_result
+) -> bool:
+    return _immutable_stat_snapshot(first) == _immutable_stat_snapshot(second)
+
+
+def _same_entry_across_quarantine_rename(
+    first: os.stat_result, second: os.stat_result
+) -> bool:
+    """Compare every stable field while allowing rename's required ctime update."""
+    first_snapshot = _immutable_stat_snapshot(first)
+    second_snapshot = _immutable_stat_snapshot(second)
+    return first_snapshot[:-1] == second_snapshot[:-1]
+
+
+def _same_entry_after_owned_link_removal(
+    first: os.stat_result, second: os.stat_result
+) -> bool:
+    """Accept only the link-count/ctime transition caused by our prior unlink."""
+    first_snapshot = _immutable_stat_snapshot(first)
+    second_snapshot = _immutable_stat_snapshot(second)
+    return (
+        first_snapshot[:3] == second_snapshot[:3]
+        and first_snapshot[4:8] == second_snapshot[4:8]
+        and second.st_nlink == first.st_nlink - 1
+    )
 
 
 def _named_entry(parent_fd: int, name: str) -> os.stat_result | None:
@@ -169,6 +260,79 @@ def _named_entry(parent_fd: int, name: str) -> os.stat_result | None:
         return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
+
+
+def _restore_quarantined_entry(
+    parent_fd: int,
+    quarantine: str,
+    original_name: str,
+    expected: os.stat_result | None,
+) -> bool:
+    """Restore without replacement when the quarantined entry is still known."""
+    try:
+        _rename_noreplace(parent_fd, quarantine, parent_fd, original_name)
+    except (FileExistsError, FileNotFoundError):
+        return False
+    restored = _named_entry(parent_fd, original_name)
+    if restored is None:
+        return False
+    return expected is None or _same_entry(expected, restored)
+
+
+def _restore_after_failure(
+    error: BaseException,
+    parent_fd: int,
+    quarantine: str,
+    original_name: str,
+    expected: os.stat_result | None,
+) -> None:
+    try:
+        restored = _restore_quarantined_entry(
+            parent_fd,
+            quarantine,
+            original_name,
+            expected,
+        )
+    except BaseException as restore_error:
+        error.add_note(f"quarantine restoration failed: {restore_error}")
+    else:
+        if not restored:
+            error.add_note("quarantined entry could not be safely restored")
+
+
+def _read_quarantined_identity(
+    parent_fd: int,
+    quarantine: str,
+    original_name: str,
+    expected: os.stat_result,
+    *,
+    stage: str,
+) -> os.stat_result:
+    """Read quarantined metadata or atomically restore visibility before failing."""
+    try:
+        metadata = _named_entry(parent_fd, quarantine)
+    except BaseException as error:
+        _restore_after_failure(
+            error,
+            parent_fd,
+            quarantine,
+            original_name,
+            expected,
+        )
+        raise
+    if metadata is None:
+        error = RuntimeError(
+            f"quarantined entry identity inspection failed during {stage}"
+        )
+        _restore_after_failure(
+            error,
+            parent_fd,
+            quarantine,
+            original_name,
+            expected,
+        )
+        raise error
+    return metadata
 
 
 def _remove_owned_named_entry(
@@ -187,72 +351,135 @@ def _remove_owned_named_entry(
         or not _same_inode(retained, entry)
     ):
         return False
-    quarantine = f".cleanup-{secrets.token_hex(12)}"
-    try:
-        _rename_noreplace(parent_fd, name, parent_fd, quarantine)
-    except FileNotFoundError:
-        return False
-    moved_entry = _named_entry(parent_fd, quarantine)
-    if (
-        moved_entry is not None
-        and expected_type(moved_entry.st_mode)
-        and _same_inode(retained, moved_entry)
-    ):
-        if directory:
-            os.rmdir(quarantine, dir_fd=parent_fd)
-        else:
-            os.unlink(quarantine, dir_fd=parent_fd)
-        return True
-    try:
-        _rename_noreplace(parent_fd, quarantine, parent_fd, name)
-    except OSError:
-        # Preserve an unexpected entry under the quarantine name when its
-        # original name cannot be restored without replacement.
-        pass
-    return False
+    return _remove_observed_named_entry(
+        parent_fd,
+        name,
+        retained,
+        quarantine_prefix=".cleanup-owned-",
+    )
 
 
 def _remove_observed_named_entry(
     parent_fd: int,
     name: str,
     observed: os.stat_result,
+    *,
+    quarantine_prefix: str = ".rejected-",
 ) -> bool:
     """Remove the exact observed entry after isolating it under a random name."""
-    current = _named_entry(parent_fd, name)
-    if current is None or not _same_inode(observed, current):
-        return False
-    quarantine = f".rejected-{secrets.token_hex(12)}"
+    quarantine = f"{quarantine_prefix}{secrets.token_hex(12)}"
     try:
         _rename_noreplace(parent_fd, name, parent_fd, quarantine)
     except FileNotFoundError:
         return False
-    isolated = _named_entry(parent_fd, quarantine)
-    if isolated is None or not _same_inode(observed, isolated):
-        try:
-            _rename_noreplace(parent_fd, quarantine, parent_fd, name)
-        except OSError:
-            pass
+    isolated = _read_quarantined_identity(
+        parent_fd,
+        quarantine,
+        name,
+        observed,
+        stage="initial inspection",
+    )
+    if not _same_entry_across_quarantine_rename(observed, isolated):
+        _restore_quarantined_entry(
+            parent_fd,
+            quarantine,
+            name,
+            isolated,
+        )
         return False
     if stat.S_ISDIR(isolated.st_mode):
+        descriptor: int | None = None
+        inspection_failure: BaseException | None = None
+        descriptor_matches = False
         try:
             descriptor = os.open(quarantine, _DIRECTORY_FLAGS, dir_fd=parent_fd)
-        except OSError:
+            descriptor_matches = _same_immutable_entry(
+                isolated, os.fstat(descriptor)
+            )
+            if descriptor_matches:
+                _remove_contents(descriptor)
+        except BaseException as error:
+            inspection_failure = error
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except BaseException as close_error:
+                if inspection_failure is None:
+                    inspection_failure = close_error
+                else:
+                    inspection_failure.add_note(
+                        f"quarantine descriptor close failed: {close_error}"
+                    )
+        if inspection_failure is not None:
+            _restore_after_failure(
+                inspection_failure,
+                parent_fd,
+                quarantine,
+                name,
+                isolated,
+            )
+            raise inspection_failure
+        if not descriptor_matches:
+            _restore_quarantined_entry(
+                parent_fd,
+                quarantine,
+                name,
+                isolated,
+            )
+            return False
+        final = _read_quarantined_identity(
+            parent_fd,
+            quarantine,
+            name,
+            observed,
+            stage="final inspection",
+        )
+        if not _same_entry(observed, final):
+            _restore_quarantined_entry(
+                parent_fd,
+                quarantine,
+                name,
+                final,
+            )
             return False
         try:
-            if not _same_inode(observed, os.fstat(descriptor)):
-                return False
-            _remove_contents(descriptor)
-        finally:
-            os.close(descriptor)
-        final = _named_entry(parent_fd, quarantine)
-        if final is None or not _same_inode(observed, final):
-            return False
-        os.rmdir(quarantine, dir_fd=parent_fd)
+            os.rmdir(quarantine, dir_fd=parent_fd)
+        except BaseException as error:
+            _restore_after_failure(
+                error,
+                parent_fd,
+                quarantine,
+                name,
+                final,
+            )
+            raise
     else:
-        final = _named_entry(parent_fd, quarantine)
-        if final is None or not _same_inode(observed, final):
+        final = _read_quarantined_identity(
+            parent_fd,
+            quarantine,
+            name,
+            observed,
+            stage="final inspection",
+        )
+        if not _same_immutable_entry(isolated, final):
+            _restore_quarantined_entry(
+                parent_fd,
+                quarantine,
+                name,
+                final,
+            )
             return False
-        os.unlink(quarantine, dir_fd=parent_fd)
+        try:
+            os.unlink(quarantine, dir_fd=parent_fd)
+        except BaseException as error:
+            _restore_after_failure(
+                error,
+                parent_fd,
+                quarantine,
+                name,
+                final,
+            )
+            raise
     return True
 
 
@@ -294,34 +521,187 @@ class OwnedDirectory:
         cleanup_on_close: bool = False,
     ) -> OwnedDirectory:
         component = _safe_name(name, label="directory name")
-        if create:
-            try:
-                os.mkdir(component, mode=mode, dir_fd=self.fd)
-            except FileExistsError:
-                pass
-        try:
-            child_fd = os.open(component, _DIRECTORY_FLAGS, dir_fd=self.fd)
-        except OSError as error:
-            if error.errno in {errno.ELOOP, errno.ENOTDIR}:
-                raise ValueError(f"directory child contains a link: {component}") from error
-            raise
-        return OwnedDirectory(
-            path=self.path / component,
-            fd=child_fd,
-            parent_fd=os.dup(self.fd),
-            name=component,
+        return self._acquire_child(
+            component,
+            create=create,
+            exclusive_create=False,
+            mode=mode,
             cleanup_on_close=cleanup_on_close,
         )
+
+    def _acquire_child(
+        self,
+        component: str,
+        *,
+        create: bool,
+        exclusive_create: bool,
+        mode: int,
+        cleanup_on_close: bool,
+    ) -> OwnedDirectory:
+        parent_fd: int | None = None
+        child_fd: int | None = None
+        created: os.stat_result | None = None
+        failure: BaseException | None = None
+        try:
+            parent_fd = os.dup(self.fd)
+            if create:
+                try:
+                    os.mkdir(component, mode=mode, dir_fd=self.fd)
+                except FileExistsError:
+                    if exclusive_create:
+                        raise _OwnedChildExists(component)
+                else:
+                    try:
+                        parent_after_mkdir = _directory_snapshot(
+                            os.fstat(self.fd)
+                        )
+                    except BaseException as parent_snapshot_error:
+                        try:
+                            immediate = _named_entry(self.fd, component)
+                        except BaseException as identity_error:
+                            parent_snapshot_error.add_note(
+                                "created directory identity read also failed: "
+                                f"{identity_error}"
+                            )
+                        else:
+                            if immediate is not None and stat.S_ISDIR(
+                                immediate.st_mode
+                            ):
+                                created = immediate
+                            else:
+                                parent_snapshot_error.add_note(
+                                    "created directory identity is unavailable"
+                                )
+                        raise parent_snapshot_error
+                    identity_failure: BaseException | None = None
+                    try:
+                        created = _named_entry(self.fd, component)
+                    except BaseException as error:
+                        identity_failure = error
+                    else:
+                        if created is None or not stat.S_ISDIR(created.st_mode):
+                            identity_failure = RuntimeError(
+                                "created directory identity is unavailable: "
+                                f"{component}"
+                            )
+                    if identity_failure is not None:
+                        recovery_fd: int | None = None
+                        try:
+                            recovery_fd = os.open(
+                                component,
+                                _DIRECTORY_FLAGS,
+                                dir_fd=self.fd,
+                            )
+                            recovered = os.fstat(recovery_fd)
+                            rebound = _named_entry(self.fd, component)
+                            parent_after_recovery = _directory_snapshot(
+                                os.fstat(self.fd)
+                            )
+                            if (
+                                stat.S_ISDIR(recovered.st_mode)
+                                and rebound is not None
+                                and _same_entry(recovered, rebound)
+                                and parent_after_mkdir == parent_after_recovery
+                            ):
+                                created = recovered
+                            else:
+                                identity_failure.add_note(
+                                    "created directory changed during identity recovery"
+                                )
+                        except BaseException as recovery_error:
+                            identity_failure.add_note(
+                                "created directory identity recovery failed: "
+                                f"{recovery_error}"
+                            )
+                        finally:
+                            if recovery_fd is not None:
+                                try:
+                                    os.close(recovery_fd)
+                                except BaseException as close_error:
+                                    identity_failure.add_note(
+                                        "identity recovery descriptor close failed: "
+                                        f"{close_error}"
+                                    )
+                        raise identity_failure
+            try:
+                child_fd = os.open(component, _DIRECTORY_FLAGS, dir_fd=self.fd)
+            except OSError as error:
+                if error.errno in {errno.ELOOP, errno.ENOTDIR}:
+                    raise ValueError(
+                        f"directory child contains a link: {component}"
+                    ) from error
+                raise
+            opened = os.fstat(child_fd)
+            named = _named_entry(self.fd, component)
+            if (
+                named is None
+                or not stat.S_ISDIR(named.st_mode)
+                or not _same_entry(opened, named)
+                or (created is not None and not _same_entry(created, opened))
+            ):
+                raise ValueError(
+                    f"directory child changed during acquisition: {component}"
+                )
+            owned = OwnedDirectory(
+                path=self.path / component,
+                fd=child_fd,
+                parent_fd=parent_fd,
+                name=component,
+                cleanup_on_close=cleanup_on_close,
+            )
+            child_fd = None
+            parent_fd = None
+            return owned
+        except BaseException as error:
+            failure = error
+            raise
+        finally:
+            for descriptor, label in (
+                (child_fd, "child"),
+                (parent_fd, "parent"),
+            ):
+                if descriptor is not None:
+                    try:
+                        os.close(descriptor)
+                    except OSError as cleanup_error:
+                        if failure is not None:
+                            failure.add_note(
+                                f"{label} descriptor close failed: {cleanup_error}"
+                            )
+                        else:
+                            raise
+            if failure is not None and created is not None:
+                try:
+                    removed = _remove_owned_named_entry(
+                        self.fd,
+                        component,
+                        created,
+                        directory=True,
+                    )
+                except BaseException as cleanup_error:
+                    failure.add_note(
+                        f"created child cleanup failed: {cleanup_error}"
+                    )
+                else:
+                    if not removed:
+                        failure.add_note(
+                            "created child changed before failure cleanup"
+                        )
 
     def temporary(self, *, prefix: str) -> OwnedDirectory:
         _safe_name(prefix, label="temporary prefix")
         for _ in range(128):
             name = f".{prefix}{secrets.token_hex(8)}"
             try:
-                os.mkdir(name, mode=0o700, dir_fd=self.fd)
-            except FileExistsError:
+                return self._acquire_child(
+                    name,
+                    create=True,
+                    exclusive_create=True,
+                    mode=0o700,
+                    cleanup_on_close=True,
+                )
+            except _OwnedChildExists:
                 continue
-            return self.child(name, cleanup_on_close=True)
         raise FileExistsError("could not allocate a unique staging directory")
 
     def names(self) -> tuple[str, ...]:
@@ -361,8 +741,7 @@ class OwnedDirectory:
                     raise OSError("atomic file write made no progress")
                 view = view[written:]
             os.fsync(descriptor)
-            os.close(descriptor)
-            descriptor = None
+            retained = os.fstat(descriptor)
             os.link(
                 temporary,
                 destination,
@@ -372,19 +751,38 @@ class OwnedDirectory:
             )
             destination_linked = True
             os.fsync(self.fd)
+            retained = os.fstat(descriptor)
+            os.close(descriptor)
+            descriptor = None
             if not _remove_owned_named_entry(
                 self.fd, temporary, retained, directory=False
             ):
                 raise RuntimeError("atomic temporary entry changed during commit")
         except BaseException as error:
-            if retained is None and descriptor is not None:
+            if descriptor is not None:
                 try:
-                    retained = os.stat(f"/proc/self/fd/{descriptor}")
+                    current = os.fstat(descriptor)
                 except OSError as cleanup_error:
-                    error.add_note(
-                        "could not identify temporary inode for safe cleanup: "
-                        f"{cleanup_error}"
-                    )
+                    if retained is None:
+                        try:
+                            retained = os.stat(f"/proc/self/fd/{descriptor}")
+                        except OSError as identity_error:
+                            error.add_note(
+                                "could not identify temporary inode for safe "
+                                f"cleanup: {identity_error}"
+                            )
+                    else:
+                        error.add_note(
+                            "could not refresh temporary inode for safe cleanup: "
+                            f"{cleanup_error}"
+                        )
+                else:
+                    if retained is None or _same_inode(retained, current):
+                        retained = current
+                    else:
+                        error.add_note(
+                            "temporary descriptor identity changed before cleanup"
+                        )
             if descriptor is not None:
                 try:
                     os.close(descriptor)
@@ -394,9 +792,9 @@ class OwnedDirectory:
                 cleanup_names = (
                     (destination,) if destination_linked else ()
                 ) + (temporary,)
-                for cleanup_name in cleanup_names:
+                for index, cleanup_name in enumerate(cleanup_names):
                     try:
-                        _remove_owned_named_entry(
+                        removed = _remove_owned_named_entry(
                             self.fd,
                             cleanup_name,
                             retained,
@@ -407,6 +805,24 @@ class OwnedDirectory:
                             "atomic cleanup failed for "
                             f"{cleanup_name}: {cleanup_error}"
                         )
+                    else:
+                        if removed and index + 1 < len(cleanup_names):
+                            try:
+                                remaining = _named_entry(
+                                    self.fd, cleanup_names[index + 1]
+                                )
+                            except BaseException as cleanup_error:
+                                error.add_note(
+                                    "remaining atomic link identity refresh "
+                                    f"failed: {cleanup_error}"
+                                )
+                            else:
+                                if remaining is not None and (
+                                    _same_entry_after_owned_link_removal(
+                                        retained, remaining
+                                    )
+                                ):
+                                    retained = remaining
             raise
 
     def hardlink_from(self, source: OwnedDirectory, name: str) -> None:
@@ -479,15 +895,29 @@ class OwnedDirectory:
     def close(self) -> None:
         if self._closed:
             return
+        failure: BaseException | None = None
         try:
             if self.cleanup_on_close and not self._moved:
                 _remove_contents(self.fd)
                 self._remove_owned_entry()
-        finally:
-            os.close(self.fd)
-            if self.parent_fd is not None:
-                os.close(self.parent_fd)
-            self._closed = True
+        except BaseException as error:
+            failure = error
+        for descriptor, label in (
+            (self.fd, "owned directory"),
+            (self.parent_fd, "owned parent"),
+        ):
+            if descriptor is None:
+                continue
+            try:
+                os.close(descriptor)
+            except BaseException as close_error:
+                if failure is None:
+                    failure = close_error
+                else:
+                    failure.add_note(f"{label} close failed: {close_error}")
+        self._closed = True
+        if failure is not None:
+            raise failure
 
 
 def open_owned_directory(

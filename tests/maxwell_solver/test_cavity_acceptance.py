@@ -998,6 +998,82 @@ def test_qualifier_cache_hit_precedes_convergence_and_rendering(
     assert str(destination) in capsys.readouterr().out
 
 
+def test_qualifier_revalidates_cache_after_source_check(
+    tmp_path: Path, task14_cavity_case, monkeypatch, capsys
+) -> None:
+    """Catch a whole-cache replacement during the final source verification."""
+    from experiments.maxwell_solver.artifacts.records import (
+        build_manifest,
+        case_fingerprint,
+        write_json_record,
+    )
+
+    root = tmp_path / "wsl_validation"
+    destination_parent = root / "_smoke" / task14_cavity_case.case_id
+    destination_parent.mkdir(parents=True)
+    versions = qualify_maxwell_3d.current_backend_versions()
+    source_identity = qualify_maxwell_3d.current_generator_source_identity()
+    fingerprint = case_fingerprint(
+        task14_cavity_case,
+        versions,
+        environment_lock_sha256=qualify_maxwell_3d._sha256(
+            qualify_maxwell_3d._LOCK
+        ),
+        generator_source_identity=source_identity,
+    )
+    destination = destination_parent / fingerprint
+    destination.mkdir()
+    write_json_record(
+        {
+            "schema_version": 1,
+            "status": "smoke-test",
+            "case_fingerprint": fingerprint,
+        },
+        destination / "result.json",
+    )
+    manifest = build_manifest(
+        destination,
+        fingerprint,
+        descriptions={
+            "result.json": {"physical_meaning": "cache sentinel", "units": "mixed"}
+        },
+    )
+    write_json_record(manifest, destination / "manifest.json")
+    displaced = tmp_path / "source-checked-cache"
+    real_verify = qualify_maxwell_3d.verify_generator_source_identity
+
+    def replace_during_source_check(*args, **kwargs):
+        result = real_verify(*args, **kwargs)
+        if kwargs.get("phase") == "before cache return":
+            destination.rename(displaced)
+            destination.mkdir()
+            (destination / "invalid.txt").write_text(
+                "replacement", encoding="utf-8"
+            )
+        return result
+
+    def forbidden_convergence(*args, **kwargs):
+        raise AssertionError("cache replacement reached numerical work")
+
+    monkeypatch.setattr(
+        qualify_maxwell_3d,
+        "verify_generator_source_identity",
+        replace_during_source_check,
+    )
+    monkeypatch.setattr(
+        qualify_maxwell_3d, "converge_cavity", forbidden_convergence
+    )
+
+    with pytest.raises(AssertionError, match="reached numerical work"):
+        qualify_maxwell_3d.main(
+            ["--output-root", str(root)], trusted_root=tmp_path
+        )
+
+    assert capsys.readouterr().out == ""
+    assert (destination / "invalid.txt").read_text(encoding="utf-8") == "replacement"
+    assert (displaced / "manifest.json").is_file()
+
+
 def test_qualifier_requires_existing_link_free_native_parent(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="ancestor does not exist"):
         qualify_maxwell_3d._validate_output_root(
