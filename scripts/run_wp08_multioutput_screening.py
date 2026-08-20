@@ -28,7 +28,7 @@ from experiments.maxwell_device.metrics import evaluate_convergence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = Path(
-    "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix1"
+    "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2"
 )
 ORIGINAL_CASES = (
     PROJECT_ROOT / "cases/device/wp08-directional-coupler-original-geometry-rejected.json",
@@ -77,6 +77,7 @@ def _start_execution(output: Path) -> tuple[dict[str, object], Path]:
     history = output / "execution-history"
     history.mkdir(parents=True, exist_ok=True)
     path = history / f"{execution_id}.json"
+    record["execution_history_path"] = str(path)
     with path.open("x", encoding="utf-8") as handle:
         handle.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
     return record, path
@@ -237,6 +238,31 @@ def _symmetry_metrics(multiport_metrics: dict[str, object]) -> dict[str, object]
     }
 
 
+def _forward_coupler_metrics(multiport_metrics: dict[str, object]) -> dict[str, object]:
+    """Forward bar/cross selected-mode metrics, explicitly excluding passive_left."""
+    selected: dict[str, dict[str, float]] = {}
+    for record in multiport_metrics.get("mode_records", []):
+        if record.get("direction") != "away_from_device" or record.get("channel") not in {"bar:1", "cross:1"}:
+            continue
+        selected[str(record["channel"]).split(":", 1)[0]] = dict(record.get("amplitude", {}))
+    if set(selected) != {"bar", "cross"}:
+        return {"available": False, "reason": "bar:1 and cross:1 forward mode records are required"}
+    bar_power, cross_power = float(selected["bar"]["power"]), float(selected["cross"]["power"])
+    total = bar_power + cross_power
+    if total <= 0.0:
+        return {"available": False, "reason": "bar/cross forward selected-mode power is zero"}
+    phase = float(selected["bar"]["phase_rad"]) - float(selected["cross"]["phase_rad"])
+    phase = (phase + math.pi) % (2.0 * math.pi) - math.pi
+    return {
+        "available": True,
+        "named_forward_selected_mode_powers": {"bar": bar_power, "cross": cross_power},
+        "named_forward_selected_mode_split_ratio": {"bar": bar_power / total, "cross": cross_power / total},
+        "named_forward_normalized_imbalance": abs(bar_power - cross_power) / total,
+        "named_forward_bar_minus_cross_phase_rad": phase,
+        "excludes_port": "passive_left",
+    }
+
+
 def _result_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
     identity = {
         "generator_version": GENERATOR_VERSION,
@@ -251,6 +277,10 @@ def _result_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, s
 
 def _existing_result(output: Path, case: DeviceCase, resolution: int, versions: dict[str, str]) -> dict[str, object] | None:
     """Reuse only complete, exact, manifest-verified evidence bundles."""
+    expected_files = {
+        "input.json", "result.json", "fields.npz", "permittivity.png",
+        "field_ez_magnitude.png", "solver.log", "run-metadata.log",
+    }
     for path in sorted((output / case.case_id).glob("*/result.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
         if int(record.get("resolution", -1)) != resolution:
@@ -266,13 +296,41 @@ def _existing_result(output: Path, case: DeviceCase, resolution: int, versions: 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("fingerprint") != _result_fingerprint(case, resolution, versions):
             raise ValueError(f"fingerprint does not match requested case and solver: {root}")
-        for item in manifest.get("files", []):
+        files = manifest.get("files")
+        if not isinstance(files, list):
+            raise ValueError(f"manifest files are missing: {root}")
+        names = [item.get("path") for item in files if isinstance(item, dict)]
+        if len(names) != len(files) or len(set(names)) != len(names) or not expected_files.issubset(set(names)):
+            raise ValueError(f"manifest lacks expected entries: {root}")
+        for item in files:
             artifact = root / item["path"]
-            if not artifact.is_file() or hashlib.sha256(artifact.read_bytes()).hexdigest() != item["sha256"]:
+            if not artifact.is_file() or artifact.stat().st_size != item.get("bytes") or hashlib.sha256(artifact.read_bytes()).hexdigest() != item.get("sha256"):
                 raise ValueError(f"manifest hash mismatch: {artifact}")
-        if record.get("case_id") != case.case_id or not dict(record.get("execution", {})).get("execution_id"):
+        result_execution = dict(record.get("execution", {}))
+        manifest_execution = dict(manifest.get("execution", {}))
+        execution_id = result_execution.get("execution_id")
+        if record.get("case_id") != case.case_id or not execution_id:
             raise ValueError(f"result lacks matching execution provenance: {root}")
+        if manifest_execution.get("execution_id") != execution_id:
+            raise ValueError(f"execution ID mismatch between result and manifest: {root}")
+        metadata = dict(
+            line.split("=", 1)
+            for line in (root / "run-metadata.log").read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        if metadata.get("execution_id") != execution_id:
+            raise ValueError(f"execution ID mismatch between result and run metadata: {root}")
+        history_path = output / "execution-history" / f"{execution_id}.json"
+        if not history_path.is_file():
+            raise ValueError(f"execution history is missing: {history_path}")
+        history_execution = json.loads(history_path.read_text(encoding="utf-8"))
+        if history_execution.get("execution_id") != execution_id:
+            raise ValueError(f"execution ID mismatch with immutable history: {history_path}")
         record["result_path"] = str(root)
+        record["producer_execution"] = result_execution
+        record["producer_execution_history_path"] = str(history_path)
+        record["producer_solver_log_path"] = str(root / "solver.log")
+        record["producer_run_metadata_log_path"] = str(root / "run-metadata.log")
         return record
     return None
 
@@ -322,9 +380,12 @@ def _write_summary_csv(output: Path, execution_id: str, candidates: list[dict[st
                 "selected_output_modal_powers": json.dumps(metrics.get("selected_output_mode_powers", {}), sort_keys=True),
                 "backward_output_modal_powers": json.dumps(metrics.get("incoming_output_mode_powers", {}), sort_keys=True),
                 "s_parameters": json.dumps(record.get("s_parameters", {}), sort_keys=True),
-                "modal_output_split_ratio": json.dumps(record.get("modal_output_metrics", {}).get("splitting_ratio", {}), sort_keys=True),
-                "modal_output_imbalance": record.get("modal_output_metrics", {}).get("imbalance"),
-                "modal_output_phase_difference_rad": record.get("modal_output_metrics", {}).get("output_phase_difference_rad"),
+                "all_output_modal_split_ratio": json.dumps(record.get("modal_output_metrics", {}).get("splitting_ratio", {}), sort_keys=True),
+                "all_output_modal_imbalance": record.get("modal_output_metrics", {}).get("imbalance"),
+                "all_output_modal_phase_difference_rad": record.get("modal_output_metrics", {}).get("output_phase_difference_rad"),
+                "forward_bar_cross_selected_mode_split_ratio": json.dumps(record.get("forward_coupler_metrics", {}).get("named_forward_selected_mode_split_ratio", {}), sort_keys=True),
+                "forward_bar_cross_normalized_imbalance": record.get("forward_coupler_metrics", {}).get("named_forward_normalized_imbalance"),
+                "forward_bar_minus_cross_phase_rad": record.get("forward_coupler_metrics", {}).get("named_forward_bar_minus_cross_phase_rad"),
                 "active_input_reflected_flux_power": metrics.get("active_input_reflected_flux_power"),
                 "outgoing_left_fluxes": json.dumps(metrics.get("outgoing_left_fluxes", {}), sort_keys=True),
                 "result_path": record["result_path"],
@@ -407,21 +468,16 @@ def main() -> int:
                     with _capture_solver_output(captured_log):
                         result = solve_device(run_case, resolution)
                     destination = publish_result(case=run_case, result=result, output_root=output, solver_versions=versions, solver_output_log=captured_log.read_text(encoding="utf-8"), execution_metadata=execution)
-                    metrics = dict(result.metrics)
-                    multiport_metrics = dict(result.multiport_metrics)
-                    result_path = str(destination)
-                    incident_power, reflected_power = result.incident_power, result.reflected_power
-                    total_transmitted_power, desired_mode_power = result.total_transmitted_power, result.desired_mode_power
-                    power_checks, s_parameters = dict(result.power_checks), dict(result.s_parameters)
-                    result_execution = execution
-                else:
-                    metrics = dict(existing["metrics"])
-                    multiport_metrics = dict(existing.get("multiport_metrics", {}))
-                    result_path = str(existing["result_path"])
-                    incident_power, reflected_power = existing["incident_power"], existing["reflected_power"]
-                    total_transmitted_power, desired_mode_power = existing["total_transmitted_power"], existing["desired_mode_power"]
-                    power_checks, s_parameters = dict(existing.get("power_checks", {})), dict(existing.get("s_parameters", {}))
-                    result_execution = dict(existing.get("execution", {}))
+                    existing = _existing_result(output, run_case, resolution, versions)
+                    if existing is None:
+                        raise RuntimeError(f"published result cannot be revalidated: {destination}")
+                metrics = dict(existing["metrics"])
+                multiport_metrics = dict(existing.get("multiport_metrics", {}))
+                result_path = str(existing["result_path"])
+                incident_power, reflected_power = existing["incident_power"], existing["reflected_power"]
+                total_transmitted_power, desired_mode_power = existing["total_transmitted_power"], existing["desired_mode_power"]
+                power_checks, s_parameters = dict(existing.get("power_checks", {})), dict(existing.get("s_parameters", {}))
+                result_execution = dict(existing["producer_execution"])
                 symmetry = _symmetry_metrics(multiport_metrics) if "symmetric-y" in case.case_id else {}
                 modal_output_metrics = {
                     "splitting_ratio": multiport_metrics.get("splitting_ratio", {}),
@@ -429,12 +485,18 @@ def main() -> int:
                     "output_phase_difference_rad": multiport_metrics.get("output_phase_difference_rad"),
                 }
                 candidate["records"].append({
-                    "resolution": resolution, "result_path": result_path, "captured_solver_log": str(captured_log),
+                    "resolution": resolution, "result_path": result_path, "captured_solver_log": existing["producer_solver_log_path"],
                     "incident_power": incident_power, "reflected_power": reflected_power,
                     "total_transmitted_power": total_transmitted_power, "desired_mode_power": desired_mode_power,
                     "metrics": metrics, "power_checks": power_checks,
                     "s_parameters": s_parameters, "modal_output_metrics": modal_output_metrics,
                     "result_execution": result_execution,
+                    "producer_execution_history_path": existing["producer_execution_history_path"],
+                    "producer_solver_log_path": existing["producer_solver_log_path"],
+                    "producer_run_metadata_log_path": existing["producer_run_metadata_log_path"],
+                    "deduplicated_existing_bundle": result_execution.get("execution_id") != execution.get("execution_id"),
+                    "solver_attempt_log_path": str(captured_log) if captured_log.is_file() else None,
+                    "forward_coupler_metrics": _forward_coupler_metrics(multiport_metrics) if "directional-coupler" in case.case_id else {},
                     "symmetry": symmetry,
                 })
                 levels.append({"resolution": resolution, "total_transmission": float(metrics["total_transmission"])})
