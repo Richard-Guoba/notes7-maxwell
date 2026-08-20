@@ -584,19 +584,29 @@ class Polygon:
         return min(x_values), min(y_values), max(x_values), max(y_values)
 
 
-def _curvature_radii(points: tuple[Point, ...]) -> tuple[float, ...]:
-    radii = []
-    for first, middle, last in zip(points, points[1:], points[2:]):
+def _curvature_samples(points: tuple[Point, ...]) -> tuple[tuple[int, float], ...]:
+    samples = []
+    for index, (first, middle, last) in enumerate(
+        zip(points, points[1:], points[2:]),
+        start=1,
+    ):
         twice_area = abs(_cross(first, middle, last))
         if twice_area == 0.0:
             continue
-        radii.append(
-            math.dist(first, middle)
-            * math.dist(middle, last)
-            * math.dist(last, first)
-            / (2.0 * twice_area)
+        samples.append(
+            (
+                index,
+                math.dist(first, middle)
+                * math.dist(middle, last)
+                * math.dist(last, first)
+                / (2.0 * twice_area),
+            )
         )
-    return tuple(radii)
+    return tuple(samples)
+
+
+def _curvature_radii(points: tuple[Point, ...]) -> tuple[float, ...]:
+    return tuple(radius for _, radius in _curvature_samples(points))
 
 
 def _check_minimum_radius(
@@ -655,7 +665,10 @@ def centerline_to_polygon(
             raise ValueError("minimum bend radius must be positive")
         if radii and min(radii) + 1e-12 < limit:
             raise ValueError("centerline violates the minimum bend radius")
-    if radii and min(radii) <= 0.5 * max(path_widths) + 1e-12:
+    if any(
+        radius <= 0.5 * path_widths[index] + 1e-12
+        for index, radius in _curvature_samples(points)
+    ):
         raise ValueError("waveguide offset collapse at the sampled bend radius")
 
     directions = _segment_directions(points)
@@ -716,7 +729,7 @@ class NamedPolygon:
         return Polygon(self.vertices)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class WaveguidePath:
     """Named centerline, per-sample widths, and its validated polygon."""
 
@@ -724,6 +737,39 @@ class WaveguidePath:
     centerline: Centerline
     widths: tuple[float, ...]
     polygon: Polygon
+
+    def __init__(
+        self,
+        name: str,
+        centerline: CenterlineProtocol,
+        width: float | Sequence[float],
+        polygon: Polygon | None = None,
+        *,
+        minimum_radius: float | None = None,
+    ) -> None:
+        validated_name = _name(name)
+        concrete = Centerline(
+            centerline.points,
+            centerline.start_tangent,
+            centerline.end_tangent,
+        )
+        path_widths = _widths(width, len(concrete.points))
+        derived_polygon = centerline_to_polygon(
+            concrete,
+            path_widths,
+            minimum_radius=minimum_radius,
+        )
+        if polygon is not None:
+            if not isinstance(polygon, Polygon):
+                raise ValueError("supplied path polygon must be a Polygon")
+            if polygon != derived_polygon:
+                raise ValueError(
+                    "supplied path polygon does not match the centerline and widths"
+                )
+        object.__setattr__(self, "name", validated_name)
+        object.__setattr__(self, "centerline", concrete)
+        object.__setattr__(self, "widths", path_widths)
+        object.__setattr__(self, "polygon", derived_polygon)
 
 
 def waveguide_path(
@@ -734,14 +780,12 @@ def waveguide_path(
     minimum_radius: float | None = None,
 ) -> WaveguidePath:
     """Build one independently named, validated centerline-derived path."""
-    concrete = Centerline(
-        centerline.points, centerline.start_tangent, centerline.end_tangent
+    return WaveguidePath(
+        name,
+        centerline,
+        width,
+        minimum_radius=minimum_radius,
     )
-    path_widths = _widths(width, len(concrete.points))
-    polygon = centerline_to_polygon(
-        concrete, path_widths, minimum_radius=minimum_radius
-    )
-    return WaveguidePath(_name(name), concrete, path_widths, polygon)
 
 
 def _mapping_values(

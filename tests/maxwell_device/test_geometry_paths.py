@@ -73,11 +73,21 @@ def test_all_seven_factories_have_deterministic_endpoint_and_tangent_contracts()
     assert s_bend.points[2] == (3.0, 3.0)
 
     euler = geometry.euler_centerline(
-        (0, 0), length=2, start_tangent=(1, 0), end_curvature=0, samples=5
+        (1, -1),
+        length=2,
+        start_tangent=(1, 0),
+        end_curvature=0.5 * math.pi,
+        samples=3,
     )
-    assert euler.start_point == (0.0, 0.0)
-    assert euler.end_point == pytest.approx((2.0, 0.0))
-    assert euler.start_tangent == euler.end_tangent == (1.0, 0.0)
+    assert euler.start_point == (1.0, -1.0)
+    assert euler.points[1] == pytest.approx(
+        (1.995184726672197, -0.9019828596704393)
+    )
+    assert euler.end_point == pytest.approx(
+        (2.6295780108358424, -0.12897240630770235)
+    )
+    assert euler.start_tangent == (1.0, 0.0)
+    assert euler.end_tangent == pytest.approx((0.0, 1.0), abs=1e-12)
 
     polynomial = geometry.polynomial_centerline(
         (0, 2), (0, 0, 1), samples=3
@@ -228,6 +238,26 @@ def test_waveguide_polygon_rejects_radius_violation_collapse_and_crossing():
         geometry.centerline_to_polygon(crossing, 0.1)
 
 
+def test_offset_collapse_associates_width_with_its_local_bend():
+    geometry = _geometry_paths()
+    centerline = geometry.Centerline(
+        (
+            (-10, 0),
+            (-5, 0),
+            (0, 0),
+            (math.sqrt(2), 2 - math.sqrt(2)),
+            (2, 2),
+        )
+    )
+
+    accepted = geometry.centerline_to_polygon(
+        centerline, (6, 6, 0.5, 0.5, 0.5)
+    )
+    assert accepted.signed_area > 0
+    with pytest.raises(ValueError, match="offset collapse"):
+        geometry.centerline_to_polygon(centerline, (6, 6, 0.5, 4, 0.5))
+
+
 def test_arbitrary_polygons_normalize_closure_winding_and_start_vertex():
     geometry = _geometry_paths()
 
@@ -285,19 +315,53 @@ def test_layout_supports_multiple_named_paths_polygons_and_unique_names():
         geometry.GeometryLayout((horizontal,), (geometry.NamedPolygon("horizontal", mask.vertices),))
 
 
+def test_direct_waveguide_path_construction_cannot_bypass_invariants():
+    geometry = _geometry_paths()
+    centerline = geometry.straight_centerline((0, 0), (2, 0))
+    matching = geometry.centerline_to_polygon(centerline, 1)
+    unrelated = geometry.Polygon(((10, 0), (11, 0), (11, 1), (10, 1)))
+
+    direct = geometry.WaveguidePath("direct", centerline, [1, 1], matching)
+    assert direct == geometry.waveguide_path("direct", centerline, 1)
+    with pytest.raises(ValueError, match="nonempty"):
+        geometry.WaveguidePath(" ", centerline, (1, 1), matching)
+    with pytest.raises(ValueError, match="finite"):
+        geometry.WaveguidePath("direct", centerline, (1, math.inf), matching)
+    with pytest.raises(ValueError, match="sample count"):
+        geometry.WaveguidePath("direct", centerline, (1,), matching)
+    with pytest.raises(ValueError, match="does not match"):
+        geometry.WaveguidePath("direct", centerline, (1, 1), unrelated)
+
+
 def test_canonical_geometry_bytes_ignore_mapping_order_sequence_type_and_polygon_form():
     geometry = _geometry_paths()
-    path_a = geometry.waveguide_path(
-        "a", geometry.straight_centerline((0, 0), (2, 0), samples=3), [1, 2, 1]
+    tuple_path_a = geometry.waveguide_path(
+        "a", geometry.straight_centerline((0, 0), (2, 0), samples=3), (1, 2, 1)
     )
-    path_b = geometry.waveguide_path(
-        "b", geometry.straight_centerline((3, 0), (3, 2)), 1
+    tuple_path_b = geometry.waveguide_path(
+        "b", geometry.straight_centerline((3, 0), (3, 2)), (1, 1)
     )
-    polygon_a = geometry.NamedPolygon("mask", ((0, 0), (1, 0), (1, 1), (0, 1)))
-    polygon_b = geometry.NamedPolygon("mask", ((1, 1), (1, 0), (0, 0), (0, 1)))
+    list_path_a = geometry.waveguide_path(
+        "a", geometry.straight_centerline([0, 0], [2, 0], samples=3), [1, 2, 1]
+    )
+    list_path_b = geometry.waveguide_path(
+        "b", geometry.straight_centerline([3, 0], [3, 2]), [1, 1]
+    )
+    tuple_polygon = geometry.NamedPolygon(
+        "mask", ((0, 0), (1, 0), (1, 1), (0, 1))
+    )
+    list_polygon = geometry.NamedPolygon(
+        "mask", [[1, 1], [1, 0], [0, 0], [0, 1]]
+    )
 
-    first = geometry.GeometryLayout([path_b, path_a], [polygon_a])
-    second = geometry.GeometryLayout({"a": path_a, "b": path_b}, {"mask": polygon_b})
+    first = geometry.GeometryLayout(
+        {"b": tuple_path_b, "a": tuple_path_a},
+        {"mask": tuple_polygon},
+    )
+    second = geometry.GeometryLayout(
+        {"a": list_path_a, "b": list_path_b},
+        {"mask": list_polygon},
+    )
 
     assert first.canonical_bytes() == second.canonical_bytes()
     assert first.canonical_bytes().startswith(b'{"paths":[')
