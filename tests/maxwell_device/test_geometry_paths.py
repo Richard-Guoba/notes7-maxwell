@@ -175,6 +175,87 @@ def test_all_curve_factories_accept_optional_minimum_radius_validation():
         )
 
 
+def test_two_sample_circle_validates_its_analytic_minimum_radius():
+    geometry = _geometry_paths()
+
+    accepted = geometry.circular_centerline(
+        (0, 0), 2, 0, 0.5 * math.pi, samples=2, minimum_radius=1.9
+    )
+    assert accepted.start_point == (2.0, 0.0)
+    assert accepted.end_point == pytest.approx((0.0, 2.0), abs=1e-12)
+    with pytest.raises(ValueError, match="minimum bend radius"):
+        geometry.circular_centerline(
+            (0, 0), 2, 0, 0.5 * math.pi, samples=2, minimum_radius=2.1
+        )
+
+
+def test_minimum_radius_requires_evidence_for_curves_but_allows_infinite_radius():
+    geometry = _geometry_paths()
+
+    assert geometry.straight_centerline(
+        (0, 0), (1, 0), samples=2, minimum_radius=1e6
+    ).end_point == (1.0, 0.0)
+    assert geometry.sine_centerline(
+        (0, 0),
+        length=1,
+        amplitude=0,
+        samples=2,
+        minimum_radius=1e6,
+    ).end_point == (1.0, 0.0)
+    assert geometry.s_bend_centerline(
+        (0, 0), length=1, offset=0, samples=2, minimum_radius=1e6
+    ).end_point == (1.0, 0.0)
+    assert geometry.polynomial_centerline(
+        (0, 1, 1),
+        (0, 2, 2),
+        samples=2,
+        minimum_radius=1e6,
+    ).end_point == (2.0, 4.0)
+
+    under_sampled_curves = (
+        lambda: geometry.sine_centerline(
+            (0, 0), length=1, amplitude=1, samples=2, minimum_radius=0.1
+        ),
+        lambda: geometry.s_bend_centerline(
+            (0, 0), length=1, offset=1, samples=3, minimum_radius=0.1
+        ),
+        lambda: geometry.polynomial_centerline(
+            (0, 1), (0, 0, 1), samples=2, minimum_radius=0.1
+        ),
+    )
+    for call in under_sampled_curves:
+        with pytest.raises(ValueError, match="curvature estimate"):
+            call()
+
+    assert len(
+        geometry.euler_centerline(
+            (0, 0),
+            length=1,
+            start_tangent=(1, 0),
+            end_curvature=1,
+            samples=2,
+            minimum_radius=0.9,
+        ).points
+    ) == 2
+    with pytest.raises(ValueError, match="minimum bend radius"):
+        geometry.euler_centerline(
+            (0, 0),
+            length=1,
+            start_tangent=(1, 0),
+            end_curvature=1,
+            samples=2,
+            minimum_radius=1.1,
+        )
+
+    assert geometry.cubic_spline_centerline(
+        ((0, 0), (1, 1), (2, 0)), samples=3, minimum_radius=0.9
+    ).end_point == (2.0, 0.0)
+    with pytest.raises(ValueError, match="minimum bend radius"):
+        geometry.cubic_spline_centerline(
+            ((0, 0), (1, 1), (2, 0)), samples=3, minimum_radius=1.1
+        )
+
+
 def test_explicit_maximum_step_rejects_discontinuous_sampling():
     geometry = _geometry_paths()
 

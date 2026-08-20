@@ -209,8 +209,10 @@ def circular_centerline(
     direction = 1.0 if sweep > 0.0 else -1.0
     start_tangent = direction * -math.sin(angles[0]), direction * math.cos(angles[0])
     end_tangent = direction * -math.sin(angles[-1]), direction * math.cos(angles[-1])
-    return _check_minimum_radius(
-        Centerline(points, start_tangent, end_tangent), minimum_radius
+    return _check_known_minimum_radius(
+        Centerline(points, start_tangent, end_tangent),
+        minimum_radius,
+        curve_radius,
     )
 
 
@@ -251,7 +253,9 @@ def sine_centerline(
         (run, slope_scale * math.cos(2.0 * math.pi * cycle_count)), heading
     )
     return _check_minimum_radius(
-        Centerline(points, start_tangent, end_tangent), minimum_radius
+        Centerline(points, start_tangent, end_tangent),
+        minimum_radius,
+        curvature_expected=height != 0.0 and cycle_count != 0.0,
     )
 
 
@@ -282,7 +286,11 @@ def s_bend_centerline(
         rotated = _rotate((run * t, displacement * smooth), heading)
         points.append((origin[0] + rotated[0], origin[1] + rotated[1]))
     tangent = _rotate((1.0, 0.0), heading)
-    return _check_minimum_radius(Centerline(points, tangent, tangent), minimum_radius)
+    return _check_minimum_radius(
+        Centerline(points, tangent, tangent),
+        minimum_radius,
+        curvature_expected=displacement != 0.0,
+    )
 
 
 def euler_centerline(
@@ -331,13 +339,16 @@ def euler_centerline(
             )
         )
     final_heading = heading(run)
-    return _check_minimum_radius(
+    maximum_curvature = max(abs(first_curvature), abs(last_curvature))
+    analytic_radius = math.inf if maximum_curvature == 0.0 else 1.0 / maximum_curvature
+    return _check_known_minimum_radius(
         Centerline(
             points,
             initial_tangent,
             (math.cos(final_heading), math.sin(final_heading)),
         ),
         minimum_radius,
+        analytic_radius,
     )
 
 
@@ -353,6 +364,42 @@ def _polynomial_derivative(coefficients: tuple[float, ...], parameter: float) ->
     for power in range(len(coefficients) - 1, 0, -1):
         result = result * parameter + power * coefficients[power]
     return result
+
+
+def _derivative_coefficients(coefficients: tuple[float, ...]) -> tuple[float, ...]:
+    return tuple(
+        power * coefficients[power] for power in range(1, len(coefficients))
+    )
+
+
+def _convolve(first: tuple[float, ...], second: tuple[float, ...]) -> tuple[float, ...]:
+    if not first or not second:
+        return ()
+    result = [0.0] * (len(first) + len(second) - 1)
+    for first_index, first_value in enumerate(first):
+        for second_index, second_value in enumerate(second):
+            result[first_index + second_index] += first_value * second_value
+    return tuple(result)
+
+
+def _polynomial_has_curvature(
+    x_coefficients: tuple[float, ...], y_coefficients: tuple[float, ...]
+) -> bool:
+    x_first = _derivative_coefficients(x_coefficients)
+    y_first = _derivative_coefficients(y_coefficients)
+    x_second = _derivative_coefficients(x_first)
+    y_second = _derivative_coefficients(y_first)
+    left = _convolve(x_first, y_second)
+    right = _convolve(y_first, x_second)
+    length = max(len(left), len(right))
+    return any(
+        abs(
+            (left[index] if index < len(left) else 0.0)
+            - (right[index] if index < len(right) else 0.0)
+        )
+        > 1e-12
+        for index in range(length)
+    )
 
 
 def polynomial_centerline(
@@ -393,7 +440,9 @@ def polynomial_centerline(
         direction * _polynomial_derivative(y_values, last),
     )
     return _check_minimum_radius(
-        Centerline(points, start_tangent, end_tangent), minimum_radius
+        Centerline(points, start_tangent, end_tangent),
+        minimum_radius,
+        curvature_expected=_polynomial_has_curvature(x_values, y_values),
     )
 
 
@@ -487,7 +536,9 @@ def cubic_spline_centerline(
         _spline_endpoint_derivative(y_values, y_second, end=True),
     )
     return _check_minimum_radius(
-        Centerline(points, start_tangent, end_tangent), minimum_radius
+        Centerline(points, start_tangent, end_tangent),
+        minimum_radius,
+        curvature_expected=bool(_curvature_radii(controls)),
     )
 
 
@@ -609,15 +660,40 @@ def _curvature_radii(points: tuple[Point, ...]) -> tuple[float, ...]:
     return tuple(radius for _, radius in _curvature_samples(points))
 
 
-def _check_minimum_radius(
-    centerline: Centerline, minimum_radius: float | None
-) -> Centerline:
+def _minimum_radius_limit(minimum_radius: float | None) -> float | None:
     if minimum_radius is None:
-        return centerline
+        return None
     limit = _finite(minimum_radius, "minimum bend radius")
     if limit <= 0.0:
         raise ValueError("minimum bend radius must be positive")
+    return limit
+
+
+def _check_known_minimum_radius(
+    centerline: Centerline,
+    minimum_radius: float | None,
+    analytic_radius: float,
+) -> Centerline:
+    limit = _minimum_radius_limit(minimum_radius)
+    if limit is not None and analytic_radius + 1e-12 < limit:
+        raise ValueError("centerline violates the minimum bend radius")
+    return centerline
+
+
+def _check_minimum_radius(
+    centerline: Centerline,
+    minimum_radius: float | None,
+    *,
+    curvature_expected: bool = False,
+) -> Centerline:
+    limit = _minimum_radius_limit(minimum_radius)
+    if limit is None:
+        return centerline
     radii = _curvature_radii(centerline.points)
+    if not radii and curvature_expected:
+        raise ValueError(
+            "minimum bend radius curvature estimate is unavailable; increase samples"
+        )
     if radii and min(radii) + 1e-12 < limit:
         raise ValueError("centerline violates the minimum bend radius")
     return centerline
