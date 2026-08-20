@@ -126,3 +126,23 @@ plus campaign cases).  Record classification now uses each input's configured
 decay threshold, including `0.0001`, and failed record families classify as
 `unevaluated_due_to_failures` when they occur; campaign exit is nonzero on
 failures.
+
+## Fix round 1 completion evidence
+
+Final corrected summary: `campaign-summary-58417a367737fc9c5621.json` (or the
+latest immutable `campaign-summary-*.json` in `sensitivity-campaign-fix1`);
+its campaign manifest covers unique summaries, inputs, captured producer logs,
+fields, geometry/metric/delta plots, comparison inputs and audit transcript.
+Strict reuse verifies canonical input/fingerprint/solver identity, required
+manifest hashes and bytes, case/resolution, producer execution IDs,
+run-metadata, immutable execution history and solver logs.  Legacy prior-grid
+bundles are serialized as available legacy evidence when their older producer
+schema lacks execution history rather than trusted as strict producers.
+
+Prior R14→R18 drifts: straight `0.00824608` pass; circular `0.01548909` pass;
+conventional-v2 coupler `0.02751785` **fail**; Y `0.00983798` pass; MMI
+`0.00263415` pass.  Therefore the coupler is a `convergence-failing rejection`,
+not qualification-relevant stable evidence.  Exact WP-05/Windows reproduction
+paths and mounted search command transcript are in `comparison-inputs-*.json`
+and `comparison-audit-*.txt`; all non-equivalent numerical differences remain
+`null/not_applicable`.

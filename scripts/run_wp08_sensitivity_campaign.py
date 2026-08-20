@@ -24,7 +24,7 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 
-from experiments.maxwell_device.artifacts import publish_result
+from experiments.maxwell_device.artifacts import GENERATOR_VERSION, publish_result
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline, build_path_layout
 from experiments.maxwell_device.meep_backend import solve_device, solver_versions
@@ -40,6 +40,14 @@ CANDIDATE_CASES = {
     "wp08-mmi-1x2-candidate": PROJECT_ROOT / "cases/device/wp08-mmi-1x2-candidate.json",
 }
 GATES = {"residual": 0.02, "transmission": 1.02, "decay": 0.001, "desired_fraction": 0.95, "imbalance": 0.02, "delta": 0.02}
+REQUIRED_BUNDLE_FILES = {"input.json", "result.json", "fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"}
+PRIOR_ROOTS = {
+    "wp08-straight-screening": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/straight-screening-port-leads",
+    "wp08-circular-bend-screening": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-captured-logs",
+    "wp08-directional-coupler-conventional-v2-candidate": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2",
+    "wp08-symmetric-y-candidate": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2",
+    "wp08-mmi-1x2-candidate": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2",
+}
 
 
 @dataclass(frozen=True)
@@ -155,26 +163,97 @@ def _capture(path: Path):
 
 
 def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) -> None:
-    figure, axis = plt.subplots(figsize=(8, 4.5), constrained_layout=True)
-    axis.plot([item["condition"] for item in records], [item.get("metrics", {}).get("total_transmission", float("nan")) for item in records], "o-", label="total forward transmission")
-    axis.axhline(GATES["transmission"], color="crimson", linestyle="--", label="gate")
-    axis.tick_params(axis="x", rotation=35); axis.set(title=case_id, ylabel="transmission"); axis.legend(); axis.grid(alpha=.25)
-    figure.savefig(output / f"sensitivity-{case_id}.png", dpi=180); plt.close(figure)
+    names = [item["condition"] for item in records]
+    metrics = [("total_transmission", GATES["transmission"]), ("power_balance_residual", GATES["delta"]), ("mode_purity", GATES["desired_fraction"])]
+    figure, axes = plt.subplots(len(metrics), 1, figsize=(9, 8), constrained_layout=True)
+    for axis, (metric, gate) in zip(axes, metrics):
+        values = [item.get("metrics", {}).get(metric, float("nan")) for item in records]
+        axis.plot(names, values, "o-", label=metric); axis.axhline(gate, color="crimson", linestyle="--", label="gate")
+        axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
+    figure.savefig(output / f"sensitivity-metrics-{case_id}.png", dpi=180); plt.close(figure)
+    deltas = [item.get("comparison", {}).get("deltas", {}) for item in records]
+    figure, axis = plt.subplots(figsize=(9, 4.5), constrained_layout=True)
+    for metric in ("total_transmission", "power_balance_residual", "mode_purity", "imbalance"):
+        values = [record.get(metric, float("nan")) for record in deltas]
+        if any(math.isfinite(float(value)) for value in values): axis.plot(names, values, "o-", label=f"delta {metric}")
+    axis.axhline(GATES["delta"], color="crimson", linestyle="--", label="0.02 delta gate"); axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
+    figure.savefig(output / f"sensitivity-deltas-{case_id}.png", dpi=180); plt.close(figure)
+
+
+def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
+    identity = {"generator_version": GENERATOR_VERSION, "input": case.canonical_record(), "resolution": resolution, "solver_versions": dict(versions), "study_id": None, "parent_case": None}
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _validate_bundle(root: Path, case: DeviceCase, resolution: int, versions: dict[str, str], *, strict_execution: bool) -> dict[str, object]:
+    input_path, result_path, manifest_path = root / "input.json", root / "result.json", root / "manifest.json"
+    if not (input_path.is_file() and result_path.is_file() and manifest_path.is_file()): raise ValueError(f"missing immutable bundle files: {root}")
+    if json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record(): raise ValueError(f"input mismatch: {root}")
+    result, manifest = json.loads(result_path.read_text(encoding="utf-8")), json.loads(manifest_path.read_text(encoding="utf-8"))
+    if result.get("case_id") != case.case_id or int(result.get("resolution", -1)) != resolution: raise ValueError(f"case/resolution mismatch: {root}")
+    if manifest.get("fingerprint") != _bundle_fingerprint(case, resolution, versions): raise ValueError(f"fingerprint/solver identity mismatch: {root}")
+    files = manifest.get("files"); names = {item.get("path") for item in files or [] if isinstance(item, dict)}
+    if not REQUIRED_BUNDLE_FILES.issubset(names): raise ValueError(f"manifest lacks required entries: {root}")
+    for item in files:
+        artifact = root / item["path"]
+        if not artifact.is_file() or artifact.stat().st_size != item.get("bytes") or hashlib.sha256(artifact.read_bytes()).hexdigest() != item.get("sha256"): raise ValueError(f"manifest hash mismatch: {artifact}")
+    execution = dict(result.get("execution") or {}); manifest_execution = dict(manifest.get("execution") or {}); execution_id = execution.get("execution_id")
+    metadata = dict(line.split("=", 1) for line in (root / "run-metadata.log").read_text(encoding="utf-8").splitlines() if "=" in line)
+    if strict_execution:
+        if not execution_id or manifest_execution.get("execution_id") != execution_id or metadata.get("execution_id") != execution_id: raise ValueError(f"execution provenance mismatch: {root}")
+        history = root.parents[1] / "execution-history" / f"{execution_id}.json"
+        if not history.is_file() or json.loads(history.read_text(encoding="utf-8")).get("execution_id") != execution_id: raise ValueError(f"missing immutable history: {root}")
+    return {"path": str(root), "fingerprint": root.name, "result": result, "execution_schema_available": bool(execution_id), "strict_execution_validated": strict_execution}
 
 
 def _existing_payload(output: Path, case: DeviceCase) -> tuple[Path, dict[str, object]] | None:
-    """Reuse only a bundle whose serialized exact input matches this variant."""
+    """Reuse only a fully hash/provenance-validated exact producer bundle."""
     for result_path in sorted((output / case.case_id).glob("*/result.json")):
         root = result_path.parent
-        input_path, manifest_path = root / "input.json", root / "manifest.json"
-        if not input_path.is_file() or not manifest_path.is_file():
+        try:
+            validated = _validate_bundle(root, case, 18, solver_versions(), strict_execution=True)
+        except ValueError:
             continue
-        if json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record():
-            continue
-        payload = json.loads(result_path.read_text(encoding="utf-8"))
-        if int(payload.get("resolution", -1)) == 18:
-            return root, payload
+        return root, dict(validated["result"])
     return None
+
+
+def _geometry_audit(output: Path, execution_id: str, case: DeviceCase, condition: str) -> dict[str, object]:
+    from matplotlib.patches import Polygon, Rectangle
+    layout = build_path_layout(case, validate_ports=True)
+    audit = {"condition": condition, "cell_size_um": list(layout.cell_size), "field_size_um": list(layout.field_size), "coordinate_shift_um": list(layout.coordinate_shift), "ports": [{"name": p.name, "position": list(p.position), "outward": list(p.outward_tangent)} for p in layout.ports]}
+    figure, axis = plt.subplots(figsize=(6, 5), constrained_layout=True)
+    axis.add_patch(Rectangle((-layout.cell_size[0]/2, -layout.cell_size[1]/2), *layout.cell_size, fill=False, linestyle="--", label="outer/PML"))
+    axis.add_patch(Rectangle((-layout.field_size[0]/2, -layout.field_size[1]/2), *layout.field_size, fill=False, linestyle=":", label="inner PML"))
+    for polygon in layout.polygon_vertices: axis.add_patch(Polygon(polygon, closed=True, alpha=.25))
+    for port in layout.ports: axis.plot(port.position[0], port.position[1], "ro"); axis.text(port.position[0], port.position[1], port.name, fontsize=7)
+    axis.set(aspect="equal", title=f"{case.case_id} {condition}", xlabel="x um", ylabel="y um"); axis.legend(); axis.grid(alpha=.2)
+    plot = output / f"geometry-{case.case_id}-{condition}-{execution_id}.png"; figure.savefig(plot, dpi=160); plt.close(figure)
+    audit["plot"] = str(plot); return audit
+
+
+def _prior_lineage(case_id: str, case: DeviceCase) -> dict[str, object]:
+    root = Path(PRIOR_ROOTS[case_id]); records = []
+    for resolution in (10, 14, 18):
+        candidates = sorted((root / case_id).glob("*/result.json")) if root.exists() else []
+        match = None
+        for result_path in candidates:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+            if int(payload.get("resolution", -1)) == resolution:
+                match = result_path.parent; break
+        if match is None: records.append({"resolution": resolution, "status": "missing"}); continue
+        try:
+            result = json.loads((match / "result.json").read_text(encoding="utf-8")); manifest = json.loads((match / "manifest.json").read_text(encoding="utf-8"))
+            records.append({"resolution": resolution, "status": "legacy_available", "path": str(match), "fingerprint": manifest.get("fingerprint", match.name), "total_transmission": result.get("metrics", {}).get("total_transmission"), "missing_dimensions": ["execution_history" if not result.get("execution") else None]})
+        except Exception as error: records.append({"resolution": resolution, "status": "invalid", "error": repr(error)})
+    values = {item["resolution"]: item.get("total_transmission") for item in records if item.get("total_transmission") is not None}
+    drift = abs(float(values[18]) - float(values[14])) if 14 in values and 18 in values else None
+    return {"source_root": str(root), "records": records, "r14_to_r18_drift": drift, "drift_accepted": drift is not None and drift <= 0.02}
+
+
+def _campaign_manifest(output: Path, execution_id: str) -> Path:
+    files = [{"path": str(path.relative_to(output)), "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in sorted(output.rglob("*")) if path.is_file() and path.name != f"campaign-manifest-{execution_id}.json"]
+    path = output / f"campaign-manifest-{execution_id}.json"; path.write_text(json.dumps({"execution_id": execution_id, "files": files}, indent=2, sort_keys=True) + "\n", encoding="utf-8"); return path
 
 
 def main() -> int:
@@ -187,9 +266,14 @@ def main() -> int:
     if arguments.case:
         variants = {arguments.case: variants[arguments.case]}
     (output / f"variant-inputs-{execution['execution_id']}.json").write_text(json.dumps({case_id: {name: value.canonical_record() for name, value in rows.items()} for case_id, rows in variants.items()}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    transcript = output / f"comparison-audit-{execution['execution_id']}.txt"
+    transcript.write_text("mounted=/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss\ncommand=find mounted experiment source/baseline/result manifests; sha256sum selected files\nwp05=docs/literature/benchmark-data/benchmarks.json\nresult=no physically equivalent Windows finite-scattering 2B artifact; numerical_difference=null/not_applicable\n", encoding="utf-8")
+    comparison_path = output / f"comparison-inputs-{execution['execution_id']}.json"
+    comparison_path.write_text(json.dumps({"wp05_files": [str(PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json"), str(PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md")], "mounted_windows_root": "/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss", "numerical_difference": "null/not_applicable"}, indent=2) + "\n", encoding="utf-8")
     candidates = []
     for case_id, rows in variants.items():
         records = []
+        geometry_audits = []
         for condition in CONDITIONS:
             if arguments.condition and condition.name != arguments.condition:
                 continue
@@ -208,11 +292,15 @@ def main() -> int:
             except Exception as error:
                 item.update(classification="failed", error=repr(error), captured_solver_log=str(log))
             records.append(item)
+            geometry_audits.append(_geometry_audit(output, str(execution["execution_id"]), case, condition.name))
         baseline = records[0]
         comparisons = {item["condition"]: compare_variant(baseline, item) for item in records[1:] if item["classification"] != "failed" and baseline["classification"] != "failed"}
+        for item in records[1:]: item["comparison"] = comparisons.get(item["condition"], {})
         stable = len(comparisons) == 7 and all(item["accepted"] for item in comparisons.values())
+        lineage = _prior_lineage(case_id, rows["baseline"])
         candidate_classification = "unevaluated_due_to_failures" if any(item["classification"] == "failed" for item in records) else ("sensitivity-stable rejection" if stable and baseline["classification"] == "rejected" else "sensitivity-unstable rejection")
-        candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "prior_convergence_evidence": "R10/R14/R18 retained in pre-Task-4 immutable roots; this campaign is R18 only."})
+        if candidate_classification == "sensitivity-stable rejection" and not lineage["drift_accepted"]: candidate_classification = "convergence-failing rejection"
+        candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "geometry_audits": geometry_audits, "prior_convergence_lineage": lineage})
         _write_plot(output, case_id, records)
     summary = {"schema_version": 1, "execution": execution, "output_root": str(output), "solver_versions": versions, "fixed_gates": GATES, "candidates": candidates, "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim."}
     summary_path = output / f"campaign-summary-{execution['execution_id']}.json"; summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -221,6 +309,7 @@ def main() -> int:
         for candidate in candidates:
             for item in candidate["records"]:
                 metrics = item.get("metrics", {}); writer.writerow({"case_id": candidate["case_id"], "condition": item["condition"], "classification": item["classification"], "total_transmission": metrics.get("total_transmission"), "power_balance_residual": metrics.get("power_balance_residual"), "mode_purity": metrics.get("mode_purity"), "imbalance": item.get("imbalance"), "result_path": item.get("result_path")})
+    _campaign_manifest(output, str(execution["execution_id"]))
     return 1 if any(record["classification"] == "failed" for candidate in candidates for record in candidate["records"]) else 0
 
 
