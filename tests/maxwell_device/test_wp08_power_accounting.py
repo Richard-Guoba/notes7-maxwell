@@ -224,3 +224,51 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     assert result.metrics["field_decay_ratio"] == pytest.approx(0.0005)
     assert result.metrics["field_decay_accepted"] is False
     assert result.power_checks["conservation"]["passed"] is True
+
+
+def test_solve_path_device_sums_selected_mode_power_across_output_ports(
+    path_case_record, monkeypatch
+) -> None:
+    """Splitter purity is the selected mode across every output, not the largest arm."""
+
+    class MultiOutputSimulation(_FakeSimulation):
+        def add_flux(self, *_args):
+            self.monitor_count += 1
+            if self.kind == "reference":
+                return SimpleNamespace(name="reference", flux=100.0)
+            names = (("reflected", 0.0), ("upper", 50.0), ("lower", 50.0))
+            name, flux = names[self.monitor_count - 1]
+            return SimpleNamespace(name=name, flux=flux)
+
+        def get_eigenmode_coefficients(self, monitor, *_args, **_kwargs):
+            alpha = np.zeros((1, 1, 2), dtype=complex)
+            if monitor.name == "reference":
+                alpha[0, 0, 0] = 10.0
+            elif monitor.name == "upper":
+                alpha[0, 0, 0] = np.sqrt(48.0)
+            elif monitor.name == "lower":
+                alpha[0, 0, 0] = np.sqrt(49.0)
+            return SimpleNamespace(alpha=alpha)
+
+    path_case_record["geometry"]["paths"].append({
+        "kind": "straight", "name": "lower_core", "start": [-5.0, 1.2],
+        "end": [5.0, 1.2], "width_um": 1.0, "samples": 9,
+    })
+    path_case_record["ports"].append({
+        "name": "lower", "kind": "output", "position_um": [2.5, 1.2],
+        "tangent": [1.0, 0.0], "width_um": 1.0,
+        "direction": "away_from_device", "mode_band": {"first": 1, "last": 1},
+        "path_name": "lower_core", "sample_index": 6,
+    })
+    simulations = iter((MultiOutputSimulation("reference"), MultiOutputSimulation("device")))
+    monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
+    monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
+    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
+
+    result = meep_backend.solve_path_device(DeviceCase.model_validate(path_case_record), 8)
+
+    assert result.desired_mode_power == pytest.approx(97.0)
+    assert result.metrics["mode_purity"] == pytest.approx(0.97)

@@ -523,6 +523,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
 
     output_fluxes: dict[str, float] = {}
     incoming_output_mode_powers: dict[str, float] = {}
+    selected_output_mode_powers: dict[str, float] = {}
     for port, mapping, monitor in output_monitors:
         coefficients = simulation.get_eigenmode_coefficients(
             monitor,
@@ -537,19 +538,16 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             amplitude = _mode_amplitude(coefficients, offset, outgoing_index)
             power = abs(amplitude) ** 2
             records.append(ModeAmplitudeFlux(Channel(port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
+            if mode_index == case.source.mode_band:
+                selected_output_mode_powers[f"{port.name}:{mode_index}"] = float(power)
             incoming_output_mode_powers[f"{port.name}:{mode_index}"] = float(
                 abs(_mode_amplitude(coefficients, offset, incoming_index)) ** 2
             )
 
-    desired_mode_power = max(
-        (
-            record.power
-            for record in records
-            if record.direction is TravelDirection.AWAY_FROM_DEVICE
-            and record.channel.port_name != input_port.name
-        ),
-        default=0.0,
-    )
+    # A splitter's desired-mode content is the selected mode over every
+    # configured output port.  Taking the largest arm measures split fraction,
+    # not purity, and rejects an otherwise pure balanced splitter.
+    desired_mode_power = sum(selected_output_mode_powers.values())
     power_accounting = evaluate_path_power_accounting(
         incident_power=incident_flux_power,
         reflected_power=reflected_flux_power,
@@ -587,6 +585,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "unmonitored_power_accepted": power_accounting["power_balance_accepted"],
         "transmission_accepted": power_accounting["transmission_accepted"],
         "output_fluxes": output_fluxes,
+        "selected_output_mode_powers": selected_output_mode_powers,
         "incoming_output_mode_powers": incoming_output_mode_powers,
         "incident_flux_power": incident_flux_power,
         "reflected_flux_power": reflected_flux_power,

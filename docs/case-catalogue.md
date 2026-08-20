@@ -142,7 +142,7 @@ for f in cases/device/templates/*.json; do "$ENV_PY" -m experiments.maxwell_devi
 "$ENV_PY" -c 'import glob,json; from pathlib import Path; from experiments.maxwell_device.case import DeviceCase; from experiments.maxwell_device.study import StudyConfig,generate_cases; rows=[generate_cases(StudyConfig.from_record(json.loads(Path(p).read_text()))) for p in glob.glob("studies/templates/*.json")]; assert len(rows)==10 and all(len(x.cases)==2 and len(x.rejected)==1 for x in rows); [DeviceCase.model_validate(x.case) for row in rows for x in row.cases]; print("10 studies: 20 generated, 10 retained rejections")'
 ```
 
-## Actual demonstration status: 5 accepted, 5 rejected
+## Actual demonstration status: historical screen labels, superseded where noted
 
 This table is copied from every actual `result.json` under
 `/tmp/maxwell-wp07-results`; values are not rounded. `PB` is
@@ -155,7 +155,7 @@ is demonstration-only and not research-qualified, irrespective of status.
 | 2 circular — **accepted** | 5; `0.9886117519486434` / `0.9886117519486434`; `0.00452094288712134` | `1`; `0.04974231245146933`; `0.006867305164235344` | true / `0`; `{out: 338.5657495967703}`; `358.5293384241594` |
 | 3 Euler — **rejected** | 5; `0.40347330441673424` / `0.40347330441673424`; `0.0002851027335649357` | `1`; `3.9418519484040355`; `0.5962415928497008` | true / `0`; `{out: 173.07765179306648}`; `129.64914974730533` |
 | 4 sine — **rejected** | 5; `0.27432612414333263` / `0.27432612414333263`; `0.0010298404064833667` | `1`; `5.617328324572427`; `0.7246440354501839` | true / `0`; `{out: 256.5548318937493}`; `99.38678174793647` |
-| 5 coupler — **accepted** | 5; `1.0314004070510117` / `1.0314004070510117`; `0.001237249402946758` | `0.519569448974911`; `-0.13427298468769858`; `0` | true / `-0.03263765645395844`; `{bar: 230.30099389827967, cross: 221.0942363103033}`; `375.4409242639508` |
+| 5 coupler — **historically accepted; WP-08 rejected** | 5; `1.0314004070510117` / `1.0314004070510117`; `0.001237249402946758` | `0.519569448974911`; `-0.13427298468769858`; `0` | true / `-0.03263765645395844`; `{bar: 230.30099389827967, cross: 221.0942363103033}`; `375.4409242639508` |
 | 6 symmetric Y — **rejected** | 5; `0.08354859105733414` / `0.08354859105733414`; `0.0006423640982122098` | `0.500000029272974`; `10.780608695429956`; `0.9158090448444537` | true / `0`; `{lower: 62.64678616624075, upper: 62.64678567007178}`; `27.14847787830069` |
 | 7 spline — **rejected** | 5; `0.2625137847447342` / `0.2625137847447342`; `0.004568609821373689` | `1`; `5.80847886614638`; `0.7329176054338923` | true / `-1.5416091879746705e-16`; `{out: 118.55812456069583}`; `96.7961344508158` |
 | 8 polygon — **accepted** | 5; `0.6965375744619295` / `0.6965375744619295`; `0.0015231733271792302` | `1`; `1.5705545075283318`; `0.3019392522108913` | true / `0`; `{out: 311.61338909147673}`; `253.547943858856` |
@@ -171,6 +171,14 @@ Incident/reflected power pairs, in catalogue order, are: straight
 polygon `364.01186835429525` / `0.5544531686539398`; asymmetric Y
 `324.94224446534935` / `0.286177492461334`; MMI `377.5834804832368` /
 `3.712563472757392`. These remain demonstration-only and not research-qualified.
+
+WP-08 corrected the multi-output total-accounting path so total transmission
+comes from signed output-monitor flux rather than selected modal power. The
+coupler's displayed `1.0314004070510117` therefore remains visible as
+historical evidence, but is rejected: its isolated-straight reference omits
+the second guide present at the physical input cross-section, and a localized
+single-guide source is not a complete two-guide port basis. The separately
+named WP-08 finite candidate is screening-only; neither outcome is qualified.
 
 ## Exact artifact locations
 
