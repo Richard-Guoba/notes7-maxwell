@@ -158,15 +158,49 @@ def _simulation(
     )
 
 
-def _run_until_decayed(mp: Any, sim: Any, case: DeviceCase, point: tuple[float, float]) -> None:
-    sim.run(
-        until_after_sources=mp.stop_when_fields_decayed(
-            case.solver.decay_check_time,
-            mp.Ez,
-            _vector(mp, point),
-            case.solver.decay_by,
-        )
+def _field_decay_condition(
+    *, component: Any, point: Any, check_time: float, decay_by: float
+) -> tuple[Any, dict[str, float | None]]:
+    """Mirror Meep's windowed field-decay condition while retaining its final ratio."""
+    state: dict[str, float | None] = {
+        "maximum": 0.0,
+        "window_maximum": 0.0,
+        "last_check_time": 0.0,
+        "ratio": None,
+    }
+
+    def should_stop(sim: Any) -> bool:
+        field_squared = float(abs(sim.get_field_point(component, point)) ** 2)
+        state["window_maximum"] = max(float(state["window_maximum"]), field_squared)
+        current_time = float(sim.round_time())
+        if current_time <= check_time + float(state["last_check_time"]):
+            return False
+        previous_window_maximum = float(state["window_maximum"])
+        state["window_maximum"] = 0.0
+        state["last_check_time"] = current_time
+        state["maximum"] = max(float(state["maximum"]), previous_window_maximum)
+        maximum = float(state["maximum"])
+        if maximum == 0.0:
+            return False
+        ratio = previous_window_maximum / maximum
+        state["ratio"] = ratio
+        return previous_window_maximum <= maximum * decay_by
+
+    return should_stop, state
+
+
+def _run_until_decayed(mp: Any, sim: Any, case: DeviceCase, point: tuple[float, float]) -> float:
+    condition, state = _field_decay_condition(
+        component=mp.Ez,
+        point=_vector(mp, point),
+        check_time=case.solver.decay_check_time,
+        decay_by=case.solver.decay_by,
     )
+    sim.run(until_after_sources=condition)
+    ratio = state["ratio"]
+    if ratio is None or not math.isfinite(ratio):
+        raise RuntimeError("field-decay condition terminated without a finite ratio")
+    return ratio
 
 
 def solve_circular_bend(case: DeviceCase, resolution: int) -> BendResult:
@@ -232,7 +266,7 @@ def solve_circular_bend(case: DeviceCase, resolution: int) -> BendResult:
         size=mp.Vector3(*layout.field_size, 0),
     )
     dft_fields = bend.add_dft_fields([mp.Ez], frequency, 0, 1, where=field_volume)
-    _run_until_decayed(mp, bend, case, layout.bend_transmission_center)
+    field_decay_ratio = _run_until_decayed(mp, bend, case, layout.bend_transmission_center)
 
     reflected_power = -float(mp.get_fluxes(reflected_monitor)[0])
     total_transmitted_power = float(mp.get_fluxes(transmitted_monitor)[0])
@@ -269,13 +303,17 @@ def solve_circular_bend(case: DeviceCase, resolution: int) -> BendResult:
     )
     runtime = time.perf_counter() - started
     bend.reset_meep()
+    result_metrics = report.to_record()
+    result_metrics["field_decay_ratio"] = field_decay_ratio
+    result_metrics["field_decay_accepted"] = field_decay_ratio <= case.solver.decay_by
+    result_metrics["accepted"] = bool(result_metrics["accepted"] and result_metrics["field_decay_accepted"])
     return BendResult(
         resolution=resolution,
         incident_power=incident_power,
         reflected_power=reflected_power,
         total_transmitted_power=total_transmitted_power,
         desired_mode_power=desired_mode_power,
-        metrics=report.to_record(),
+        metrics=result_metrics,
         epsilon=epsilon,
         ez=ez,
         x=x,
@@ -455,7 +493,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         output_monitors.append((port, mapping, monitor))
     field_volume = mp.Volume(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0))
     dft_fields = simulation.add_dft_fields([mp.Ez], frequency, 0, 1, where=field_volume)
-    _run_until_decayed(mp, simulation, case, decay_point)
+    field_decay_ratio = _run_until_decayed(mp, simulation, case, decay_point)
     reflected_flux_power = input_mapping.sign * float(mp.get_fluxes(reflected_monitor)[0])
 
     reflected_coefficients = simulation.get_eigenmode_coefficients(
@@ -530,7 +568,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     multiport_record["mode_records"] = serialize_mode_records(records)
     multiport_record["incoming_output_mode_powers"] = incoming_output_mode_powers
     report = {
-        "accepted": power_accounting["accepted"],
+        "accepted": power_accounting["accepted"] and field_decay_ratio <= case.solver.decay_by,
         "qualified": False,
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
@@ -555,6 +593,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "reflected_modal_power": reflected_power,
         "desired_mode_power": desired_mode_power,
         "dimensional_model": case.dimensional_model,
+        "field_decay_ratio": field_decay_ratio,
+        "field_decay_accepted": field_decay_ratio <= case.solver.decay_by,
     }
     epsilon = np.asarray(simulation.get_array(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0), component=mp.Dielectric))
     ez = np.asarray(simulation.get_dft_array(dft_fields, mp.Ez, 0))
@@ -591,6 +631,12 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             "mode_purity_usable": power_accounting["mode_purity_usable"],
             "mode_purity_accepted": power_accounting["mode_purity_accepted"],
             "unmonitored_power_within_tolerance": power_accounting["power_balance_accepted"],
+            "field_decay": {
+                "passed": field_decay_ratio <= case.solver.decay_by,
+                "ratio": field_decay_ratio,
+                "threshold": case.solver.decay_by,
+                "message": "observed terminal windowed field-decay ratio",
+            },
         },
     )
 

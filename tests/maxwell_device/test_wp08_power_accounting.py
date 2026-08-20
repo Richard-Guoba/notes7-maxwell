@@ -75,6 +75,35 @@ def test_path_power_accounting_enforces_configured_mode_purity_floor() -> None:
     assert report["accepted"] is False
 
 
+def test_field_decay_condition_records_observed_windowed_ratio() -> None:
+    """The solver must serialize the measured terminal decay, not just its threshold."""
+
+    class DecaySimulation:
+        def __init__(self) -> None:
+            self.time = 0.0
+            self.fields = SimpleNamespace(t=0)
+
+        def round_time(self) -> float:
+            return self.time
+
+        def get_field_point(self, _component, _point) -> float:
+            return 2.0 if self.time < 10.0 else np.sqrt(0.002)
+
+    condition, state = meep_backend._field_decay_condition(
+        component="Ez", point=(0.0, 0.0), check_time=4.0, decay_by=0.001
+    )
+    simulation = DecaySimulation()
+    for time in (0.0, 5.0, 10.0):
+        simulation.time = time
+        simulation.fields.t += 1
+        if condition(simulation):
+            break
+    else:
+        raise AssertionError("decay condition did not stop")
+
+    assert state["ratio"] == pytest.approx(0.0005)
+
+
 class _FakeMeep:
     X = "X"
     Y = "Y"
@@ -157,7 +186,7 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
-    monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: None)
+    monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
 
     result = meep_backend.solve_path_device(DeviceCase.model_validate(path_case_record), 8)
 
@@ -168,4 +197,6 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     assert result.metrics["modal_transmission"] == pytest.approx(0.97)
     assert result.metrics["incoming_output_mode_powers"] == {"out:1": 0.0}
     assert result.metrics["power_balance_residual"] == pytest.approx(0.02)
+    assert result.metrics["field_decay_ratio"] == pytest.approx(0.0005)
+    assert result.metrics["field_decay_accepted"] is False
     assert result.power_checks["conservation"]["passed"] is True
