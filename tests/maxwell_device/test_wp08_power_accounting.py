@@ -11,6 +11,18 @@ from experiments.maxwell_device.case import DeviceCase
 from experiments.maxwell_device.meep_backend import evaluate_path_power_accounting
 
 
+def test_output_port_classification_keeps_orthogonal_bend_forward_and_passive_left_return() -> None:
+    ports = (
+        SimpleNamespace(name="bend_out", outward_tangent=(0.0, 1.0)),
+        SimpleNamespace(name="passive_left", outward_tangent=(-1.0, 0.0)),
+    )
+
+    forward, returned = meep_backend._classify_path_outputs((1.0, 0.0), ports)
+
+    assert [port.name for port in forward] == ["bend_out"]
+    assert [port.name for port in returned] == ["passive_left"]
+
+
 def test_path_power_accounting_uses_monitor_flux_for_total_transmission() -> None:
     """Physical totals come from signed monitor flux, not selected modal power."""
     report = evaluate_path_power_accounting(

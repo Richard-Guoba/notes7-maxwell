@@ -433,6 +433,20 @@ def evaluate_path_power_accounting(
     }
 
 
+def _classify_path_outputs(forward_direction: tuple[float, float], output_ports: tuple[Any, ...]) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    """Only a port exactly opposed to excitation is a return channel.
+
+    A 90-degree bend is physical forward transmission even though its outward
+    normal is orthogonal to the input direction.  The explicit passive-left
+    coupler access is the sole return class when its normal opposes input.
+    """
+    returned = tuple(
+        port for port in output_ports
+        if sum(a * b for a, b in zip(port.outward_tangent, forward_direction)) < -1.0 + 1e-12
+    )
+    return tuple(port for port in output_ports if port not in returned), returned
+
+
 def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     """Run one axis-aligned single-input path-layout excitation in Meep."""
     import meep as mp
@@ -444,12 +458,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
     output_ports = tuple(port for port in layout.ports if port.kind is PortKind.OUTPUT)
     forward_direction = (-input_port.outward_tangent[0], -input_port.outward_tangent[1])
-    through_output_ports = tuple(
-        port
-        for port in output_ports
-        if sum(a * b for a, b in zip(port.outward_tangent, forward_direction)) > 1.0 - 1e-12
-    )
-    left_output_ports = tuple(port for port in output_ports if port not in through_output_ports)
+    through_output_ports, left_output_ports = _classify_path_outputs(forward_direction, output_ports)
     if not through_output_ports:
         raise RuntimeError("path device requires at least one forward output port")
     frequency = 1.0 / case.wavelength.center_um

@@ -109,3 +109,20 @@ returned `3 passed`.  The implementation is in
 Self-review confirmed 5x8 records, all seven fixed variants, exact port anchors,
 separate deltas, explicit failures, and no qualification or invented external
 difference.
+
+## Fix round 1
+
+The original `sensitivity-campaign` root is preserved as superseded evidence.
+The corrected immutable root is
+`/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix1`,
+whose combined summary is `campaign-summary-7ab8849adcc169f70701.json`: 40/40
+numerical R18 records are rejected and none failed.  A RED/green focused test
+now proves an orthogonal `(1,0)->(0,1)` output is forward transmission while
+the opposing `(-1,0)` passive-left output remains a return channel.  The
+backend correction classifies only exactly opposing normals as return, so
+passive-left continues to be included in global power accounting.  Focused
+verification after the correction: `4 passed` (orthogonal/return regression
+plus campaign cases).  Record classification now uses each input's configured
+decay threshold, including `0.0001`, and failed record families classify as
+`unevaluated_due_to_failures` when they occur; campaign exit is nonzero on
+failures.

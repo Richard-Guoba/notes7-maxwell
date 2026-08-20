@@ -31,7 +31,7 @@ from experiments.maxwell_device.meep_backend import solve_device, solver_version
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign")
+DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix1")
 CANDIDATE_CASES = {
     "wp08-straight-screening": PROJECT_ROOT / "cases/device/wp08-straight-screening.json",
     "wp08-circular-bend-screening": PROJECT_ROOT / "cases/device/wp08-circular-bend-screening.json",
@@ -119,9 +119,9 @@ def _imbalance(result: dict[str, object], case_id: str) -> float | None:
     return None
 
 
-def classify(metrics: dict[str, object], imbalance: float | None) -> str:
+def classify(metrics: dict[str, object], imbalance: float | None, *, configured_decay_by: float) -> str:
     desired = float(metrics.get("mode_purity", float("nan")))
-    checks = [abs(float(metrics.get("power_balance_residual", float("inf")))) <= GATES["residual"], float(metrics.get("total_transmission", float("inf"))) <= GATES["transmission"], float(metrics.get("field_decay_ratio", float("inf"))) <= GATES["decay"], 0.0 <= desired <= 1.0 and desired >= GATES["desired_fraction"]]
+    checks = [abs(float(metrics.get("power_balance_residual", float("inf")))) <= GATES["residual"], float(metrics.get("total_transmission", float("inf"))) <= GATES["transmission"], float(metrics.get("field_decay_ratio", float("inf"))) <= configured_decay_by, 0.0 <= desired <= 1.0 and desired >= GATES["desired_fraction"]]
     if imbalance is not None: checks.append(imbalance <= GATES["imbalance"])
     return "rejected" if not all(checks) else "accepted_screening_not_qualified"
 
@@ -180,6 +180,7 @@ def _existing_payload(output: Path, case: DeviceCase) -> tuple[Path, dict[str, o
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--case", choices=sorted(CANDIDATE_CASES), help="Run one candidate in a fresh native-solver process.")
+    parser.add_argument("--condition", choices=[condition.name for condition in CONDITIONS], help="Run one condition; useful for preserving progress across native process limits.")
     arguments = parser.parse_args()
     output = arguments.output.resolve(); output.mkdir(parents=True, exist_ok=True)
     execution, versions, variants = _execution(output), solver_versions(), build_campaign_cases()
@@ -190,6 +191,8 @@ def main() -> int:
     for case_id, rows in variants.items():
         records = []
         for condition in CONDITIONS:
+            if arguments.condition and condition.name != arguments.condition:
+                continue
             case = rows[condition.name]; log = output / "captured-solver-output" / str(execution["execution_id"]) / f"{case_id}-{condition.name}.log"
             item: dict[str, object] = {"condition": condition.name, "input_case_id": case.case_id, "resolution": 18, "configured_decay_by": case.solver.decay_by, "pml_um": case.boundaries.pml_um, "padding_um": case.boundaries.padding_um, "ports": [port.model_dump(mode="json") for port in case.ports]}
             try:
@@ -201,14 +204,15 @@ def main() -> int:
                 else:
                     destination, payload = reusable
                 metrics = dict(payload["metrics"]); imbalance = _imbalance(payload, case_id)
-                item.update(result_path=str(destination), fingerprint=destination.name, solver_log=str(destination / "solver.log"), runtime_seconds=payload["runtime_seconds"], metrics=metrics, imbalance=imbalance, classification=classify(metrics, imbalance), deduplicated_existing_bundle=reusable is not None)
+                item.update(result_path=str(destination), fingerprint=destination.name, solver_log=str(destination / "solver.log"), runtime_seconds=payload["runtime_seconds"], metrics=metrics, imbalance=imbalance, classification=classify(metrics, imbalance, configured_decay_by=case.solver.decay_by), deduplicated_existing_bundle=reusable is not None)
             except Exception as error:
                 item.update(classification="failed", error=repr(error), captured_solver_log=str(log))
             records.append(item)
         baseline = records[0]
         comparisons = {item["condition"]: compare_variant(baseline, item) for item in records[1:] if item["classification"] != "failed" and baseline["classification"] != "failed"}
         stable = len(comparisons) == 7 and all(item["accepted"] for item in comparisons.values())
-        candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": "sensitivity-stable rejection" if stable and baseline["classification"] == "rejected" else "sensitivity-unstable rejection", "prior_convergence_evidence": "R10/R14/R18 retained in pre-Task-4 immutable roots; this campaign is R18 only."})
+        candidate_classification = "unevaluated_due_to_failures" if any(item["classification"] == "failed" for item in records) else ("sensitivity-stable rejection" if stable and baseline["classification"] == "rejected" else "sensitivity-unstable rejection")
+        candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "prior_convergence_evidence": "R10/R14/R18 retained in pre-Task-4 immutable roots; this campaign is R18 only."})
         _write_plot(output, case_id, records)
     summary = {"schema_version": 1, "execution": execution, "output_root": str(output), "solver_versions": versions, "fixed_gates": GATES, "candidates": candidates, "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim."}
     summary_path = output / f"campaign-summary-{execution['execution_id']}.json"; summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -217,7 +221,7 @@ def main() -> int:
         for candidate in candidates:
             for item in candidate["records"]:
                 metrics = item.get("metrics", {}); writer.writerow({"case_id": candidate["case_id"], "condition": item["condition"], "classification": item["classification"], "total_transmission": metrics.get("total_transmission"), "power_balance_residual": metrics.get("power_balance_residual"), "mode_purity": metrics.get("mode_purity"), "imbalance": item.get("imbalance"), "result_path": item.get("result_path")})
-    return 0
+    return 1 if any(record["classification"] == "failed" for candidate in candidates for record in candidate["records"]) else 0
 
 
 if __name__ == "__main__": raise SystemExit(main())
