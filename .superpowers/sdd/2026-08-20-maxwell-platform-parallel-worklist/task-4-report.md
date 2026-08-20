@@ -1,0 +1,111 @@
+# WP-08 Task 4 — sensitivity and independent-equivalence report
+
+## Verdict
+
+No candidate is qualified.  The permanent campaign root is
+`/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign`.
+The authoritative 40-record machine table is
+`campaign-summary-d0088616201375a72b7d.json` and its adjacent CSV; exact
+variant inputs are `variant-inputs-c7c102bcf7e934d63ca0.json`.  Every published
+bundle has `input.json`, result/manifest hashes, captured `solver.log`,
+`run-metadata.log`, epsilon/Ez arrays and plots; each candidate has a
+`sensitivity-<case>.png` plot.
+
+The fixed R18 design is baseline, PML 0.75/1.25 um, padding 1.25/1.75 um,
+decay 1e-4, and all-port toward/away 0.5-um moves.  Ports were re-anchored to
+exact deterministic straight-lead samples (including the coupler's
+`passive_left` return plane).  No old fingerprint was claimed as a new run;
+the combined summary identifies `deduplicated_existing_bundle` where it used
+the identical immutable bundle.
+
+## 40-record classification table
+
+`R` is rejected by the fixed gates; `F` is a preserved solver failure.
+
+| case | base | PML- | PML+ | pad- | pad+ | decay | ports toward | ports away | candidate conclusion |
+|---|---|---|---|---|---|---|---|---|---|
+| straight | R | R | R | R | R | R | R | R | sensitivity-unstable rejection |
+| circular bend | F | F | F | F | F | F | F | F | sensitivity-unstable rejection |
+| conventional-v2 coupler | R | R | R | R | R | R | R | R | sensitivity-stable rejection |
+| symmetric Y | R | R | R | R | R | R | R | R | sensitivity-unstable rejection |
+| 1x2 MMI | R | R | R | R | R | R | R | R | sensitivity-stable rejection |
+
+The bend failures all state `RuntimeError: path device requires at least one
+forward output port`: the current frozen path-device solver only accepts an
+output collinear with the driven input, whereas this exact 90-degree path case
+has an orthogonal output.  This is recorded as a backend/case incompatibility,
+not converted into a numerical result or silently substituted with an old
+bundle.  It is not a gate change and no qualification inference is drawn.
+
+Baseline R18 numerical evidence (transmission, signed residual, desired-mode
+fraction, applicable imbalance, terminal decay): straight
+`0.954065, 0.0217905, 1.02972, n/a, 1.34670e-4`; coupler
+`0.192606, 0.807184, 0.462341, 0.264021, 4.01939e-4`; Y
+`0.927549, 0.0722389, 0.891064, 0.0251446, 9.17036e-4`; MMI
+`0.789469, 0.208885, 0.541997, 2.96087e-10, 6.73399e-4`.  Thus all
+completed baselines remain rejected; a stable rejection is not promoted.
+
+## Fixed sensitivity deltas
+
+The exact per-metric deltas are stored in the summary under each candidate's
+`comparisons` object.  Coupler and MMI have all seven comparisons <=0.02 with
+unchanged rejection.  Straight exceeds 0.02 for decay (`T=0.027713,
+residual=0.025482`), padding-low (`T=0.030086, residual=0.035093`), and
+padding-high (`residual=0.023152`); Y exceeds 0.02 for padding-low
+(`T=0.026337, residual=0.026411`) and padding-high (`T=0.029801,
+residual=0.029977`).  All reported deltas are absolute and separately preserve
+transmission, signed residual, desired fraction, and applicable imbalance.
+
+Prior R10/R14/R18 convergence evidence remains immutable under the prior
+straight, bend and multioutput roots; this campaign intentionally executes R18
+only.  For example the prior circular R18 fingerprint is
+`1964a1f23a433d16252b9fb56782d395927dc2ae44d357689b1358f7a75df52b` in
+`bend-screening-final-captured-logs/wp08-circular-bend-screening`; the current
+campaign fingerprints and producer `c7c102bcf7e934d63ca0` are recorded in the
+combined JSON.
+
+## Independent-equivalence matrix
+
+Any load-bearing mismatch rejects comparison; numerical difference is therefore
+`null/not_applicable` throughout.
+
+| WP-08 case vs WP-05 | geometry | materials | wavelength | dimensionality/polarization | boundaries + ports/reference | metric | ruling |
+|---|---|---|---|---|---|---|---|
+| circular vs BEND-01 | 4-um, 1-um circular vs 40/50-um partial-Euler, 0.7/0.68-um | eps 4/2.0736 vs SiN/SiO2 | 1.55 vs 0.85 um | 2D scalar Ez vs TM/TE-like stack | PML single-port normalization vs disclosed cascade/method controls | transmission vs dB/bend | reject; difference null/not_applicable |
+| coupler vs DC-01 | 0.4-um gap, 6-um section vs cited GDS sweep | eps 4/2.0736 vs eps 12/oxide | 1.55 matched | scalar Ez vs EVEN_Y+ODD_Z convention | single-guide reference / incomplete 4x4 S matrix vs canonical modal S parameters | forward split vs S terms | reject; difference null/not_applicable |
+| Y vs YJ-01 | smooth 10-um branches vs unavailable spline ordinates | eps 4/2.0736 vs SOI | 1.55 within source band | 2D Ez vs fabricated 3D fundamental mode | PML ports vs unspecified full source convention | split/loss | reject; difference null/not_applicable |
+| MMI 1x2 vs MMI-01 | 8x4, 1x2 vs 11.15x4.9, 34-vertex 1x4 | eps 4/2.0736 vs Si/GaN/SiO2 | 1.55 matched | 2D Ez vs 3D symmetry mode | different ports/reference | 1x2 balance vs four-way loss | reject; difference null/not_applicable |
+
+The WP-05 source is `docs/literature/benchmark-data/benchmarks.json` plus
+`docs/literature/waveguide-benchmark-matrix.md`; their definitions explicitly
+show the mismatches above.  Numerical uncertainty is limited to the measured
+R18 sensitivity deltas and retained grid evidence.  Literature/model
+disagreement is **not quantified** because every physical comparison is
+rejected rather than comparable.
+
+## Mounted Windows Notes7 audit
+
+Used originals (SHA-256): `experiments/ch01_single_waveguide/slab/run_1b.py`
+`1449dd4867fa96ddb7372989c6dea010b7fc63f29d8da9e7053a67036935ec1f`;
+`rectangular/run_1c.py` `b9d4d272dec1739a4ff621ac2375ac9402cd5fd70b0837b83b1b2b87b8088bff`;
+`triangular/run_1d.py` `34b7778fabaaad6ee025dddcd0e1133c45b73c71b5c0b568cd533eca70879ac2`;
+`ch02_two_waveguides/uniform_pair/run_2a.py`
+`f02adcf2a53aa60b146ad9309dd6a1c32664e36adb850a344ae2f08ac0e159e6`.
+Associated baseline files were inspected and recorded in the command transcript.
+These are eigenmode/coupled-mode objects, not completed finite bend/splitter
+scattering artifacts.  No completed finite-scattering Experiment 2B artifact
+was found; 2B remains planned.  Windows comparisons are consequently rejected,
+with numerical difference `null/not_applicable`.
+
+## Reproducibility, tests, and self-review
+
+Run command: `PYTHONPATH=notes/07_photon_modes_waveguides_and_loss
+.environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py
+--output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign`.
+Focused tests: `PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python
+-m pytest -q -p no:cacheprovider tests/maxwell_device/test_wp08_sensitivity_campaign.py`
+returned `3 passed`.  The implementation is in
+`scripts/run_wp08_sensitivity_campaign.py`; no bulk artifacts are committed.
+Self-review confirmed 5x8 records, all seven fixed variants, exact port anchors,
+separate deltas, explicit failures, and no qualification or invented external
+difference.
