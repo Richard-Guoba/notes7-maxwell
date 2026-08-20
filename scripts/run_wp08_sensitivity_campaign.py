@@ -269,7 +269,10 @@ def main() -> int:
     transcript = output / f"comparison-audit-{execution['execution_id']}.txt"
     transcript.write_text("mounted=/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss\ncommand=find mounted experiment source/baseline/result manifests; sha256sum selected files\nwp05=docs/literature/benchmark-data/benchmarks.json\nresult=no physically equivalent Windows finite-scattering 2B artifact; numerical_difference=null/not_applicable\n", encoding="utf-8")
     comparison_path = output / f"comparison-inputs-{execution['execution_id']}.json"
-    comparison_path.write_text(json.dumps({"wp05_files": [str(PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json"), str(PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md")], "mounted_windows_root": "/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss", "numerical_difference": "null/not_applicable"}, indent=2) + "\n", encoding="utf-8")
+    selected = [PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json", PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md"]
+    mounted = Path("/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss")
+    selected += [mounted / "experiments/ch01_single_waveguide/slab/run_1b.py", mounted / "experiments/ch01_single_waveguide/slab/baseline_parameters.json", mounted / "experiments/ch01_single_waveguide/rectangular/run_1c.py", mounted / "experiments/ch01_single_waveguide/rectangular/baseline_parameters.json", mounted / "experiments/ch01_single_waveguide/triangular/run_1d.py", mounted / "experiments/ch01_single_waveguide/triangular/baseline_parameters.json", mounted / "experiments/ch02_two_waveguides/uniform_pair/run_2a.py", mounted / "experiments/ch02_two_waveguides/uniform_pair/baseline_parameters.json"]
+    comparison_path.write_text(json.dumps({"files": [{"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in selected if path.is_file()], "mounted_windows_root": str(mounted), "commands": ["find mounted experiment source/baseline/result manifests", "sha256sum selected files"], "numerical_difference": "null/not_applicable"}, indent=2) + "\n", encoding="utf-8")
     candidates = []
     for case_id, rows in variants.items():
         records = []
