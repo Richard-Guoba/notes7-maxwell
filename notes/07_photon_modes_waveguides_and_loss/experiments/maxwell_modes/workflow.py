@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from copy import deepcopy
 from importlib import metadata
 import json
 from pathlib import Path
@@ -16,6 +15,8 @@ from shapely.geometry import box
 
 from experiments.common.fem_geometry import build_waveguide_mesh
 from experiments.common.fem_modes import solve_modes
+
+from .capabilities import capability_report
 from experiments.common.modal_analysis import (
     FEMWELL_FIELD_TO_SI,
     classify_mode,
@@ -145,7 +146,8 @@ def _mode_record(mode, *, regions: BuiltRegions) -> dict[str, Any]:
         "eigenpair_residual": float(mode.algebraic_residual),
         "terminology": {
             "e_m": f"mode_{mode.mode_index} electric field arrays in fields.npz",
-            "Psi": f"mode_{mode.mode_index} (E_t, E_z, H_t, H_z) arrays in fields.npz",
+            "h_m": f"mode_{mode.mode_index} magnetic field arrays in fields.npz",
+            "Psi": "not produced; requires a source-weighted normalized modal reconstruction",
         },
     }
 
@@ -182,6 +184,7 @@ def _solve_level(case: ModeCase, run_root: Path, *, label: str) -> dict[str, Any
                 "bounds_um": list(mesh.bounds_um),
             },
             "modes": mode_records,
+            "capability_limitations": capability_report()["limitations"],
         }
         reference = None
         if case.reference is not None:
@@ -218,6 +221,7 @@ def _solve_level(case: ModeCase, run_root: Path, *, label: str) -> dict[str, Any
         "case_id": case.case_id,
         "artifact_directory": str(run),
         "reference": reference,
+        "capability_limitations": result["capability_limitations"],
         "result": result,
     }
 
@@ -264,6 +268,7 @@ def converge_case(case: ModeCase, output_root: Path) -> dict[str, Any]:
         "effective_index_drift": drift,
         "maximum_effective_index_drift": threshold,
         "points": points,
+        "capability_limitations": capability_report()["limitations"],
     }
     (root / "convergence.json").write_text(
         json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n",

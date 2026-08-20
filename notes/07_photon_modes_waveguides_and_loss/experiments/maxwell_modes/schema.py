@@ -18,7 +18,8 @@ class ModeCaseValidationError(ValueError):
 
 _TERMINOLOGY = {
     "e_m": "complex electric modal field E_m(x, y)",
-    "Psi": "transverse modal state (E_t, E_z, H_t, H_z)",
+    "h_m": "complex magnetic modal field H_m(x, y)",
+    "Psi": "not produced; requires a source-weighted normalized modal reconstruction",
 }
 
 

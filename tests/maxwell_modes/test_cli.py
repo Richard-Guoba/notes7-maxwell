@@ -14,6 +14,7 @@ def test_check_reports_valid_case_and_capabilities(rectangular_case_path: Path, 
     assert record["case_id"] == "rectangular-smoke"
     assert record["backend"] == "femwell"
     assert record["geometry_regions"] == ["core"]
+    assert record["capability_limitations"]
 
 
 def test_help_exposes_required_commands(capsys) -> None:

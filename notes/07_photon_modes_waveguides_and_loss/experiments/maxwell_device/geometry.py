@@ -4,10 +4,27 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .case import DeviceCase
+from .geometry_import import import_gds_polygons
+from .geometry_paths import (
+    GeometryLayout,
+    NamedPolygon,
+    circular_centerline,
+    cubic_spline_centerline,
+    euler_centerline,
+    polynomial_centerline,
+    s_bend_centerline,
+    sine_centerline,
+    straight_centerline,
+    waveguide_path,
+)
+from .ports import ModeBand, Port, PortKind, TravelDirection
+
+if TYPE_CHECKING:
+    from .case import DeviceCase, PathDefinition
 
 
 def quarter_annulus_vertices(
@@ -103,5 +120,133 @@ def build_layout(case: DeviceCase) -> DeviceLayout:
     )
 
 
+@dataclass(frozen=True)
+class PathDeviceLayout:
+    canonical_geometry: dict[str, object]
+    polygon_vertices: tuple[tuple[tuple[float, float], ...], ...]
+    ports: tuple[Port, ...]
+    cell_size: tuple[float, float]
+    coordinate_shift: tuple[float, float]
+    field_center: tuple[float, float]
+    field_size: tuple[float, float]
+
+    def to_record(self) -> dict[str, object]:
+        return {
+            "canonical_geometry": self.canonical_geometry,
+            "polygon_vertices": [[list(point) for point in polygon] for polygon in self.polygon_vertices],
+            "ports": [
+                {
+                    "name": port.name,
+                    "kind": port.kind.value,
+                    "position_um": list(port.position),
+                    "tangent": list(port.tangent),
+                    "width_um": port.width,
+                    "direction": port.direction.value,
+                    "mode_band": {"first": port.mode_band.first, "last": port.mode_band.last},
+                }
+                for port in self.ports
+            ],
+            "cell_size": list(self.cell_size),
+            "coordinate_shift": list(self.coordinate_shift),
+            "field_center": list(self.field_center),
+            "field_size": list(self.field_size),
+        }
+
+
+def _centerline(spec: "PathDefinition"):
+    common = {"samples": spec.samples, "minimum_radius": spec.minimum_radius_um}
+    if spec.kind == "straight":
+        return straight_centerline(spec.start, spec.end, **common)
+    if spec.kind == "circular":
+        return circular_centerline(spec.center, spec.radius_um, spec.start_angle_rad, spec.sweep_angle_rad, **common)
+    if spec.kind == "sine":
+        return sine_centerline(spec.start, length=spec.length_um, amplitude=spec.amplitude_um, cycles=spec.cycles, angle=spec.angle_rad, **common)
+    if spec.kind == "s_bend":
+        return s_bend_centerline(spec.start, length=spec.length_um, offset=spec.offset_um, angle=spec.angle_rad, **common)
+    if spec.kind == "euler":
+        return euler_centerline(spec.start, length=spec.length_um, start_tangent=spec.start_tangent, end_curvature=spec.end_curvature_per_um, start_curvature=spec.start_curvature_per_um, **common)
+    if spec.kind == "polynomial":
+        return polynomial_centerline(spec.x_coefficients, spec.y_coefficients, parameter_start=spec.parameter_start, parameter_end=spec.parameter_end, **common)
+    if spec.kind == "spline":
+        return cubic_spline_centerline(spec.control_points, **common)
+    raise AssertionError(f"unsupported path kind: {spec.kind}")
+
+
+def build_path_layout(case: "DeviceCase", *, validate_ports: bool = False) -> PathDeviceLayout:
+    """Adapt WP-01 canonical geometry and WP-03 ports without importing Meep."""
+    geometry = case.geometry
+    if geometry.kind != "path_layout":
+        raise TypeError("build_path_layout requires path_layout geometry")
+    paths = tuple(
+        waveguide_path(spec.name, _centerline(spec), spec.width_um, minimum_radius=spec.minimum_radius_um)
+        for spec in geometry.paths
+    )
+    polygons: list[NamedPolygon] = []
+    for spec in geometry.polygons:
+        if spec.kind == "polygon":
+            polygons.append(NamedPolygon(spec.name, spec.vertices))
+        else:
+            polygons.extend(import_gds_polygons(spec.path, cell_name=spec.cell_name, layer=spec.layer, datatype=spec.datatype, scale=spec.scale))
+    wp01 = GeometryLayout(paths, polygons)
+    canonical = wp01.canonical_record()
+    by_path = {path.name: path for path in paths}
+    ports: list[Port] = []
+    tolerance = geometry.geometric_tolerance_um
+    for record in case.ports:
+        port = Port(
+            record.name,
+            PortKind(record.kind),
+            record.position_um,
+            record.tangent,
+            record.width_um,
+            ModeBand(record.mode_band.first, record.mode_band.last),
+            TravelDirection(record.direction),
+        )
+        if validate_ports:
+            if record.path_name is None or record.sample_index is None:
+                raise ValueError(f"port {record.name} must reference a path sample")
+            path = by_path.get(record.path_name)
+            if path is None or record.sample_index >= len(path.centerline.points):
+                raise ValueError(f"port {record.name} references an invalid path sample")
+            point = path.centerline.points[record.sample_index]
+            if math.dist(point, port.position) > tolerance:
+                raise ValueError(f"port {record.name} position does not match its path sample")
+            if abs(path.widths[record.sample_index] - port.width) > tolerance:
+                raise ValueError(f"port {record.name} width does not match its path sample")
+            points = path.centerline.points
+            if record.sample_index == 0:
+                local = np.asarray(path.centerline.start_tangent)
+            elif record.sample_index == len(points) - 1:
+                local = np.asarray(path.centerline.end_tangent)
+            else:
+                local = np.asarray(points[record.sample_index + 1]) - np.asarray(points[record.sample_index - 1])
+                local /= np.linalg.norm(local)
+            if float(np.dot(local, port.tangent)) < 1.0 - tolerance:
+                raise ValueError(f"port {record.name} tangent does not match its path sample")
+        ports.append(port)
+    vertices = tuple(
+        item.polygon.vertices for item in wp01.paths
+    ) + tuple(item.vertices for item in wp01.polygons)
+    xs = [point[0] for polygon in vertices for point in polygon]
+    ys = [point[1] for polygon in vertices for point in polygon]
+    margin = case.boundaries.pml_um + case.boundaries.padding_um
+    x_min, x_max = min(xs) - margin, max(xs) + margin
+    y_min, y_max = min(ys) - margin, max(ys) + margin
+    center = (0.5 * (x_min + x_max), 0.5 * (y_min + y_max))
+    shift = (-center[0], -center[1])
+    shifted_vertices = tuple(
+        tuple((x + shift[0], y + shift[1]) for x, y in polygon) for polygon in vertices
+    )
+    shifted_ports = tuple(
+        Port(port.name, port.kind, (port.position[0] + shift[0], port.position[1] + shift[1]), port.tangent, port.width, port.mode_band, port.direction)
+        for port in ports
+    )
+    cell = (x_max - x_min, y_max - y_min)
+    field = (cell[0] - 2 * case.boundaries.pml_um, cell[1] - 2 * case.boundaries.pml_um)
+    return PathDeviceLayout(canonical, shifted_vertices, shifted_ports, cell, shift, (0.0, 0.0), field)
+
+
 def geometry_summary(case: DeviceCase) -> dict[str, object]:
-    return build_layout(case).to_record()
+    if case.geometry.kind == "circular_bend":
+        return build_layout(case).to_record()
+    return build_path_layout(case).to_record()

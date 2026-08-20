@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 import numpy as np
@@ -22,3 +22,7 @@ class BendResult:
     y: np.ndarray
     geometry: Mapping[str, object]
     runtime_seconds: float
+    source_excitation: Mapping[str, object] = field(default_factory=dict)
+    s_parameters: Mapping[str, object] = field(default_factory=dict)
+    multiport_metrics: Mapping[str, object] = field(default_factory=dict)
+    power_checks: Mapping[str, object] = field(default_factory=dict)

@@ -13,7 +13,7 @@ from .study import JSONValue, RankingMetric, StudyPlan
 from .sweep import CaseState, case_directory, detect_case_state
 
 
-SummaryStatus = Literal["accepted", "rejected", "failed", "missing"]
+SummaryStatus = Literal["accepted", "rejected", "failed", "incomplete", "missing"]
 
 
 DEFAULT_RANKING_METRICS = (
@@ -37,6 +37,7 @@ class SummaryRow:
     message: str | None = None
     rank: int | None = None
     score: float | None = None
+    run_directory: str | None = None
 
     def to_record(self) -> dict[str, JSONValue]:
         return {
@@ -50,6 +51,7 @@ class SummaryRow:
             "message": self.message,
             "rank": self.rank,
             "score": self.score,
+            "run_directory": self.run_directory,
         }
 
 
@@ -83,6 +85,7 @@ def aggregate_results(plan: StudyPlan, output_root: Path) -> tuple[SummaryRow, .
                     parameters=dict(case.parameters),
                     metrics=metrics,
                     rejection_reasons=() if accepted else ("acceptance_criteria",),
+                    run_directory=str(artifact_dir),
                 )
             )
         elif state is CaseState.FAILED:
@@ -96,17 +99,20 @@ def aggregate_results(plan: StudyPlan, output_root: Path) -> tuple[SummaryRow, .
                     status="failed",
                     parameters=dict(case.parameters),
                     message=message if isinstance(message, str) else "unknown failure",
+                    run_directory=str(artifact_dir),
                 )
             )
         else:
+            status: SummaryStatus = "incomplete" if artifact_dir.is_dir() else "missing"
             rows.append(
                 SummaryRow(
                     study_id=plan.study_id,
                     fingerprint=case.fingerprint,
                     stage=case.stage,
-                    status="missing",
+                    status=status,
                     parameters=dict(case.parameters),
                     message=state.value,
+                    run_directory=str(artifact_dir),
                 )
             )
 
@@ -118,6 +124,7 @@ def aggregate_results(plan: StudyPlan, output_root: Path) -> tuple[SummaryRow, .
             status="rejected",
             parameters=dict(rejected.parameters),
             rejection_reasons=rejected.reasons,
+            run_directory=str(Path(output_root) / plan.study_id / "screening" / rejected.fingerprint),
         )
         for rejected in plan.rejected
     )
@@ -206,6 +213,7 @@ def write_summary(
         "score",
         "rejection_reasons",
         "message",
+        "run_directory",
         *(f"parameter.{key}" for key in parameter_columns),
         *(f"metric.{key}" for key in metric_columns),
     ]
@@ -226,6 +234,7 @@ def write_summary(
                 "score": "" if row.score is None else row.score,
                 "rejection_reasons": ";".join(row.rejection_reasons),
                 "message": row.message or "",
+                "run_directory": row.run_directory or "",
             }
             record.update(
                 (f"parameter.{key}", _csv_value(value))

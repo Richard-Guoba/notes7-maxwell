@@ -37,7 +37,12 @@ def _fingerprint(record: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _manifest(staging: Path, fingerprint: str) -> dict[str, object]:
+def _manifest(
+    staging: Path,
+    fingerprint: str,
+    *,
+    metadata: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     files = []
     for path in sorted(staging.iterdir()):
         if not path.is_file() or path.name == "manifest.json":
@@ -49,7 +54,7 @@ def _manifest(staging: Path, fingerprint: str) -> dict[str, object]:
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
-    return {"schema_version": 1, "fingerprint": fingerprint, "files": files}
+    return {"schema_version": 2, "fingerprint": fingerprint, **dict(metadata or {}), "files": files}
 
 
 def _plot_array(
@@ -83,12 +88,17 @@ def publish_result(
     result: BendResult,
     output_root: Path,
     solver_versions: Mapping[str, str],
+    study_id: str | None = None,
+    parent_case: str | None = None,
+    ranking: Mapping[str, object] | None = None,
 ) -> Path:
     identity = {
         "generator_version": GENERATOR_VERSION,
         "input": case.canonical_record(),
         "resolution": result.resolution,
         "solver_versions": dict(solver_versions),
+        "study_id": study_id,
+        "parent_case": parent_case,
     }
     fingerprint = _fingerprint(identity)
     case_root = Path(output_root) / case.case_id
@@ -116,6 +126,16 @@ def publish_result(
                 "runtime_seconds": result.runtime_seconds,
                 "solver_versions": dict(solver_versions),
                 "limitations": case.limitations,
+                "dimensional_model": case.dimensional_model,
+                "field_semantics": "classical driven finite-device Meep scattering field",
+                "ports": [port.model_dump(mode="json") for port in case.ports],
+                "source_excitation": dict(result.source_excitation),
+                "s_parameters": dict(result.s_parameters),
+                "multiport_metrics": dict(result.multiport_metrics),
+                "power_checks": dict(result.power_checks),
+                "study_id": study_id,
+                "parent_case": parent_case,
+                "ranking": dict(ranking or {}),
             },
         )
         np.savez_compressed(
@@ -156,7 +176,20 @@ def publish_result(
             + "\n",
             encoding="utf-8",
         )
-        _write_json(staging / "manifest.json", _manifest(staging, fingerprint))
+        metadata = {
+            "study_id": study_id,
+            "parent_case": parent_case,
+            "geometry_family": case.geometry.kind,
+            "dimensional_model": case.dimensional_model,
+            "polarization": case.source.polarization,
+            "ports": [port.model_dump(mode="json") for port in case.ports],
+            "source_excitation": dict(result.source_excitation),
+            "s_parameters": dict(result.s_parameters),
+            "multiport_metrics": dict(result.multiport_metrics),
+            "power_checks": dict(result.power_checks),
+            "ranking": dict(ranking or {}),
+        }
+        _write_json(staging / "manifest.json", _manifest(staging, fingerprint, metadata=metadata))
         try:
             os.replace(staging, destination)
         except OSError:
@@ -210,12 +243,25 @@ def publish_convergence(
         axis.set(
             xlabel="resolution (pixels/um)",
             ylabel="total transmission",
-            title="Circular-bend resolution convergence",
+            title=f"{case.geometry.kind} resolution convergence",
         )
         axis.grid(alpha=0.25)
         figure.savefig(staging / "convergence.png", dpi=160)
         plt.close(figure)
-        _write_json(staging / "manifest.json", _manifest(staging, fingerprint))
+        _write_json(
+            staging / "manifest.json",
+            _manifest(
+                staging,
+                fingerprint,
+                metadata={
+                    "geometry_family": case.geometry.kind,
+                    "dimensional_model": case.dimensional_model,
+                    "polarization": case.source.polarization,
+                    "ports": [port.model_dump(mode="json") for port in case.ports],
+                    "power_checks": {"convergence": report.to_record()},
+                },
+            ),
+        )
         try:
             os.replace(staging, destination)
         except OSError:

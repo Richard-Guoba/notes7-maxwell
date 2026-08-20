@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
                     "geometry_kind": case.geometry["kind"],
                     "geometry_regions": list(regions.polygons),
                     "case": case.materialized_record(),
+                    "capability_limitations": capability_report()["limitations"],
                 }
             )
             return 0

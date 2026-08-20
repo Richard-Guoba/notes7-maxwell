@@ -8,13 +8,17 @@ from pathlib import Path
 import sys
 import math
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 
 from .case import DeviceCase
-from .geometry import DeviceLayout, build_layout
+from .geometry import DeviceLayout, PathDeviceLayout, build_layout, build_path_layout
 from .metrics import evaluate_power_metrics
+from .meep_adapter import serialize_mode_records, serialize_multiport_metrics
+from .multiport import Channel, ModeAmplitudeFlux, analyze_multiport
+from .ports import PortKind, TravelDirection
 from .types import BendResult
 
 
@@ -39,6 +43,34 @@ def solver_versions() -> dict[str, str]:
 
 def _vector(mp: Any, point: tuple[float, float], z: float = 0.0) -> Any:
     return mp.Vector3(point[0], point[1], z)
+
+
+def path_geometry_objects(
+    mp: Any,
+    case: DeviceCase,
+    layout: PathDeviceLayout,
+) -> list[Any]:
+    """Create one Meep prism per validated WP-01 polygon, preserving order."""
+    core = mp.Medium(epsilon=case.materials.core_epsilon)
+    return [
+        mp.Prism(
+            vertices=[_vector(mp, point) for point in polygon],
+            height=mp.inf,
+            material=core,
+        )
+        for polygon in layout.polygon_vertices
+    ]
+
+
+def meep_monitor_mapping(mp: Any, normal: tuple[float, float], span: float) -> SimpleNamespace:
+    """Map an axis-aligned device-relative normal to a Meep monitor orientation."""
+    x, y = normal
+    tolerance = 1e-12
+    if abs(abs(x) - 1.0) <= tolerance and abs(y) <= tolerance:
+        return SimpleNamespace(axis=mp.X, sign=1 if x > 0 else -1, size=mp.Vector3(0, span, 0))
+    if abs(abs(y) - 1.0) <= tolerance and abs(x) <= tolerance:
+        return SimpleNamespace(axis=mp.Y, sign=1 if y > 0 else -1, size=mp.Vector3(span, 0, 0))
+    raise ValueError("Meep eigenmode monitors require an axis-aligned port normal")
 
 
 def _source(mp: Any, case: DeviceCase, layout: DeviceLayout) -> Any:
@@ -227,3 +259,212 @@ def solve_circular_bend(case: DeviceCase, resolution: int) -> BendResult:
         geometry=layout.to_record(),
         runtime_seconds=runtime,
     )
+
+
+def _path_source(mp: Any, case: DeviceCase, port: Any) -> Any:
+    mapping = meep_monitor_mapping(
+        mp,
+        port.outward_tangent,
+        case.source.transverse_span_um,
+    )
+    toward = (-port.outward_tangent[0], -port.outward_tangent[1])
+    source_center = (
+        port.position[0] - 0.5 * toward[0],
+        port.position[1] - 0.5 * toward[1],
+    )
+    return mp.EigenModeSource(
+        src=mp.GaussianSource(
+            frequency=1.0 / case.wavelength.center_um,
+            fwidth=case.wavelength.fractional_bandwidth / case.wavelength.center_um,
+        ),
+        center=_vector(mp, source_center),
+        size=mapping.size,
+        direction=mapping.axis,
+        eig_band=case.source.mode_band,
+        eig_parity=mp.ODD_Z,
+        eig_kpoint=_vector(mp, toward),
+        eig_match_freq=True,
+    )
+
+
+def _path_simulation(mp: Any, case: DeviceCase, layout: PathDeviceLayout, resolution: int, geometry: list[Any]) -> Any:
+    input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
+    return mp.Simulation(
+        cell_size=mp.Vector3(*layout.cell_size, 0),
+        boundary_layers=[mp.PML(case.boundaries.pml_um)],
+        geometry=geometry,
+        sources=[_path_source(mp, case, input_port)],
+        default_material=mp.Medium(epsilon=case.materials.cladding_epsilon),
+        resolution=resolution,
+    )
+
+
+def _straight_reference_geometry(mp: Any, case: DeviceCase, layout: PathDeviceLayout, port: Any) -> list[Any]:
+    mapping = meep_monitor_mapping(mp, port.outward_tangent, port.width)
+    if mapping.axis == mp.X:
+        size = mp.Vector3(layout.cell_size[0] + 2.0, port.width, mp.inf)
+        center = mp.Vector3(0, port.position[1], 0)
+    else:
+        size = mp.Vector3(port.width, layout.cell_size[1] + 2.0, mp.inf)
+        center = mp.Vector3(port.position[0], 0, 0)
+    return [mp.Block(size=size, center=center, material=mp.Medium(epsilon=case.materials.core_epsilon))]
+
+
+def _mode_amplitude(coefficients: Any, band_offset: int, direction_index: int) -> complex:
+    return complex(coefficients.alpha[band_offset, 0, direction_index])
+
+
+def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
+    """Run one axis-aligned single-input path-layout excitation in Meep."""
+    import meep as mp
+
+    if mp.count_processors() != 1:
+        raise RuntimeError("qualification publication currently requires a serial Meep run")
+    started = time.perf_counter()
+    layout = build_path_layout(case)
+    input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
+    output_ports = tuple(port for port in layout.ports if port.kind is PortKind.OUTPUT)
+    frequency = 1.0 / case.wavelength.center_um
+    input_mapping = meep_monitor_mapping(mp, input_port.outward_tangent, case.source.transverse_span_um)
+
+    reference = _path_simulation(mp, case, layout, resolution, _straight_reference_geometry(mp, case, layout, input_port))
+    reference_monitor = reference.add_flux(
+        frequency, 0, 1,
+        mp.FluxRegion(center=_vector(mp, input_port.position), size=input_mapping.size),
+    )
+    decay_point = output_ports[0].position
+    _run_until_decayed(mp, reference, case, decay_point)
+    reference_flux = reference.get_flux_data(reference_monitor)
+    reference_coefficients = reference.get_eigenmode_coefficients(
+        reference_monitor,
+        list(input_port.mode_band.indices),
+        eig_parity=mp.ODD_Z,
+        direction=input_mapping.axis,
+    )
+    incident_index = 0 if input_mapping.sign < 0 else 1
+    # The incident wave travels opposite the outward normal.
+    incident_amplitude = _mode_amplitude(reference_coefficients, case.source.mode_band - input_port.mode_band.first, incident_index)
+    incident_power = abs(incident_amplitude) ** 2
+    if not math.isfinite(incident_power) or incident_power <= 0:
+        raise RuntimeError(f"straight normalization power is invalid: {incident_power}")
+    reference.reset_meep()
+
+    simulation = _path_simulation(mp, case, layout, resolution, path_geometry_objects(mp, case, layout))
+    reflected_monitor = simulation.add_flux(
+        frequency, 0, 1,
+        mp.FluxRegion(center=_vector(mp, input_port.position), size=input_mapping.size),
+    )
+    simulation.load_minus_flux_data(reflected_monitor, reference_flux)
+    output_monitors: list[tuple[Any, Any, Any]] = []
+    for port in output_ports:
+        mapping = meep_monitor_mapping(mp, port.outward_tangent, max(case.source.transverse_span_um, port.width))
+        monitor = simulation.add_flux(
+            frequency, 0, 1,
+            mp.FluxRegion(center=_vector(mp, port.position), size=mapping.size),
+        )
+        output_monitors.append((port, mapping, monitor))
+    field_volume = mp.Volume(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0))
+    dft_fields = simulation.add_dft_fields([mp.Ez], frequency, 0, 1, where=field_volume)
+    _run_until_decayed(mp, simulation, case, decay_point)
+
+    reflected_coefficients = simulation.get_eigenmode_coefficients(
+        reflected_monitor,
+        list(input_port.mode_band.indices),
+        eig_parity=mp.ODD_Z,
+        direction=input_mapping.axis,
+    )
+    reflected_index = 1 - incident_index
+    records = [
+        ModeAmplitudeFlux(
+            Channel(input_port.name, case.source.mode_band),
+            frequency,
+            TravelDirection.TOWARD_DEVICE,
+            incident_amplitude,
+            incident_power,
+            -incident_power,
+        )
+    ]
+    reflected_power = 0.0
+    for offset, mode_index in enumerate(input_port.mode_band.indices):
+        amplitude = _mode_amplitude(reflected_coefficients, offset, reflected_index)
+        power = abs(amplitude) ** 2
+        reflected_power += power
+        records.append(ModeAmplitudeFlux(Channel(input_port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
+
+    output_fluxes: dict[str, float] = {}
+    for port, mapping, monitor in output_monitors:
+        coefficients = simulation.get_eigenmode_coefficients(
+            monitor,
+            list(port.mode_band.indices),
+            eig_parity=mp.ODD_Z,
+            direction=mapping.axis,
+        )
+        outgoing_index = 0 if mapping.sign > 0 else 1
+        output_fluxes[port.name] = mapping.sign * float(mp.get_fluxes(monitor)[0])
+        for offset, mode_index in enumerate(port.mode_band.indices):
+            amplitude = _mode_amplitude(coefficients, offset, outgoing_index)
+            power = abs(amplitude) ** 2
+            records.append(ModeAmplitudeFlux(Channel(port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
+
+    metrics = analyze_multiport(
+        layout.ports,
+        records,
+        source=Channel(input_port.name, case.source.mode_band),
+        power_tolerance=case.acceptance.power_tolerance,
+    )
+    multiport_record = serialize_multiport_metrics(metrics)
+    multiport_record["mode_records"] = serialize_mode_records(records)
+    unexplained_ok = metrics.radiation <= case.acceptance.power_tolerance
+    accepted = metrics.power_conservation.passed and unexplained_ok
+    report = {
+        "accepted": accepted,
+        "qualified": False,
+        "total_transmission": metrics.total_transmission,
+        "modal_transmission": metrics.total_transmission,
+        "reflectance": metrics.reflection,
+        "mode_purity": (
+            max(metrics.modal_transmission.values()) / metrics.total_transmission
+            if metrics.total_transmission > 0 and metrics.modal_transmission else 0.0
+        ),
+        "insertion_loss_db": metrics.excess_loss_db,
+        "unmonitored_power": metrics.radiation,
+        "power_balance_residual": metrics.power_conservation.relative_residual,
+        "power_balance_accepted": metrics.power_conservation.passed,
+        "unmonitored_power_accepted": unexplained_ok,
+        "output_fluxes": output_fluxes,
+        "dimensional_model": case.dimensional_model,
+    }
+    epsilon = np.asarray(simulation.get_array(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0), component=mp.Dielectric))
+    ez = np.asarray(simulation.get_dft_array(dft_fields, mp.Ez, 0))
+    if epsilon.shape != ez.shape:
+        raise RuntimeError(f"epsilon and Ez grid mismatch: {epsilon.shape} vs {ez.shape}")
+    x = np.linspace(-0.5 * layout.field_size[0], 0.5 * layout.field_size[0], epsilon.shape[0])
+    y = np.linspace(-0.5 * layout.field_size[1], 0.5 * layout.field_size[1], epsilon.shape[1])
+    runtime = time.perf_counter() - started
+    simulation.reset_meep()
+    source = Channel(input_port.name, case.source.mode_band)
+    return BendResult(
+        resolution=resolution,
+        incident_power=incident_power,
+        reflected_power=reflected_power,
+        total_transmitted_power=sum(record.power for record in records if record.direction is TravelDirection.AWAY_FROM_DEVICE and record.channel.port_name != input_port.name),
+        desired_mode_power=max(metrics.modal_transmission.values(), default=0.0) * incident_power,
+        metrics=report,
+        epsilon=epsilon,
+        ez=ez,
+        x=x,
+        y=y,
+        geometry=layout.to_record(),
+        runtime_seconds=runtime,
+        source_excitation={"port": input_port.name, "mode": case.source.mode_band, "amplitude": {"real": incident_amplitude.real, "imag": incident_amplitude.imag}},
+        s_parameters={f"{channel},{source.port_name}:{source.mode_index}": value for channel, value in multiport_record["s_parameters"].items()},
+        multiport_metrics=multiport_record,
+        power_checks={"conservation": multiport_record["power_balance"], "unmonitored_power_within_tolerance": unexplained_ok},
+    )
+
+
+def solve_device(case: DeviceCase, resolution: int) -> BendResult:
+    """Dispatch without altering the frozen circular-bend solver."""
+    if case.geometry.kind == "circular_bend":
+        return solve_circular_bend(case, resolution)
+    return solve_path_device(case, resolution)

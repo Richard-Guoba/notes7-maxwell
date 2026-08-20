@@ -93,10 +93,36 @@ Deactivate after interactive work:
 conda deactivate
 ```
 
-## Future program interface
+## Program interface
 
-The finite-device workflow will add one project launcher that selects this
-profile automatically. Users should not need to activate Conda to validate,
+The finite-device workflow provides one project launcher that selects this
+profile automatically. Users do not need to activate Conda to validate,
 solve, sweep, converge, or inspect a device case. The launcher must not invoke
 the existing mode solver implicitly; cross-solver comparisons must be explicit
 and recorded in result manifests.
+
+## Activation-free WP-06 launchers
+
+Run device commands with the isolated Meep profile:
+
+```bash
+bin/notes7-device info
+bin/notes7-device check cases/device/circular_bend_pilot.json
+bin/notes7-device solve CASE --output RESULT_ROOT
+bin/notes7-device converge CASE --output RESULT_ROOT
+bin/notes7-device sweep STUDY --output RESULT_ROOT
+bin/notes7-device report STUDY --result-root RESULT_ROOT
+```
+
+Run cross-section commands separately with `maxwell-2d`:
+
+```bash
+bin/notes7-modes capabilities
+bin/notes7-modes check CASE
+bin/notes7-modes solve CASE --output RESULT_ROOT
+bin/notes7-modes converge CASE --output RESULT_ROOT
+```
+
+The launchers do not call one another and neither environment contains the
+other solver's dependencies. Do not install DOLFINx or Basix into these
+profiles.

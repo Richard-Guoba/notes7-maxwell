@@ -43,6 +43,8 @@ def capability_report() -> dict:
                 "multi-region polygons must not overlap",
                 "open boundaries are approximated by a finite Dirichlet cladding box",
                 "circular and elliptical boundaries are polygonalized before meshing",
+                "Psi is not produced; it requires a separate source-weighted normalized reconstruction",
+                "no anisotropic, dispersive, absorbing, leaky, or PML-normalized mode contract",
             ],
         }
     )

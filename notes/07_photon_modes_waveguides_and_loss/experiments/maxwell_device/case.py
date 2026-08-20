@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -28,6 +28,145 @@ class CircularBendGeometry(_FrozenModel):
             raise ValueError("bend radius must exceed half the waveguide width")
         if abs(self.bend_angle_degrees - 90.0) > 1e-12:
             raise ValueError("the first workflow supports a 90 degree bend only")
+        return self
+
+
+class _PathBase(_FrozenModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    width_um: float | tuple[float, ...]
+    samples: int = Field(ge=2, le=10001)
+    minimum_radius_um: float | None = Field(default=None, gt=0)
+
+    @field_validator("width_um")
+    @classmethod
+    def _positive_width(cls, value: float | tuple[float, ...]):
+        values = (value,) if isinstance(value, (int, float)) else value
+        if not values or any(item <= 0 for item in values):
+            raise ValueError("path width must be positive")
+        return value
+
+
+class StraightPath(_PathBase):
+    kind: Literal["straight"]
+    start: tuple[float, float]
+    end: tuple[float, float]
+
+
+class CircularPath(_PathBase):
+    kind: Literal["circular"]
+    center: tuple[float, float]
+    radius_um: float = Field(gt=0)
+    start_angle_rad: float
+    sweep_angle_rad: float
+
+
+class SinePath(_PathBase):
+    kind: Literal["sine"]
+    start: tuple[float, float]
+    length_um: float = Field(gt=0)
+    amplitude_um: float
+    cycles: float = 1.0
+    angle_rad: float = 0.0
+
+
+class SBendPath(_PathBase):
+    kind: Literal["s_bend"]
+    start: tuple[float, float]
+    length_um: float = Field(gt=0)
+    offset_um: float
+    angle_rad: float = 0.0
+
+
+class EulerPath(_PathBase):
+    kind: Literal["euler"]
+    start: tuple[float, float]
+    length_um: float = Field(gt=0)
+    start_tangent: tuple[float, float]
+    end_curvature_per_um: float
+    start_curvature_per_um: float = 0.0
+
+
+class PolynomialPath(_PathBase):
+    kind: Literal["polynomial"]
+    x_coefficients: tuple[float, ...]
+    y_coefficients: tuple[float, ...]
+    parameter_start: float = 0.0
+    parameter_end: float = 1.0
+
+
+class SplinePath(_PathBase):
+    kind: Literal["spline"]
+    control_points: tuple[tuple[float, float], ...]
+
+
+PathDefinition = Annotated[
+    StraightPath | CircularPath | SinePath | SBendPath | EulerPath | PolynomialPath | SplinePath,
+    Field(discriminator="kind"),
+]
+
+
+class ArbitraryPolygon(_FrozenModel):
+    kind: Literal["polygon"]
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    vertices: tuple[tuple[float, float], ...]
+
+
+class GdsPolygons(_FrozenModel):
+    kind: Literal["gds"]
+    path: str
+    cell_name: str
+    layer: int | None = Field(default=None, ge=0)
+    datatype: int | None = Field(default=None, ge=0)
+    scale: float = Field(default=1.0, gt=0)
+
+
+PolygonDefinition = Annotated[ArbitraryPolygon | GdsPolygons, Field(discriminator="kind")]
+
+
+class PathLayoutGeometry(_FrozenModel):
+    kind: Literal["path_layout"]
+    sampling_density: int = Field(ge=2, le=10001)
+    geometric_tolerance_um: float = Field(gt=0)
+    paths: tuple[PathDefinition, ...] = ()
+    polygons: tuple[PolygonDefinition, ...] = ()
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "PathLayoutGeometry":
+        if not self.paths and not self.polygons:
+            raise ValueError("path layout requires at least one path or polygon")
+        return self
+
+
+class ModeBandRecord(_FrozenModel):
+    first: int = Field(ge=1)
+    last: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ModeBandRecord":
+        if self.last < self.first:
+            raise ValueError("mode band must be ordered")
+        return self
+
+
+class PortRecord(_FrozenModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    kind: Literal["input", "output"]
+    position_um: tuple[float, float]
+    tangent: tuple[float, float]
+    width_um: float = Field(gt=0)
+    direction: Literal["toward_device", "away_from_device"]
+    mode_band: ModeBandRecord
+    path_name: str | None = None
+    sample_index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _path_reference_complete(self) -> "PortRecord":
+        if (self.path_name is None) != (self.sample_index is None):
+            raise ValueError("path_name and sample_index must be supplied together")
+        if self.kind == "input" and self.direction != "toward_device":
+            raise ValueError("input ports must point toward the device")
+        if self.kind == "output" and self.direction != "away_from_device":
+            raise ValueError("output ports must point away from the device")
         return self
 
 
@@ -88,11 +227,13 @@ class Acceptance(_FrozenModel):
 
 
 class DeviceCase(_FrozenModel):
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     case_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    analysis_type: Literal["waveguide_bend_2d"]
+    analysis_type: Literal["waveguide_bend_2d", "waveguide_device_2d"]
     research_experiment: bool
-    geometry: CircularBendGeometry
+    dimensional_model: Literal["2d_scalar_ez"] = "2d_scalar_ez"
+    geometry: Annotated[CircularBendGeometry | PathLayoutGeometry, Field(discriminator="kind")]
+    ports: tuple[PortRecord, ...] = ()
     materials: Materials
     wavelength: Wavelength
     source: Source
@@ -106,14 +247,43 @@ class DeviceCase(_FrozenModel):
     def _protect_qualification_status(self) -> "DeviceCase":
         if self.solver.profile == "qualification" and self.research_experiment:
             raise ValueError("qualification cases cannot claim research status")
-        if self.source.transverse_span_um <= self.geometry.width_um:
-            raise ValueError("source span must exceed the waveguide width")
+        if isinstance(self.geometry, CircularBendGeometry):
+            if self.source.transverse_span_um <= self.geometry.width_um:
+                raise ValueError("source span must exceed the waveguide width")
+        else:
+            if self.schema_version != 2 or self.analysis_type != "waveguide_device_2d":
+                raise ValueError("path layouts require schema version 2 waveguide_device_2d")
+            if not self.ports:
+                raise ValueError("path layouts require typed ports")
+            if sum(port.kind == "input" for port in self.ports) != 1:
+                raise ValueError("one single-input excitation must be configured")
+            if not any(port.kind == "output" for port in self.ports):
+                raise ValueError("at least one output port must be configured")
+            if len({port.name for port in self.ports}) != len(self.ports):
+                raise ValueError("port names must be unique")
+            if self.source.transverse_span_um <= max(port.width_um for port in self.ports):
+                raise ValueError("source span must exceed every port width")
+            from .geometry import build_path_layout
+
+            build_path_layout(self, validate_ports=True)
         return self
 
     def canonical_record(self) -> dict[str, object]:
-        return self.model_dump(mode="json")
+        record = self.model_dump(mode="json")
+        if isinstance(self.geometry, PathLayoutGeometry):
+            from .geometry import build_path_layout
+
+            record["canonical_geometry"] = build_path_layout(self).canonical_geometry
+        return record
 
 
 def load_case(path: Path) -> DeviceCase:
     record = json.loads(Path(path).read_text(encoding="utf-8"))
+    geometry = record.get("geometry") if isinstance(record, dict) else None
+    if isinstance(geometry, dict) and geometry.get("kind") == "path_layout":
+        for polygon in geometry.get("polygons", []):
+            if isinstance(polygon, dict) and polygon.get("kind") == "gds":
+                source = Path(str(polygon.get("path", "")))
+                if not source.is_absolute():
+                    polygon["path"] = str((Path(path).parent / source).resolve())
     return DeviceCase.model_validate(record)

@@ -25,7 +25,8 @@ def test_materialized_case_is_stable_and_does_not_mutate_input(rectangular_case_
     assert case.materialized_record()["geometry"]["kind"] == "rectangular"
     assert case.materialized_record()["terminology"] == {
         "e_m": "complex electric modal field E_m(x, y)",
-        "Psi": "transverse modal state (E_t, E_z, H_t, H_z)",
+        "h_m": "complex magnetic modal field H_m(x, y)",
+        "Psi": "not produced; requires a source-weighted normalized modal reconstruction",
     }
 
 
@@ -40,3 +41,4 @@ def test_capability_report_names_all_contract_shapes(kind: str) -> None:
     assert report["backend"] == "femwell"
     assert report["geometries"][kind]["supported"] is True
     assert report["outputs"]["polarization_fraction"]["supported"] is True
+    assert any("Psi is not produced" in limitation for limitation in report["limitations"])

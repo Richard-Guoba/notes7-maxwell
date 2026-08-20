@@ -343,24 +343,38 @@ def _validate_parameter_map(parameters: Mapping[str, JSONValue]) -> None:
 def _get_path(record: Mapping[str, JSONValue], path: str) -> JSONValue:
     current: JSONValue = record  # type: ignore[assignment]
     for part in path.split("."):
-        if not isinstance(current, Mapping) or part not in current:
+        if isinstance(current, Mapping) and part in current:
+            current = current[part]
+        elif isinstance(current, (list, tuple)) and part.isdigit() and int(part) < len(current):
+            current = current[int(part)]
+        else:
             raise ValueError(f"field reference does not exist: {path}")
-        current = current[part]
     return current
 
 
 def _set_path(record: dict[str, JSONValue], path: str, value: JSONValue) -> None:
     parts = path.split(".")
-    current = record
+    current: object = record
     for part in parts[:-1]:
-        child = current.get(part)
-        if child is None:
-            child = {}
-            current[part] = child
-        if not isinstance(child, dict):
-            raise ValueError(f"cannot set {path}: {part} is not a mapping")
+        if isinstance(current, dict):
+            child = current.get(part)
+            if child is None:
+                child = {}
+                current[part] = child
+        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+            child = current[int(part)]
+        else:
+            raise ValueError(f"cannot set {path}: {part} is not a container")
+        if not isinstance(child, (dict, list)):
+            raise ValueError(f"cannot set {path}: {part} is not a container")
         current = child
-    current[parts[-1]] = deepcopy(value)
+    final = parts[-1]
+    if isinstance(current, dict):
+        current[final] = deepcopy(value)
+    elif isinstance(current, list) and final.isdigit() and int(final) < len(current):
+        current[int(final)] = deepcopy(value)
+    else:
+        raise ValueError(f"cannot set {path}: final component is invalid")
 
 
 def _operand_value(operand: FieldRef | JSONValue, case: Mapping[str, JSONValue]) -> JSONValue:

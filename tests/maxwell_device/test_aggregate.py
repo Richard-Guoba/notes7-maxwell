@@ -17,6 +17,7 @@ from experiments.maxwell_device.study import (
     generate_cases,
 )
 from experiments.maxwell_device.sweep import run_study
+from experiments.maxwell_device.sweep import case_directory
 
 
 def _mixed_plan():
@@ -135,3 +136,19 @@ def test_summary_csv_and_json_are_byte_stable(tmp_path) -> None:
     assert record["parameter.geometry.radius_um"] == "3.0"
     assert record["metric.loss_db"] == "0.25"
     assert json.loads(first_json)[0]["rank"] == 1
+
+
+def test_aggregation_distinguishes_started_incomplete_from_missing(tmp_path) -> None:
+    plan = _mixed_plan()
+    artifact_dir = case_directory(tmp_path, plan.study_id, plan.cases[0])
+    artifact_dir.mkdir(parents=True)
+    (artifact_dir / "state.json").write_text(json.dumps({
+        "fingerprint": plan.cases[0].fingerprint,
+        "status": "running",
+        "updated_at": 10**20,
+    }))
+
+    rows = aggregate_results(plan, tmp_path)
+
+    assert rows[0].status == "incomplete"
+    assert rows[1].status == "missing"

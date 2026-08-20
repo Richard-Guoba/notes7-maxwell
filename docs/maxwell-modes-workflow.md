@@ -64,11 +64,14 @@ The original Notes7 terminology is preserved explicitly:
 
 - `e_m` maps to the complex electric modal field `E_m(x, y)` and to the
   corresponding `mode_<m>_E*` arrays.
-- `Psi` maps to the full transverse modal state `(E_t, E_z, H_t, H_z)` and to
-  all six sampled field components for that mode.
+- `h_m` maps to the complex magnetic modal field `H_m(x, y)` and to the
+  corresponding `mode_<m>_H*` arrays.
+- `Psi` is not produced. A `Psi` artifact requires a separate, documented,
+  source-weighted and normalized reconstruction from selected modes and
+  complex occupation coefficients.
 
-This mapping is descriptive, not a claim that a scalar legacy `Psi` equals one
-particular vector component.
+The six sampled eigenmode components are modal profiles, not a driven Meep
+field and not a reconstructed `Psi`.
 
 ## Artifact contract
 
