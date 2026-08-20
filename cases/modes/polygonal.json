@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "case_id": "polygonal_example",
+  "geometry": {
+    "kind": "polygonal",
+    "vertex_unit": "um",
+    "vertices": [[-0.45, -0.25], [0.45, -0.25], [0.25, 0.30], [-0.25, 0.30]]
+  },
+  "materials": {"core_refractive_index": 2.0, "cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "outputs": {"fields": true, "mesh": true}
+}
