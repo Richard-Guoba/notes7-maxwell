@@ -314,6 +314,50 @@ def _mode_amplitude(coefficients: Any, band_offset: int, direction_index: int) -
     return complex(coefficients.alpha[band_offset, 0, direction_index])
 
 
+def evaluate_path_power_accounting(
+    *,
+    incident_power: float,
+    reflected_power: float,
+    output_fluxes: dict[str, float],
+    desired_mode_power: float,
+    power_tolerance: float,
+) -> dict[str, float | bool]:
+    """Keep measured port flux separate from the selected-mode power."""
+    incident = float(incident_power)
+    reflected = float(reflected_power)
+    desired = float(desired_mode_power)
+    tolerance = float(power_tolerance)
+    outputs = {name: float(power) for name, power in output_fluxes.items()}
+    values = (incident, reflected, desired, tolerance, *outputs.values())
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("path power-accounting values must be finite")
+    if incident <= 0.0:
+        raise ValueError("incident power must be positive")
+    if tolerance < 0.0:
+        raise ValueError("power tolerance must be non-negative")
+
+    total_transmitted = sum(outputs.values())
+    total_transmission = total_transmitted / incident
+    modal_transmission = desired / incident
+    relative_residual = (incident - reflected - total_transmitted) / incident
+    return {
+        "incident_power": incident,
+        "reflected_power": reflected,
+        "total_transmitted_power": total_transmitted,
+        "total_transmission": total_transmission,
+        "modal_transmission": modal_transmission,
+        "mode_purity": desired / total_transmitted if total_transmitted > 0.0 else 0.0,
+        "unmonitored_power": max(0.0, relative_residual),
+        "power_balance_residual": relative_residual,
+        "power_balance_accepted": abs(relative_residual) <= tolerance,
+        "transmission_accepted": total_transmission <= 1.0 + tolerance,
+        "accepted": (
+            abs(relative_residual) <= tolerance
+            and total_transmission <= 1.0 + tolerance
+        ),
+    }
+
+
 def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     """Run one axis-aligned single-input path-layout excitation in Meep."""
     import meep as mp
@@ -334,6 +378,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     )
     decay_point = output_ports[0].position
     _run_until_decayed(mp, reference, case, decay_point)
+    incident_flux_power = float(mp.get_fluxes(reference_monitor)[0])
     reference_flux = reference.get_flux_data(reference_monitor)
     reference_coefficients = reference.get_eigenmode_coefficients(
         reference_monitor,
@@ -366,6 +411,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     field_volume = mp.Volume(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0))
     dft_fields = simulation.add_dft_fields([mp.Ez], frequency, 0, 1, where=field_volume)
     _run_until_decayed(mp, simulation, case, decay_point)
+    reflected_flux_power = input_mapping.sign * float(mp.get_fluxes(reflected_monitor)[0])
 
     reflected_coefficients = simulation.get_eigenmode_coefficients(
         reflected_monitor,
@@ -406,6 +452,23 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             power = abs(amplitude) ** 2
             records.append(ModeAmplitudeFlux(Channel(port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
 
+    desired_mode_power = max(
+        (
+            record.power
+            for record in records
+            if record.direction is TravelDirection.AWAY_FROM_DEVICE
+            and record.channel.port_name != input_port.name
+        ),
+        default=0.0,
+    )
+    power_accounting = evaluate_path_power_accounting(
+        incident_power=incident_flux_power,
+        reflected_power=reflected_flux_power,
+        output_fluxes=output_fluxes,
+        desired_mode_power=desired_mode_power,
+        power_tolerance=case.acceptance.power_tolerance,
+    )
+
     metrics = analyze_multiport(
         layout.ports,
         records,
@@ -414,24 +477,26 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     )
     multiport_record = serialize_multiport_metrics(metrics)
     multiport_record["mode_records"] = serialize_mode_records(records)
-    unexplained_ok = metrics.radiation <= case.acceptance.power_tolerance
-    accepted = metrics.power_conservation.passed and unexplained_ok
     report = {
-        "accepted": accepted,
+        "accepted": power_accounting["accepted"],
         "qualified": False,
-        "total_transmission": metrics.total_transmission,
-        "modal_transmission": metrics.total_transmission,
-        "reflectance": metrics.reflection,
-        "mode_purity": (
-            max(metrics.modal_transmission.values()) / metrics.total_transmission
-            if metrics.total_transmission > 0 and metrics.modal_transmission else 0.0
-        ),
+        "total_transmission": power_accounting["total_transmission"],
+        "modal_transmission": power_accounting["modal_transmission"],
+        "modal_total_transmission": metrics.total_transmission,
+        "reflectance": reflected_flux_power / incident_flux_power,
+        "mode_purity": power_accounting["mode_purity"],
         "insertion_loss_db": metrics.excess_loss_db,
-        "unmonitored_power": metrics.radiation,
-        "power_balance_residual": metrics.power_conservation.relative_residual,
-        "power_balance_accepted": metrics.power_conservation.passed,
-        "unmonitored_power_accepted": unexplained_ok,
+        "unmonitored_power": power_accounting["unmonitored_power"],
+        "power_balance_residual": power_accounting["power_balance_residual"],
+        "power_balance_accepted": power_accounting["power_balance_accepted"],
+        "unmonitored_power_accepted": power_accounting["power_balance_accepted"],
+        "transmission_accepted": power_accounting["transmission_accepted"],
         "output_fluxes": output_fluxes,
+        "incident_flux_power": incident_flux_power,
+        "reflected_flux_power": reflected_flux_power,
+        "incident_modal_power": incident_power,
+        "reflected_modal_power": reflected_power,
+        "desired_mode_power": desired_mode_power,
         "dimensional_model": case.dimensional_model,
     }
     epsilon = np.asarray(simulation.get_array(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0), component=mp.Dielectric))
@@ -445,10 +510,10 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     source = Channel(input_port.name, case.source.mode_band)
     return BendResult(
         resolution=resolution,
-        incident_power=incident_power,
-        reflected_power=reflected_power,
-        total_transmitted_power=sum(record.power for record in records if record.direction is TravelDirection.AWAY_FROM_DEVICE and record.channel.port_name != input_port.name),
-        desired_mode_power=max(metrics.modal_transmission.values(), default=0.0) * incident_power,
+        incident_power=incident_flux_power,
+        reflected_power=reflected_flux_power,
+        total_transmitted_power=float(power_accounting["total_transmitted_power"]),
+        desired_mode_power=desired_mode_power,
         metrics=report,
         epsilon=epsilon,
         ez=ez,
@@ -459,7 +524,15 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         source_excitation={"port": input_port.name, "mode": case.source.mode_band, "amplitude": {"real": incident_amplitude.real, "imag": incident_amplitude.imag}},
         s_parameters={f"{channel},{source.port_name}:{source.mode_index}": value for channel, value in multiport_record["s_parameters"].items()},
         multiport_metrics=multiport_record,
-        power_checks={"conservation": multiport_record["power_balance"], "unmonitored_power_within_tolerance": unexplained_ok},
+        power_checks={
+            "conservation": {
+                "passed": power_accounting["power_balance_accepted"],
+                "relative_residual": power_accounting["power_balance_residual"],
+                "message": "monitor-flux power balance",
+            },
+            "modal_conservation": multiport_record["power_balance"],
+            "unmonitored_power_within_tolerance": power_accounting["power_balance_accepted"],
+        },
     )
 
 
