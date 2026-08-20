@@ -84,4 +84,6 @@ rejections rather than being silently dropped.
 
 ## Commit
 
-Pending final commit/amend; this line will carry the final hash before handoff.
+Catalogue deliverables were committed as
+`af9c2c184a60ca84ce1f0de2ee04cfa95469ee7a` (`docs: add WP-07 device template
+catalogue`). This report commit record is updated in a follow-on metadata commit.
