@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "case_id": "wp08-straight-normalization",
+  "case_id": "wp08-straight-screening",
   "analysis_type": "waveguide_device_2d",
   "research_experiment": false,
   "dimensional_model": "2d_scalar_ez",
@@ -25,7 +25,7 @@
   "outputs": {"fields": true, "plots": true},
   "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0},
   "limitations": [
-    "WP-08 2D scalar Ez straight-reference normalization and power-accounting qualification case.",
+    "WP-08 2D scalar Ez straight-reference normalization and power-accounting convergence-screening case.",
     "Ideal isotropic, lossless, nondispersive materials.",
     "Unmonitored power is a power-balance residual; it is not independently resolved into radiation and absorption."
   ]

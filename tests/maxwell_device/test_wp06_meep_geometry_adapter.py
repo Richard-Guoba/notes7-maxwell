@@ -29,6 +29,12 @@ class FakeMeep:
             self.height = height
             self.material = material
 
+    class Block:
+        def __init__(self, *, size, center, material):
+            self.size = size
+            self.center = center
+            self.material = material
+
     class GaussianSource:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
@@ -55,6 +61,23 @@ def test_wp01_polygons_become_separate_oriented_meep_prisms(path_case_record) ->
         xy = [(point[0], point[1]) for point in prism.vertices]
         area2 = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(xy, xy[1:] + xy[:1]))
         assert area2 > 0
+
+
+def test_path_ports_get_core_leads_to_the_inner_pml_boundary(path_case_record) -> None:
+    case = DeviceCase.model_validate(path_case_record)
+    layout = build_path_layout(case)
+
+    leads = meep_backend.path_port_lead_objects(FakeMeep, case, layout)
+
+    assert len(leads) == 2
+    assert [lead.center for lead in leads] == [
+        FakeMeep.Vector3(-4.5, 0.0, 0.0),
+        FakeMeep.Vector3(4.5, 0.0, 0.0),
+    ]
+    assert [lead.size for lead in leads] == [
+        FakeMeep.Vector3(4.0, 1.0, FakeMeep.inf),
+        FakeMeep.Vector3(4.0, 1.0, FakeMeep.inf),
+    ]
 
 
 @pytest.mark.parametrize(

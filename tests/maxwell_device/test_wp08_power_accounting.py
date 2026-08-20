@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+import sys
+
+import numpy as np
 import pytest
 
+from experiments.maxwell_device import meep_backend
+from experiments.maxwell_device.case import DeviceCase
 from experiments.maxwell_device.meep_backend import evaluate_path_power_accounting
 
 
 def test_path_power_accounting_uses_monitor_flux_for_total_transmission() -> None:
-    """Changing the total to summed modal power must fail this physical budget."""
+    """Physical totals come from signed monitor flux, not selected modal power."""
     report = evaluate_path_power_accounting(
         incident_power=100.0,
         reflected_power=3.0,
@@ -19,6 +25,131 @@ def test_path_power_accounting_uses_monitor_flux_for_total_transmission() -> Non
     assert report["total_transmission"] == pytest.approx(0.95)
     assert report["modal_transmission"] == pytest.approx(0.97)
     assert report["mode_purity"] == pytest.approx(97.0 / 95.0)
+    assert report["mode_purity_usable"] is False
     assert report["power_balance_residual"] == pytest.approx(0.02)
     assert report["unmonitored_power"] == pytest.approx(0.02)
-    assert report["accepted"] is True
+    assert report["accepted"] is False
+
+
+def test_path_power_accounting_preserves_negative_balance_as_overshoot() -> None:
+    report = evaluate_path_power_accounting(
+        incident_power=100.0,
+        reflected_power=3.0,
+        output_fluxes={"out": 100.0},
+        desired_mode_power=97.0,
+        power_tolerance=0.02,
+    )
+
+    assert report["power_balance_residual"] == pytest.approx(-0.03)
+    assert report["unmonitored_power"] == 0.0
+    assert report["power_overshoot"] == pytest.approx(0.03)
+    assert report["accepted"] is False
+
+
+def test_path_power_accounting_marks_superunit_mode_purity_unusable() -> None:
+    report = evaluate_path_power_accounting(
+        incident_power=100.0,
+        reflected_power=0.0,
+        output_fluxes={"out": 100.0},
+        desired_mode_power=100.000001,
+        power_tolerance=0.02,
+    )
+
+    assert report["mode_purity"] == pytest.approx(1.00000001)
+    assert report["mode_purity_usable"] is False
+
+
+class _FakeMeep:
+    X = "X"
+    Y = "Y"
+    ODD_Z = "ODD_Z"
+    Ez = "Ez"
+    Dielectric = "Dielectric"
+    inf = float("inf")
+
+    class Vector3(tuple):
+        def __new__(cls, x=0.0, y=0.0, z=0.0):
+            return tuple.__new__(cls, (x, y, z))
+
+    class FluxRegion:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class Volume:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    @staticmethod
+    def count_processors():
+        return 1
+
+    @staticmethod
+    def get_fluxes(monitor):
+        return [monitor.flux]
+
+
+class _FakeSimulation:
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.monitor_count = 0
+
+    def add_flux(self, *_args):
+        self.monitor_count += 1
+        if self.kind == "reference":
+            return SimpleNamespace(name="reference", flux=100.0)
+        return SimpleNamespace(
+            name=("reflected" if self.monitor_count == 1 else "output"),
+            flux=(-3.0 if self.monitor_count == 1 else 95.0),
+        )
+
+    def get_flux_data(self, monitor):
+        return monitor.name
+
+    def get_eigenmode_coefficients(self, monitor, *_args, **_kwargs):
+        alpha = np.zeros((1, 1, 2), dtype=complex)
+        if monitor.name == "reference":
+            alpha[0, 0, 0] = 10.0
+        elif monitor.name == "reflected":
+            alpha[0, 0, 1] = 1.0
+        else:
+            alpha[0, 0, 0] = np.sqrt(97.0)
+        return SimpleNamespace(alpha=alpha)
+
+    def load_minus_flux_data(self, *_args):
+        return None
+
+    def add_dft_fields(self, *_args, **_kwargs):
+        return "dft"
+
+    def get_array(self, **_kwargs):
+        return np.ones((2, 2))
+
+    def get_dft_array(self, *_args):
+        return np.ones((2, 2), dtype=complex)
+
+    def reset_meep(self):
+        return None
+
+
+def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
+    path_case_record, monkeypatch
+) -> None:
+    """A modal-only implementation would report 0.97, 1.0, and 1.0 here."""
+    simulations = iter((_FakeSimulation("reference"), _FakeSimulation("device")))
+    monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
+    monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
+    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: None)
+
+    result = meep_backend.solve_path_device(DeviceCase.model_validate(path_case_record), 8)
+
+    assert result.incident_power == pytest.approx(100.0)
+    assert result.reflected_power == pytest.approx(3.0)
+    assert result.total_transmitted_power == pytest.approx(95.0)
+    assert result.metrics["total_transmission"] == pytest.approx(0.95)
+    assert result.metrics["modal_transmission"] == pytest.approx(0.97)
+    assert result.metrics["incoming_output_mode_powers"] == {"out:1": 0.0}
+    assert result.metrics["power_balance_residual"] == pytest.approx(0.02)
+    assert result.power_checks["conservation"]["passed"] is True
