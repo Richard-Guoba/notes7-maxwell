@@ -92,6 +92,7 @@ def publish_result(
     parent_case: str | None = None,
     ranking: Mapping[str, object] | None = None,
     solver_output_log: str | None = None,
+    execution_metadata: Mapping[str, object] | None = None,
 ) -> Path:
     identity = {
         "generator_version": GENERATOR_VERSION,
@@ -137,6 +138,7 @@ def publish_result(
                 "study_id": study_id,
                 "parent_case": parent_case,
                 "ranking": dict(ranking or {}),
+                "execution": dict(execution_metadata or {}),
             },
         )
         np.savez_compressed(
@@ -171,6 +173,7 @@ def publish_result(
                 f"resolution={result.resolution}",
                 f"runtime_seconds={result.runtime_seconds:.9f}",
                 f"fingerprint={fingerprint}",
+                f"execution_id={dict(execution_metadata or {}).get('execution_id', 'unknown')}",
             )
         ) + "\n"
         if solver_output_log is None:
@@ -190,6 +193,7 @@ def publish_result(
             "multiport_metrics": dict(result.multiport_metrics),
             "power_checks": dict(result.power_checks),
             "ranking": dict(ranking or {}),
+            "execution": dict(execution_metadata or {}),
         }
         _write_json(staging / "manifest.json", _manifest(staging, fingerprint, metadata=metadata))
         try:

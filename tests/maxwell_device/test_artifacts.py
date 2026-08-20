@@ -43,6 +43,7 @@ def test_result_publication_creates_standard_immutable_bundle(
         output_root=tmp_path,
         solver_versions={"meep": "test"},
         solver_output_log="actual solver stdout\nactual solver stderr\n",
+        execution_metadata={"execution_id": "immutable-run"},
     )
 
     expected = {
@@ -57,7 +58,9 @@ def test_result_publication_creates_standard_immutable_bundle(
     }
     assert {path.name for path in destination.iterdir()} == expected
     assert (destination / "solver.log").read_text(encoding="utf-8") == "actual solver stdout\nactual solver stderr\n"
+    assert "execution_id=immutable-run" in (destination / "run-metadata.log").read_text(encoding="utf-8")
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["execution"]["execution_id"] == "immutable-run"
     assert {entry["path"] for entry in manifest["files"]} >= {"solver.log", "run-metadata.log"}
     assert artifacts_module.publish_result(
         case=case,

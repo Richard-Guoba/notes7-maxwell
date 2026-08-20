@@ -443,6 +443,15 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     layout = build_path_layout(case)
     input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
     output_ports = tuple(port for port in layout.ports if port.kind is PortKind.OUTPUT)
+    forward_direction = (-input_port.outward_tangent[0], -input_port.outward_tangent[1])
+    through_output_ports = tuple(
+        port
+        for port in output_ports
+        if sum(a * b for a, b in zip(port.outward_tangent, forward_direction)) > 1.0 - 1e-12
+    )
+    left_output_ports = tuple(port for port in output_ports if port not in through_output_ports)
+    if not through_output_ports:
+        raise RuntimeError("path device requires at least one forward output port")
     frequency = 1.0 / case.wavelength.center_um
     input_mapping = meep_monitor_mapping(mp, input_port.outward_tangent, case.source.transverse_span_um)
 
@@ -451,7 +460,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         frequency, 0, 1,
         mp.FluxRegion(center=_vector(mp, input_port.position), size=input_mapping.size),
     )
-    decay_point = output_ports[0].position
+    decay_point = through_output_ports[0].position
     _run_until_decayed(mp, reference, case, decay_point)
     incident_flux_power = float(mp.get_fluxes(reference_monitor)[0])
     reference_flux = reference.get_flux_data(reference_monitor)
@@ -522,6 +531,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         records.append(ModeAmplitudeFlux(Channel(input_port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
 
     output_fluxes: dict[str, float] = {}
+    outgoing_left_fluxes: dict[str, float] = {}
     incoming_output_mode_powers: dict[str, float] = {}
     selected_output_mode_powers: dict[str, float] = {}
     for port, mapping, monitor in output_monitors:
@@ -533,12 +543,16 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         )
         outgoing_index = 0 if mapping.sign > 0 else 1
         incoming_index = 1 - outgoing_index
-        output_fluxes[port.name] = mapping.sign * float(mp.get_fluxes(monitor)[0])
+        outward_flux = mapping.sign * float(mp.get_fluxes(monitor)[0])
+        if port in through_output_ports:
+            output_fluxes[port.name] = outward_flux
+        else:
+            outgoing_left_fluxes[port.name] = outward_flux
         for offset, mode_index in enumerate(port.mode_band.indices):
             amplitude = _mode_amplitude(coefficients, offset, outgoing_index)
             power = abs(amplitude) ** 2
             records.append(ModeAmplitudeFlux(Channel(port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
-            if mode_index == case.source.mode_band:
+            if port in through_output_ports and mode_index == case.source.mode_band:
                 selected_output_mode_powers[f"{port.name}:{mode_index}"] = float(power)
             incoming_output_mode_powers[f"{port.name}:{mode_index}"] = float(
                 abs(_mode_amplitude(coefficients, offset, incoming_index)) ** 2
@@ -548,9 +562,11 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     # configured output port.  Taking the largest arm measures split fraction,
     # not purity, and rejects an otherwise pure balanced splitter.
     desired_mode_power = sum(selected_output_mode_powers.values())
+    outgoing_left_power = sum(outgoing_left_fluxes.values())
+    returned_power = reflected_flux_power + outgoing_left_power
     power_accounting = evaluate_path_power_accounting(
         incident_power=incident_flux_power,
-        reflected_power=reflected_flux_power,
+        reflected_power=returned_power,
         output_fluxes=output_fluxes,
         desired_mode_power=desired_mode_power,
         power_tolerance=case.acceptance.power_tolerance,
@@ -572,7 +588,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
         "modal_total_transmission": metrics.total_transmission,
-        "reflectance": reflected_flux_power / incident_flux_power,
+        "reflectance": returned_power / incident_flux_power,
         "mode_purity": power_accounting["mode_purity"],
         "minimum_mode_purity": power_accounting["minimum_mode_purity"],
         "mode_purity_usable": power_accounting["mode_purity_usable"],
@@ -585,6 +601,13 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "unmonitored_power_accepted": power_accounting["power_balance_accepted"],
         "transmission_accepted": power_accounting["transmission_accepted"],
         "output_fluxes": output_fluxes,
+        "outgoing_left_fluxes": outgoing_left_fluxes,
+        "active_input_reflected_flux_power": reflected_flux_power,
+        "outgoing_left_power": outgoing_left_power,
+        "returned_left_power": returned_power,
+        "forward_output_port_names": [port.name for port in through_output_ports],
+        "left_output_port_names": [port.name for port in left_output_ports],
+        "reference_geometry_equivalent": not left_output_ports,
         "selected_output_mode_powers": selected_output_mode_powers,
         "incoming_output_mode_powers": incoming_output_mode_powers,
         "incident_flux_power": incident_flux_power,
@@ -608,7 +631,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     return BendResult(
         resolution=resolution,
         incident_power=incident_flux_power,
-        reflected_power=reflected_flux_power,
+        reflected_power=returned_power,
         total_transmitted_power=float(power_accounting["total_transmitted_power"]),
         desired_mode_power=desired_mode_power,
         metrics=report,

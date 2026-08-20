@@ -1,0 +1,24 @@
+{
+  "schema_version": 2, "case_id": "wp08-directional-coupler-conventional-v2-candidate", "analysis_type": "waveguide_device_2d", "research_experiment": false, "dimensional_model": "2d_scalar_ez",
+  "geometry": {"kind": "path_layout", "sampling_density": 9, "geometric_tolerance_um": 1e-6, "paths": [
+    {"kind": "straight", "name": "bar_input", "start": [-14, -3], "end": [-5, -3], "width_um": 1, "samples": 9},
+    {"kind": "s_bend", "name": "bar_approach", "start": [-5, -3], "length_um": 4, "offset_um": 2.3, "width_um": 1, "samples": 33, "minimum_radius_um": 1.15},
+    {"kind": "straight", "name": "bar_coupling", "start": [-1, -0.7], "end": [5, -0.7], "width_um": 1, "samples": 13},
+    {"kind": "s_bend", "name": "bar_departure", "start": [5, -0.7], "length_um": 4, "offset_um": -2.3, "width_um": 1, "samples": 33, "minimum_radius_um": 1.15},
+    {"kind": "straight", "name": "bar_output", "start": [9, -3], "end": [14, -3], "width_um": 1, "samples": 9},
+    {"kind": "straight", "name": "passive_left_access", "start": [-5, 3], "end": [-14, 3], "width_um": 1, "samples": 9},
+    {"kind": "s_bend", "name": "cross_approach", "start": [-5, 3], "length_um": 4, "offset_um": -2.3, "width_um": 1, "samples": 33, "minimum_radius_um": 1.15},
+    {"kind": "straight", "name": "cross_coupling", "start": [-1, 0.7], "end": [5, 0.7], "width_um": 1, "samples": 13},
+    {"kind": "s_bend", "name": "cross_departure", "start": [5, 0.7], "length_um": 4, "offset_um": 2.3, "width_um": 1, "samples": 33, "minimum_radius_um": 1.15},
+    {"kind": "straight", "name": "cross_output", "start": [9, 3], "end": [14, 3], "width_um": 1, "samples": 9}
+  ], "polygons": []},
+  "ports": [
+    {"name": "in", "kind": "input", "position_um": [-11.75, -3], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "mode_band": {"first": 1, "last": 1}, "path_name": "bar_input", "sample_index": 2},
+    {"name": "passive_left", "kind": "output", "position_um": [-11.75, 3], "tangent": [-1, 0], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "passive_left_access", "sample_index": 6},
+    {"name": "bar", "kind": "output", "position_um": [12.125, -3], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "bar_output", "sample_index": 5},
+    {"name": "cross", "kind": "output", "position_um": [12.125, 3], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "cross_output", "sample_index": 5}
+  ],
+  "materials": {"core_epsilon": 4, "cladding_epsilon": 2.0736}, "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1}, "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2}, "boundaries": {"pml_um": 1, "padding_um": 1.5},
+  "solver": {"backend": "meep", "profile": "qualification", "resolution": 18, "convergence_resolutions": [10, 14, 18], "decay_check_time": 4, "decay_by": 0.001}, "outputs": {"fields": true, "plots": true}, "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0.95},
+  "limitations": ["Versioned conventional finite directional-coupler candidate: both guides have separated left and right access leads, 0.4 um coupling gap over 6 um, and 4 um smooth access transitions.", "The passive left channel is an explicit outward port. Monitor-flux accounting reports it separately from active-input reflection and excludes it from forward transmission.", "The current backend still normalizes the driven guide against one isolated straight guide; it cannot form the physically equivalent two-guide reference or complete four-input S matrix. This candidate is rejected screening evidence and not qualified."]
+}

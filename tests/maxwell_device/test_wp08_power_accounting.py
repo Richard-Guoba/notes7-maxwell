@@ -272,3 +272,54 @@ def test_solve_path_device_sums_selected_mode_power_across_output_ports(
 
     assert result.desired_mode_power == pytest.approx(97.0)
     assert result.metrics["mode_purity"] == pytest.approx(0.97)
+
+
+def test_solve_path_device_excludes_passive_left_return_from_forward_transmission(
+    path_case_record, monkeypatch
+) -> None:
+    """A passive left port returns power; it is not a forward splitter output."""
+
+    class FourPortSimulation(_FakeSimulation):
+        def add_flux(self, *_args):
+            self.monitor_count += 1
+            if self.kind == "reference":
+                return SimpleNamespace(name="reference", flux=100.0)
+            names = (("reflected", -3.0), ("through", 80.0), ("passive_left", -7.0))
+            name, flux = names[self.monitor_count - 1]
+            return SimpleNamespace(name=name, flux=flux)
+
+        def get_eigenmode_coefficients(self, monitor, *_args, **_kwargs):
+            alpha = np.zeros((1, 1, 2), dtype=complex)
+            if monitor.name == "reference":
+                alpha[0, 0, 0] = 10.0
+            elif monitor.name == "through":
+                alpha[0, 0, 0] = np.sqrt(75.0)
+            elif monitor.name == "passive_left":
+                alpha[0, 0, 1] = np.sqrt(7.0)
+            return SimpleNamespace(alpha=alpha)
+
+    path_case_record["geometry"]["paths"].append({
+        "kind": "straight", "name": "passive_left", "start": [5.0, 1.2],
+        "end": [-5.0, 1.2], "width_um": 1.0, "samples": 9,
+    })
+    path_case_record["ports"].append({
+        "name": "passive_left", "kind": "output", "position_um": [-2.5, 1.2],
+        "tangent": [-1.0, 0.0], "width_um": 1.0,
+        "direction": "away_from_device", "mode_band": {"first": 1, "last": 1},
+        "path_name": "passive_left", "sample_index": 6,
+    })
+    simulations = iter((FourPortSimulation("reference"), FourPortSimulation("device")))
+    monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
+    monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
+    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
+
+    result = meep_backend.solve_path_device(DeviceCase.model_validate(path_case_record), 8)
+
+    assert result.total_transmitted_power == pytest.approx(80.0)
+    assert result.reflected_power == pytest.approx(10.0)
+    assert result.metrics["active_input_reflected_flux_power"] == pytest.approx(3.0)
+    assert result.metrics["outgoing_left_fluxes"] == {"passive_left": pytest.approx(7.0)}
+    assert result.metrics["desired_mode_power"] == pytest.approx(75.0)
