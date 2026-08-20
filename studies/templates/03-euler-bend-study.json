@@ -1,0 +1,175 @@
+{
+  "study_id": "catalogue-03-euler-bend",
+  "base_case": {
+    "schema_version": 2,
+    "case_id": "catalogue-euler-bend-study",
+    "analysis_type": "waveguide_device_2d",
+    "research_experiment": false,
+    "dimensional_model": "2d_scalar_ez",
+    "geometry": {
+      "kind": "path_layout",
+      "sampling_density": 9,
+      "geometric_tolerance_um": 0.000001,
+      "paths": [
+        {
+          "kind": "straight",
+          "name": "input_lead",
+          "start": [
+            -8,
+            0
+          ],
+          "end": [
+            0,
+            0
+          ],
+          "width_um": 1,
+          "samples": 9
+        },
+        {
+          "kind": "euler",
+          "name": "euler",
+          "start": [
+            0,
+            0
+          ],
+          "length_um": 4,
+          "start_tangent": [
+            1,
+            0
+          ],
+          "start_curvature_per_um": 0,
+          "end_curvature_per_um": 0.7853981633974483,
+          "width_um": 1,
+          "samples": 17,
+          "minimum_radius_um": 1.25
+        },
+        {
+          "kind": "straight",
+          "name": "output_lead",
+          "start": [
+            3.1216212078674985,
+            1.7530343858900137
+          ],
+          "end": [
+            3.1216212078674985,
+            7.753034385890014
+          ],
+          "width_um": 1,
+          "samples": 9
+        }
+      ],
+      "polygons": []
+    },
+    "ports": [
+      {
+        "name": "in",
+        "kind": "input",
+        "position_um": [
+          -6,
+          0
+        ],
+        "tangent": [
+          1,
+          0
+        ],
+        "width_um": 1,
+        "direction": "toward_device",
+        "mode_band": {
+          "first": 1,
+          "last": 1
+        },
+        "path_name": "input_lead",
+        "sample_index": 2
+      },
+      {
+        "name": "out",
+        "kind": "output",
+        "position_um": [
+          3.1216212078674985,
+          6.253034385890014
+        ],
+        "tangent": [
+          0,
+          1
+        ],
+        "width_um": 1,
+        "direction": "away_from_device",
+        "mode_band": {
+          "first": 1,
+          "last": 1
+        },
+        "path_name": "output_lead",
+        "sample_index": 6
+      }
+    ],
+    "materials": {
+      "core_epsilon": 4,
+      "cladding_epsilon": 2.0736
+    },
+    "wavelength": {
+      "center_um": 1.55,
+      "fractional_bandwidth": 0.1
+    },
+    "source": {
+      "polarization": "Ez",
+      "mode_band": 1,
+      "transverse_span_um": 2
+    },
+    "boundaries": {
+      "pml_um": 1,
+      "padding_um": 1.5
+    },
+    "solver": {
+      "backend": "meep",
+      "profile": "qualification",
+      "resolution": 5,
+      "convergence_resolutions": [
+        5,
+        6
+      ],
+      "decay_check_time": 4,
+      "decay_by": 0.001
+    },
+    "outputs": {
+      "fields": true,
+      "plots": true
+    },
+    "acceptance": {
+      "max_resolution_transmission_drift": 0.5,
+      "power_tolerance": 0.5,
+      "minimum_mode_purity": 0
+    },
+    "limitations": [
+      "Demonstration-only low-resolution 2D scalar Ez Euler bend; not research-qualified.",
+      "The output lead endpoint is a discretized Euler integration endpoint.",
+      "Axis-aligned lead ports are required by the current Meep monitor adapter."
+    ]
+  },
+  "explicit_parameters": [
+    {
+      "solver.resolution": 5
+    },
+    {
+      "solver.resolution": 6
+    },
+    {
+      "solver.resolution": 4
+    }
+  ],
+  "constraints": [
+    {
+      "name": "resolution-at-least-five",
+      "left": {
+        "field": "solver.resolution"
+      },
+      "operator": "ge",
+      "right": 5
+    }
+  ],
+  "ranking_metrics": [
+    {
+      "path": "total_transmission",
+      "goal": "maximize"
+    }
+  ]
+}
