@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import csv
 import json
 import math
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -36,6 +38,44 @@ RETAINED_CASES = (
     PROJECT_ROOT / "cases/device/wp08-euler-bend-screening.json",
     PROJECT_ROOT / "cases/device/wp08-smooth-s-bend-screening.json",
 )
+
+
+def _execution_record() -> dict[str, object]:
+    """Record the exact Python invocation and environment needed to reproduce a run."""
+    interpreter = str(Path(sys.executable).resolve())
+    script = str(Path(__file__).resolve())
+    return {
+        "interpreter": interpreter,
+        "cwd": str(Path.cwd().resolve()),
+        "argv": list(sys.argv),
+        "command_argv": [interpreter, script, *sys.argv[1:]],
+        "environment": {
+            "MPLCONFIGDIR": os.environ.get("MPLCONFIGDIR"),
+            "PYTHONPATH": os.environ.get("PYTHONPATH"),
+        },
+    }
+
+
+@contextmanager
+def _capture_solver_output(path: Path):
+    """Capture Python, native Meep, and MPI stdout/stderr for one solve."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        saved_stdout = os.dup(1)
+        saved_stderr = os.dup(2)
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.dup2(handle.fileno(), 1)
+            os.dup2(handle.fileno(), 2)
+            yield
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.dup2(saved_stdout, 1)
+            os.dup2(saved_stderr, 2)
+            os.close(saved_stdout)
+            os.close(saved_stderr)
 
 
 def _minimum_radius(path: Any) -> float:
@@ -170,6 +210,10 @@ def main() -> int:
     arguments = parser.parse_args()
     output = arguments.output
     output.mkdir(parents=True, exist_ok=True)
+    execution = _execution_record()
+    (output / "execution.json").write_text(
+        json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     versions = solver_versions()
     audits: list[dict[str, object]] = []
     plotted: dict[str, list[tuple[str, Any]]] = {}
@@ -210,12 +254,21 @@ def main() -> int:
             levels = []
             for resolution in case.solver.convergence_resolutions:
                 run_case = case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
-                result = solve_device(run_case, resolution)
-                destination = publish_result(case=run_case, result=result, output_root=output, solver_versions=versions)
+                captured_log = output / "captured-solver-output" / f"{case.case_id}-r{resolution}.log"
+                with _capture_solver_output(captured_log):
+                    result = solve_device(run_case, resolution)
+                destination = publish_result(
+                    case=run_case,
+                    result=result,
+                    output_root=output,
+                    solver_versions=versions,
+                    solver_output_log=captured_log.read_text(encoding="utf-8"),
+                )
                 metrics = dict(result.metrics)
                 record = {
                     "resolution": resolution,
                     "result_path": str(destination),
+                    "captured_solver_log": str(captured_log),
                     "metrics": metrics,
                     "power_checks": dict(result.power_checks),
                     "incident_power": result.incident_power,
@@ -241,7 +294,7 @@ def main() -> int:
         candidates.append(candidate)
     summary = {
         "schema_version": 1,
-        "command": " ".join(sys.argv),
+        "execution": execution,
         "output_root": str(output),
         "solver_versions": versions,
         "fixed_gates": {"absolute_power_balance_residual": 0.02, "transmission_maximum": 1.02, "r14_to_r18_transmission_drift": 0.02, "field_decay_ratio": 0.001, "minimum_mode_purity": 0.95, "mode_purity_range": [0.0, 1.0]},

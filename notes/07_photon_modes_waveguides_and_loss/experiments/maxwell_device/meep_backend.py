@@ -181,7 +181,8 @@ def _field_decay_condition(
         state["maximum"] = max(float(state["maximum"]), previous_window_maximum)
         maximum = float(state["maximum"])
         if maximum == 0.0:
-            return False
+            state["ratio"] = 0.0
+            return True
         ratio = previous_window_maximum / maximum
         state["ratio"] = ratio
         return previous_window_maximum <= maximum * decay_by

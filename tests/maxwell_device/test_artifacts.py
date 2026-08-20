@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 
 import numpy as np
 import pytest
@@ -41,6 +42,7 @@ def test_result_publication_creates_standard_immutable_bundle(
         result=result,
         output_root=tmp_path,
         solver_versions={"meep": "test"},
+        solver_output_log="actual solver stdout\nactual solver stderr\n",
     )
 
     expected = {
@@ -50,12 +52,17 @@ def test_result_publication_creates_standard_immutable_bundle(
         "permittivity.png",
         "field_ez_magnitude.png",
         "solver.log",
+        "run-metadata.log",
         "manifest.json",
     }
     assert {path.name for path in destination.iterdir()} == expected
+    assert (destination / "solver.log").read_text(encoding="utf-8") == "actual solver stdout\nactual solver stderr\n"
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    assert {entry["path"] for entry in manifest["files"]} >= {"solver.log", "run-metadata.log"}
     assert artifacts_module.publish_result(
         case=case,
         result=result,
         output_root=tmp_path,
         solver_versions={"meep": "test"},
+        solver_output_log="actual solver stdout\nactual solver stderr\n",
     ) == destination

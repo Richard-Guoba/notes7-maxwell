@@ -91,6 +91,7 @@ def publish_result(
     study_id: str | None = None,
     parent_case: str | None = None,
     ranking: Mapping[str, object] | None = None,
+    solver_output_log: str | None = None,
 ) -> Path:
     identity = {
         "generator_version": GENERATOR_VERSION,
@@ -163,19 +164,20 @@ def publish_result(
             colorbar_label="|Ez| (arbitrary units)",
             cmap="magma",
         )
-        (staging / "solver.log").write_text(
-            "\n".join(
-                (
-                    f"case_id={case.case_id}",
-                    f"research_experiment={str(case.research_experiment).lower()}",
-                    f"resolution={result.resolution}",
-                    f"runtime_seconds={result.runtime_seconds:.9f}",
-                    f"fingerprint={fingerprint}",
-                )
+        metadata_log = "\n".join(
+            (
+                f"case_id={case.case_id}",
+                f"research_experiment={str(case.research_experiment).lower()}",
+                f"resolution={result.resolution}",
+                f"runtime_seconds={result.runtime_seconds:.9f}",
+                f"fingerprint={fingerprint}",
             )
-            + "\n",
-            encoding="utf-8",
-        )
+        ) + "\n"
+        if solver_output_log is None:
+            (staging / "solver.log").write_text(metadata_log, encoding="utf-8")
+        else:
+            (staging / "solver.log").write_text(solver_output_log, encoding="utf-8")
+            (staging / "run-metadata.log").write_text(metadata_log, encoding="utf-8")
         metadata = {
             "study_id": study_id,
             "parent_case": parent_case,

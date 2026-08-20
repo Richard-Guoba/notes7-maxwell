@@ -104,6 +104,30 @@ def test_field_decay_condition_records_observed_windowed_ratio() -> None:
     assert state["ratio"] == pytest.approx(0.0005)
 
 
+def test_field_decay_condition_stops_zero_field_with_zero_ratio() -> None:
+    """Meep treats a zero current window and zero history as decayed."""
+
+    class ZeroFieldSimulation:
+        fields = SimpleNamespace(t=0)
+
+        def __init__(self, time: float) -> None:
+            self.time = time
+
+        def round_time(self) -> float:
+            return self.time
+
+        def get_field_point(self, _component, _point) -> float:
+            return 0.0
+
+    condition, state = meep_backend._field_decay_condition(
+        component="Ez", point=(0.0, 0.0), check_time=4.0, decay_by=0.001
+    )
+
+    assert condition(ZeroFieldSimulation(0.0)) is False
+    assert condition(ZeroFieldSimulation(5.0)) is True
+    assert state["ratio"] == 0.0
+
+
 class _FakeMeep:
     X = "X"
     Y = "Y"
