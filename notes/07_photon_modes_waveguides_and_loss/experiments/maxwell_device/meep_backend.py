@@ -345,26 +345,32 @@ def evaluate_path_power_accounting(
     output_fluxes: dict[str, float],
     desired_mode_power: float,
     power_tolerance: float,
+    minimum_mode_purity: float = 0.0,
 ) -> dict[str, float | bool]:
     """Keep measured port flux separate from the selected-mode power."""
     incident = float(incident_power)
     reflected = float(reflected_power)
     desired = float(desired_mode_power)
     tolerance = float(power_tolerance)
+    minimum_purity = float(minimum_mode_purity)
     outputs = {name: float(power) for name, power in output_fluxes.items()}
-    values = (incident, reflected, desired, tolerance, *outputs.values())
+    values = (incident, reflected, desired, tolerance, minimum_purity, *outputs.values())
     if not all(math.isfinite(value) for value in values):
         raise ValueError("path power-accounting values must be finite")
     if incident <= 0.0:
         raise ValueError("incident power must be positive")
     if tolerance < 0.0:
         raise ValueError("power tolerance must be non-negative")
+    if not 0.0 <= minimum_purity <= 1.0:
+        raise ValueError("minimum mode purity must be in [0, 1]")
 
     total_transmitted = sum(outputs.values())
     total_transmission = total_transmitted / incident
     modal_transmission = desired / incident
     mode_purity = desired / total_transmitted if total_transmitted > 0.0 else 0.0
     relative_residual = (incident - reflected - total_transmitted) / incident
+    mode_purity_usable = 0.0 <= mode_purity <= 1.0
+    mode_purity_accepted = mode_purity_usable and mode_purity >= minimum_purity
     return {
         "incident_power": incident,
         "reflected_power": reflected,
@@ -372,7 +378,9 @@ def evaluate_path_power_accounting(
         "total_transmission": total_transmission,
         "modal_transmission": modal_transmission,
         "mode_purity": mode_purity,
-        "mode_purity_usable": 0.0 <= mode_purity <= 1.0,
+        "minimum_mode_purity": minimum_purity,
+        "mode_purity_usable": mode_purity_usable,
+        "mode_purity_accepted": mode_purity_accepted,
         "unmonitored_power": max(0.0, relative_residual),
         "power_overshoot": max(0.0, -relative_residual),
         "power_balance_residual": relative_residual,
@@ -381,7 +389,7 @@ def evaluate_path_power_accounting(
         "accepted": (
             abs(relative_residual) <= tolerance
             and total_transmission <= 1.0 + tolerance
-            and 0.0 <= mode_purity <= 1.0
+            and mode_purity_accepted
         ),
     }
 
@@ -509,6 +517,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         output_fluxes=output_fluxes,
         desired_mode_power=desired_mode_power,
         power_tolerance=case.acceptance.power_tolerance,
+        minimum_mode_purity=case.acceptance.minimum_mode_purity,
     )
 
     metrics = analyze_multiport(
@@ -528,7 +537,9 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "modal_total_transmission": metrics.total_transmission,
         "reflectance": reflected_flux_power / incident_flux_power,
         "mode_purity": power_accounting["mode_purity"],
+        "minimum_mode_purity": power_accounting["minimum_mode_purity"],
         "mode_purity_usable": power_accounting["mode_purity_usable"],
+        "mode_purity_accepted": power_accounting["mode_purity_accepted"],
         "insertion_loss_db": metrics.excess_loss_db,
         "unmonitored_power": power_accounting["unmonitored_power"],
         "power_overshoot": power_accounting["power_overshoot"],
@@ -578,6 +589,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             },
             "modal_conservation": multiport_record["power_balance"],
             "mode_purity_usable": power_accounting["mode_purity_usable"],
+            "mode_purity_accepted": power_accounting["mode_purity_accepted"],
             "unmonitored_power_within_tolerance": power_accounting["power_balance_accepted"],
         },
     )

@@ -59,6 +59,22 @@ def test_path_power_accounting_marks_superunit_mode_purity_unusable() -> None:
     assert report["mode_purity_usable"] is False
 
 
+def test_path_power_accounting_enforces_configured_mode_purity_floor() -> None:
+    report = evaluate_path_power_accounting(
+        incident_power=100.0,
+        reflected_power=0.0,
+        output_fluxes={"out": 100.0},
+        desired_mode_power=90.0,
+        power_tolerance=0.02,
+        minimum_mode_purity=0.95,
+    )
+
+    assert report["mode_purity"] == pytest.approx(0.9)
+    assert report["mode_purity_usable"] is True
+    assert report["mode_purity_accepted"] is False
+    assert report["accepted"] is False
+
+
 class _FakeMeep:
     X = "X"
     Y = "Y"

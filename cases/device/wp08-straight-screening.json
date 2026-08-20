@@ -23,7 +23,7 @@
   "boundaries": {"pml_um": 1, "padding_um": 1.5},
   "solver": {"backend": "meep", "profile": "qualification", "resolution": 18, "convergence_resolutions": [10, 14, 18], "decay_check_time": 4, "decay_by": 0.001},
   "outputs": {"fields": true, "plots": true},
-  "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0},
+  "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0.95},
   "limitations": [
     "WP-08 2D scalar Ez straight-reference normalization and power-accounting convergence-screening case.",
     "Ideal isotropic, lossless, nondispersive materials.",
