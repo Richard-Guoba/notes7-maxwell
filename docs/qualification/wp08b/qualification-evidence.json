@@ -1,5 +1,5 @@
 {
-  "assembled_evidence": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/assembled/b433c615f0ad93cd2206/qualification-evidence.json",
+  "assembled_evidence": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/assembled/b979551f2b5ab6fc085a/qualification-evidence.json",
   "gates": {
     "maximum_absolute_power_residual": 0.02,
     "maximum_grid_drift": 0.02,
@@ -10,9 +10,9 @@
     "maximum_outgoing_to_incident_ratio": 1.0
   },
   "manifest_verification": {
-    "files_checked": 117,
+    "files_checked": 116,
     "failures": 0,
-    "roots_checked": 20
+    "roots_checked": 19
   },
   "qualified": [
     {
@@ -21,11 +21,12 @@
       "grid_drift": 0.0011849891802965251,
       "maximum_sensitivity_delta": 0.0016799043817576909,
       "overshoot_observed": false,
-      "parent_fingerprint": "76cd30307c0e245778295a04c14008a219bc7d57b9f0be2a1b8e2d2af83b022e",
-      "screening_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-smooth-s-bend/f4fa0dcb114eed0e92c8/summary.json",
-      "sensitivity_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/sensitivity/wp08b-smooth-s-bend/32e658daddb5be8b8b63/summary.json",
-      "source_commit": "08df8eb08c418f5a92dd6a8d0278fc2f894651ad",
-      "source_digest": "19b48da6ea6f66bb1adca4e067ee7b2cfb50b47ed0ca172c06a5cb5af833a971"
+      "physical_parent_fingerprint": "53515f70d6789215bb62d65d828fb0174e9b79bca7bc69dd26f1c516b8883917",
+      "r18_parent_run_fingerprint": "589a10fa89ab96dfd42498dbb1f81cd5f4f06939293ae53f5f0249522075aa2e",
+      "screening_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-smooth-s-bend/b75f8d12066012ccc00c/summary.json",
+      "sensitivity_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/sensitivity/wp08b-smooth-s-bend/3a170edcd5c1bbcb15fc/summary.json",
+      "source_commit": "6d058a7ca0b7a720c2f096f74488a970bb9a0240",
+      "source_digest": "31e3deed0e4c131a2fbe2847dab2972b584d6fcb1975eed28439e00334ec0a4f"
     }
   ],
   "rejected": [
@@ -38,8 +39,8 @@
         "R10 upper purity 1.0007279925588413 is outside [0,1]"
       ],
       "sensitivity_run": false,
-      "source_commit": "d0b076889983d3d4d0a0d1725b38c22189bed199",
-      "summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-symmetric-y/bfd5502b807e047dcc01/summary.json"
+      "source_commit": "6d058a7ca0b7a720c2f096f74488a970bb9a0240",
+      "summary": "/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-symmetric-y/16f9222b6000f2cdb012/summary.json"
     },
     {
       "case_id": "wp08b-euler-fallback",

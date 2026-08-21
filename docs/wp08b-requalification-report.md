@@ -20,7 +20,7 @@ The candidate is the required `L=12 um`, offset `2 um` bend. Its curvature-conti
 
 R14-to-R18 transmission drift is `0.001184989`. All six OFAT variants pass. The largest observed sensitivity delta is `0.001679904` in transmission for the monitor plane moved away by `0.25 um`; the largest residual change is `0.001665388`, and the largest purity change is `0.000986409`. Every sensitivity run reports zero overshoot.
 
-The qualified numerical lineage is clean commit `08df8eb08c418f5a92dd6a8d0278fc2f894651ad`, solver-source digest `19b48da6ea6f66bb1adca4e067ee7b2cfb50b47ed0ca172c06a5cb5af833a971`, parent fingerprint `76cd30307c0e245778295a04c14008a219bc7d57b9f0be2a1b8e2d2af83b022e`.
+The qualified numerical lineage is clean commit `6d058a7ca0b7a720c2f096f74488a970bb9a0240`, solver-source digest `31e3deed0e4c131a2fbe2847dab2972b584d6fcb1975eed28439e00334ec0a4f`, physical-parent fingerprint `53515f70d6789215bb62d65d828fb0174e9b79bca7bc69dd26f1c516b8883917`, and R18-parent run fingerprint `589a10fa89ab96dfd42498dbb1f81cd5f4f06939293ae53f5f0249522075aa2e`.
 
 ## Rejected case: symmetric Y-junction
 
@@ -34,7 +34,7 @@ The final candidate has a real connected `1 um` throat, two adjacent `0.5 um` si
 
 R10 fails the fixed residual gate and its raw per-output modal ratios are slightly above one, so purity is unusable by design. The values are reported without clipping. R14/R18 pass residual and purity, and drift is `0.005073193`, but qualification is fail-closed across every grid. No sensitivity was run. Earlier connected-throat variants are preserved under the same permanent result root.
 
-The final Y screen is pinned to clean commit `d0b076889983d3d4d0a0d1725b38c22189bed199`, solver-source digest `19b48da6ea6f66bb1adca4e067ee7b2cfb50b47ed0ca172c06a5cb5af833a971`, parent fingerprint `788adaa8a173b31dc433109d275be246f0fe1bf133d34d8bb5d4434ecaa04265`.
+The final Y screen is pinned to clean commit `6d058a7ca0b7a720c2f096f74488a970bb9a0240`, solver-source digest `31e3deed0e4c131a2fbe2847dab2972b584d6fcb1975eed28439e00334ec0a4f`, physical-parent fingerprint `695be70b9b0010db0d6569be45f622d060b790dba8cae735e4de7c417841083d`.
 
 ## Rejected case: Euler fallback
 
@@ -42,6 +42,6 @@ The implemented linear-curvature Euler has length `5*pi = 15.7079632679 um`, cur
 
 ## Permanent evidence and WP-09 recommendation
 
-The assembled evidence is `/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/assembled/b433c615f0ad93cd2206/qualification-evidence.json`. Exact result and plot paths are listed in `docs/qualification/wp08b/result-inventory.csv` and `docs/qualification/wp08b/plot-inventory.csv`. Manifest verification covered 20 roots and 117 files with no missing, size-mismatched, or hash-mismatched entries.
+The assembled evidence is `/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/assembled/b979551f2b5ab6fc085a/qualification-evidence.json`. The assembler verified 19 selected upstream roots and 116 files with zero failures before classification. Exact result and plot paths are listed in `docs/qualification/wp08b/result-inventory.csv` and `docs/qualification/wp08b/plot-inventory.csv`.
 
 Recommend `wp08b-smooth-s-bend` for WP-09. Do not recommend a beamsplitter from WP-08B. The overall campaign success flag is false because no symmetric Y-junction met every fixed gate.
