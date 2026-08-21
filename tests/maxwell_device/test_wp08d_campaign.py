@@ -134,6 +134,8 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
         "metrics": _metrics(), "source_identity": source, "execution": execution,
         "incident_power": 1.0, "reflected_power": 0.0,
         "total_transmitted_power": 0.99, "desired_mode_power": 0.97,
+        "study_id": campaign.STUDY_ID, "parent_case": None,
+        "solver_versions": versions,
     }
     (root / "result.json").write_text(json.dumps(result), encoding="utf-8")
     for name in ("fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"):
@@ -142,7 +144,7 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
         {"path": path.name, "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         for path in root.iterdir()
     ]
-    (root / "manifest.json").write_text(json.dumps({"fingerprint": fingerprint, "source_identity": source, "files": files}), encoding="utf-8")
+    (root / "manifest.json").write_text(json.dumps({"fingerprint": fingerprint, "source_identity": source, "study_id": campaign.STUDY_ID, "parent_case": None, "files": files}), encoding="utf-8")
 
     validated = campaign._validate_bundle(root, case, versions, source)
     assert validated["producer_execution"] == execution
@@ -151,6 +153,30 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
     (root / "solver.log").write_text("corrupt", encoding="utf-8")
     with pytest.raises(ValueError, match="hash mismatch"):
         campaign._validate_bundle(root, case, versions, source)
+
+
+def test_cli_stage_order_fails_closed_without_a_verified_predecessor(tmp_path, monkeypatch) -> None:
+    """The usable stage commands may not start a solve when their ancestor is absent."""
+    source = _source_identity()
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    calls = []
+    monkeypatch.setattr(campaign, "solve_device", lambda *args: calls.append(args))
+
+    with pytest.raises(ValueError, match="preflight requires exactly one immutable prior summary"):
+        campaign.main(["screen-round1", "--output", str(tmp_path)])
+    assert calls == []
+
+
+def test_raw_drift_above_fixed_boundary_rejects_without_tolerance_coercion() -> None:
+    """A literal 0.0200001 raw convergence drift cannot be rounded into acceptance."""
+    parent = campaign.candidate_case(campaign.load_parent(), gap_um=0.4, coupling_length_um=5.0, transition_length_um=14.0)
+    source = _source_identity()
+    summary = campaign.run_convergence(
+        parent, _screening(parent, source), source,
+        lambda level: {"metrics": _metrics(transmission={10: 0.97, 14: 0.97, 18: 0.9900001}[level.solver.resolution])},
+    )
+    assert summary["eligible_for_sensitivity"] is False
+    assert any("drift exceeds" in failure for failure in summary["failures"])
 
 
 def test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift() -> None:
@@ -164,7 +190,7 @@ def test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift() 
 
     def runner(level):
         calls.append(level.solver.resolution)
-        return {"metrics": _metrics(transmission={10: 0.97, 14: 0.97, 18: 0.99}[level.solver.resolution])}
+        return {"metrics": _metrics(transmission={10: 0.97, 14: 0.97, 18: math.nextafter(0.99, 0.0)}[level.solver.resolution])}
 
     summary = campaign.run_convergence(selected, _screening(selected, source), source, runner)
 
@@ -207,7 +233,7 @@ def test_sensitivity_declares_every_raw_delta_and_rejects_missing_or_nonfinite_v
         parent,
         _screening(parent, source),
         source,
-        lambda level: {"metrics": _metrics(transmission={10: 0.97, 14: 0.97, 18: 0.99}[level.solver.resolution])},
+        lambda level: {"metrics": _metrics(transmission={10: 0.97, 14: 0.97, 18: math.nextafter(0.99, 0.0)}[level.solver.resolution])},
     )
 
     result = campaign.run_sensitivity(

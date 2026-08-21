@@ -42,7 +42,33 @@ No simulations, result publishing, or writes below the permanent results root we
 
 ## Commit
 
-Recorded after this report is added.
+Initial implementation: `81857fc feat: gate WP-08D convergence and sensitivity`.
+
+## Fix round 1
+
+- Replaced the placeholder CLI behavior with fail-closed stage handlers. Each stage reads one hashed immutable predecessor summary, validates source identity, manifest hashes, and aggregation execution history before dispatching its real solver/bundle runner or publishing an explicit not-run record.
+- Strengthened result-bundle validation with study ID, parent lineage, solver versions, result identity, execution-history contents, candidate fingerprint, required evidence, canonical input, source identity, and hashes.
+- Corrected raw physical total-outgoing handling: raw flux is retained, while gates and sensitivity comparisons use incident-normalized outgoing power. Drift and sensitivity deltas now use literal raw floating comparisons without threshold coercion.
+- Sensitivity now recomputes eligibility from the three verified official records and raw R14/R18 transmissions instead of trusting a caller flag.
+
+Focused fix-round commands/results:
+
+```text
+... pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_campaign.py::test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse \
+  tests/maxwell_device/test_wp08d_campaign.py::test_cli_stage_order_fails_closed_without_a_verified_predecessor \
+  tests/maxwell_device/test_wp08d_campaign.py::test_raw_drift_above_fixed_boundary_rejects_without_tolerance_coercion
+3 passed in 14.14s
+
+... pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_campaign.py::test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift \
+  tests/maxwell_device/test_wp08d_campaign.py::test_raw_drift_above_fixed_boundary_rejects_without_tolerance_coercion
+2 passed in 20.09s
+
+... pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_campaign.py::test_sensitivity_declares_every_raw_delta_and_rejects_missing_or_nonfinite_values
+1 passed in 24.67s
+```
 
 ## Concerns
 
