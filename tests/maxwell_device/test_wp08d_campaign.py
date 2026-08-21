@@ -4,10 +4,13 @@ import math
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from experiments.maxwell_device import artifacts
+from experiments.maxwell_device.types import BendResult
 from scripts import run_wp08d_directional_coupler as campaign
 
 
@@ -98,6 +101,155 @@ def _screening(case, source: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _rehash_bundle_manifest(root: Path) -> None:
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = [
+        {
+            "path": path.name,
+            "bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for path in sorted(root.iterdir())
+        if path.is_file() and path != manifest_path
+    ]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _write_valid_bundle(
+    output: Path,
+    case,
+    source: dict[str, object],
+    versions: dict[str, str],
+    *,
+    stage: str,
+    condition: str,
+    candidate_fingerprint: str,
+    parent_case: str | None = None,
+) -> Path:
+    fingerprint = campaign.result_fingerprint(
+        case=case,
+        resolution=case.solver.resolution,
+        solver_versions=versions,
+        source_identity=source,
+        study_id=campaign.STUDY_ID,
+        parent_case=parent_case,
+    )
+    root = output / case.case_id / fingerprint
+    root.mkdir(parents=True)
+    execution_core = {
+        "stage": stage,
+        "created_ns": 1,
+        "interpreter": "/python",
+        "cwd": "/workspace",
+        "argv": ["campaign"],
+        "source_identity": source,
+        "source_identity_sha256": campaign._fingerprint(source),
+        "condition": condition,
+        "case_id": case.case_id,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": case.solver.resolution,
+    }
+    execution_id = campaign._fingerprint(execution_core)[:20]
+    history = output / "execution-history" / f"{execution_id}.json"
+    execution = {
+        **execution_core,
+        "execution_id": execution_id,
+        "execution_history_path": str(history),
+    }
+    history.parent.mkdir(parents=True, exist_ok=True)
+    history.write_text(json.dumps(execution), encoding="utf-8")
+    history_sha256 = hashlib.sha256(history.read_bytes()).hexdigest()
+    (root / "input.json").write_text(json.dumps(case.canonical_record()), encoding="utf-8")
+    result = {
+        "case_id": case.case_id,
+        "resolution": case.solver.resolution,
+        "metrics": _metrics(),
+        "source_identity": source,
+        "source_identity_sha256": campaign._fingerprint(source),
+        "execution": execution,
+        "execution_history_sha256": history_sha256,
+        "stage": stage,
+        "condition": condition,
+        "candidate_fingerprint": candidate_fingerprint,
+        "ranking": {
+            "stage": stage,
+            "candidate_fingerprint": candidate_fingerprint,
+        },
+        "incident_power": 1.0,
+        "reflected_power": 0.0,
+        "total_transmitted_power": 0.99,
+        "desired_mode_power": 0.97,
+        "study_id": campaign.STUDY_ID,
+        "parent_case": parent_case,
+        "solver_versions": versions,
+    }
+    (root / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    for name in (
+        "fields.npz",
+        "permittivity.png",
+        "field_ez_magnitude.png",
+        "solver.log",
+        "run-metadata.log",
+    ):
+        (root / name).write_bytes(b"evidence")
+    manifest = {
+        "fingerprint": fingerprint,
+        "case_id": case.case_id,
+        "resolution": case.solver.resolution,
+        "source_identity": source,
+        "source_identity_sha256": campaign._fingerprint(source),
+        "study_id": campaign.STUDY_ID,
+        "parent_case": parent_case,
+        "execution": execution,
+        "execution_history_sha256": history_sha256,
+        "stage": stage,
+        "condition": condition,
+        "candidate_fingerprint": candidate_fingerprint,
+        "ranking": {
+            "stage": stage,
+            "candidate_fingerprint": candidate_fingerprint,
+        },
+        "files": [],
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    _rehash_bundle_manifest(root)
+    return root
+
+
+def _rehash_stage_manifest(summary_path: Path) -> None:
+    root = summary_path.parent
+    manifest_path = root / "campaign-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = [
+        {
+            "path": str(path.relative_to(root)),
+            "bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path != manifest_path
+    ]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _publish_stage_chain(output: Path, source: dict[str, object], final_stage: str) -> Path:
+    predecessor = None
+    published = None
+    for stage in ("preflight", "screen-round1", "screen-round2", "convergence", "sensitivity"):
+        published = campaign._publish_stage(
+            output,
+            stage,
+            source,
+            {"classification": "completed", "records": []},
+            predecessor=predecessor,
+        )
+        if stage == final_stage:
+            return published
+        _, _, predecessor = campaign._read_stage_summary(output, stage, source)
+    raise AssertionError(f"unknown final stage: {final_stage}")
+
+
 def test_convergence_stops_without_one_selected_passing_finalist() -> None:
     """Replacing a rejected screen with an official grid run must be impossible."""
     calls: list[int] = []
@@ -120,41 +272,407 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
     case = campaign.load_parent()
     source = _source_identity()
     versions = {"meep": "1.0"}
-    fingerprint = campaign.result_fingerprint(
-        case=case, resolution=case.solver.resolution, solver_versions=versions,
-        source_identity=source, study_id=campaign.STUDY_ID, parent_case=None,
+    root = _write_valid_bundle(
+        tmp_path,
+        case,
+        source,
+        versions,
+        stage="screen-round1",
+        condition="round1-point",
+        candidate_fingerprint="candidate-1",
     )
-    root = tmp_path / fingerprint
-    root.mkdir()
-    history = tmp_path / "execution-history" / "evidence-1.json"
-    history.parent.mkdir()
-    execution = {"execution_id": "evidence-1", "execution_history_path": str(history)}
-    history.write_text(json.dumps(execution), encoding="utf-8")
-    (root / "input.json").write_text(json.dumps(case.canonical_record()), encoding="utf-8")
-    result = {
-        "case_id": case.case_id, "resolution": case.solver.resolution,
-        "metrics": _metrics(), "source_identity": source, "execution": execution,
-        "incident_power": 1.0, "reflected_power": 0.0,
-        "total_transmitted_power": 0.99, "desired_mode_power": 0.97,
-        "study_id": campaign.STUDY_ID, "parent_case": None,
-        "solver_versions": versions,
+    kwargs = {
+        "parent_case": None,
+        "candidate_fingerprint": "candidate-1",
+        "expected_stage": "screen-round1",
+        "expected_condition": "round1-point",
+        "expected_case_id": case.case_id,
     }
-    (root / "result.json").write_text(json.dumps(result), encoding="utf-8")
-    for name in ("fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"):
-        (root / name).write_bytes(b"evidence")
-    files = [
-        {"path": path.name, "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-        for path in root.iterdir()
-    ]
-    (root / "manifest.json").write_text(json.dumps({"fingerprint": fingerprint, "source_identity": source, "study_id": campaign.STUDY_ID, "parent_case": None, "execution": execution, "files": files}), encoding="utf-8")
 
-    validated = campaign._validate_bundle(root, case, versions, source)
-    assert validated["producer_execution"] == execution
-    assert validated["result_fingerprint"] == fingerprint
+    validated = campaign._validate_bundle(root, case, versions, source, **kwargs)
+    assert validated["producer_execution"]["condition"] == "round1-point"
+    assert validated["result_fingerprint"] == root.name
 
     (root / "solver.log").write_text("corrupt", encoding="utf-8")
     with pytest.raises(ValueError, match="hash mismatch"):
-        campaign._validate_bundle(root, case, versions, source)
+        campaign._validate_bundle(root, case, versions, source, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement", "message"),
+    (
+        ("stage", "screen-round1", "stage"),
+        ("condition", "other-condition", "condition"),
+        ("case_id", "other-case", "case"),
+        ("candidate_fingerprint", "other-candidate", "candidate"),
+    ),
+)
+def test_bundle_identity_fields_are_independently_bound(
+    tmp_path: Path, field: str, replacement: object, message: str
+) -> None:
+    """Changing one first-class identity field must invalidate an otherwise hashed bundle."""
+    case = campaign.load_parent()
+    source = _source_identity()
+    versions = {"meep": "1.0"}
+    root = _write_valid_bundle(
+        tmp_path,
+        case,
+        source,
+        versions,
+        stage="screen-round2",
+        condition="round2-finalist",
+        candidate_fingerprint="candidate-1",
+    )
+    result_path = root / "result.json"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    result[field] = replacement
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    _rehash_bundle_manifest(root)
+
+    with pytest.raises(ValueError, match=message):
+        campaign._validate_bundle(
+            root,
+            case,
+            versions,
+            source,
+            parent_case=None,
+            candidate_fingerprint="candidate-1",
+            expected_stage="screen-round2",
+            expected_condition="round2-finalist",
+            expected_case_id=case.case_id,
+        )
+
+
+def test_bundle_rejects_symlink_root_and_symlink_ancestor(tmp_path: Path) -> None:
+    """Validation may not resolve through a linked bundle root or any linked ancestor."""
+    case = campaign.load_parent()
+    source = _source_identity()
+    versions = {"meep": "1.0"}
+    real_output = tmp_path / "real-output"
+    root = _write_valid_bundle(
+        real_output,
+        case,
+        source,
+        versions,
+        stage="screen-round2",
+        condition="round2-finalist",
+        candidate_fingerprint="candidate-1",
+    )
+    linked_root = root.parent / "linked-root"
+    linked_root.symlink_to(root, target_is_directory=True)
+    linked_output = tmp_path / "linked-output"
+    linked_output.symlink_to(real_output, target_is_directory=True)
+    kwargs = {
+        "parent_case": None,
+        "candidate_fingerprint": "candidate-1",
+        "expected_stage": "screen-round2",
+        "expected_condition": "round2-finalist",
+        "expected_case_id": case.case_id,
+    }
+
+    with pytest.raises(ValueError, match="symlink"):
+        campaign._validate_bundle(linked_root, case, versions, source, **kwargs)
+    with pytest.raises(ValueError, match="symlink"):
+        campaign._validate_bundle(
+            linked_output / case.case_id / root.name,
+            case,
+            versions,
+            source,
+            **kwargs,
+        )
+
+
+def test_bundle_loader_rejects_symlink_dotdot_split_path(tmp_path: Path) -> None:
+    """Validation and metrics loading must never resolve one lexical path differently."""
+    case = campaign.load_parent()
+    source = _source_identity()
+    versions = {"meep": "1.0"}
+    trusted = tmp_path / "trusted"
+    root = _write_valid_bundle(
+        trusted,
+        case,
+        source,
+        versions,
+        stage="convergence",
+        condition="convergence-r10",
+        candidate_fingerprint="candidate-1",
+        parent_case="parent-1",
+    )
+    attacker_parent = tmp_path / "attacker" / "pivot"
+    attacker_root = tmp_path / "attacker" / case.case_id / root.name
+    attacker_root.mkdir(parents=True)
+    trusted_result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    trusted_result["metrics"] = {"attacker_controlled": True}
+    (attacker_root / "result.json").write_text(json.dumps(trusted_result), encoding="utf-8")
+    attacker_parent.mkdir()
+    pivot = trusted / "pivot"
+    pivot.symlink_to(attacker_parent, target_is_directory=True)
+    split_path = trusted / "pivot" / ".." / case.case_id / root.name
+
+    with pytest.raises(ValueError, match="canonical|symlink"):
+        campaign._load_validated_bundle(
+            split_path,
+            case,
+            versions,
+            source,
+            parent_case="parent-1",
+            candidate_fingerprint="candidate-1",
+            expected_stage="convergence",
+            expected_condition="convergence-r10",
+            expected_case_id=case.case_id,
+        )
+    dotted_path = f"{root.parent}/./{root.name}"
+    with pytest.raises(ValueError, match="canonical"):
+        campaign._load_validated_bundle(
+            dotted_path,
+            case,
+            versions,
+            source,
+            parent_case="parent-1",
+            candidate_fingerprint="candidate-1",
+            expected_stage="convergence",
+            expected_condition="convergence-r10",
+            expected_case_id=case.case_id,
+        )
+
+
+@pytest.mark.parametrize("tamper", ("external_history", "execution_id", "manifest_path"))
+def test_bundle_rejects_noncanonical_history_execution_and_manifest_paths(
+    tmp_path: Path, tamper: str
+) -> None:
+    """History location/ID and manifest paths remain independently authenticated."""
+    case = campaign.load_parent()
+    source = _source_identity()
+    versions = {"meep": "1.0"}
+    root = _write_valid_bundle(
+        tmp_path / "output",
+        case,
+        source,
+        versions,
+        stage="convergence",
+        condition="r10",
+        candidate_fingerprint="candidate-1",
+        parent_case="parent-1",
+    )
+    result_path = root / "result.json"
+    manifest_path = root / "manifest.json"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if tamper == "manifest_path":
+        solver = next(item for item in manifest["files"] if item["path"] == "solver.log")
+        solver["path"] = "./solver.log"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    else:
+        execution = dict(result["execution"])
+        old_history = Path(execution["execution_history_path"])
+        if tamper == "external_history":
+            history = tmp_path / "external" / old_history.name
+            history.parent.mkdir()
+            execution["execution_history_path"] = str(history)
+        else:
+            history = old_history
+            execution["created_ns"] = 2
+        history.write_text(json.dumps(execution), encoding="utf-8")
+        history_hash = hashlib.sha256(history.read_bytes()).hexdigest()
+        result["execution"] = execution
+        result["execution_history_sha256"] = history_hash
+        manifest["execution"] = execution
+        manifest["execution_history_sha256"] = history_hash
+        result_path.write_text(json.dumps(result), encoding="utf-8")
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        _rehash_bundle_manifest(root)
+
+    with pytest.raises(ValueError, match="history|execution|manifest path"):
+        campaign._validate_bundle(
+            root,
+            case,
+            versions,
+            source,
+            parent_case="parent-1",
+            candidate_fingerprint="candidate-1",
+            expected_stage="convergence",
+            expected_condition="r10",
+            expected_case_id=case.case_id,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    (
+        ("path", "/wrong/summary.json"),
+        ("sha256", "0" * 64),
+        ("stage", "screen-round1"),
+        ("aggregation_execution_id", "wrong-id"),
+        ("history_path", "/wrong/history.json"),
+        ("history_sha256", "1" * 64),
+    ),
+)
+def test_recursive_predecessor_chain_rejects_each_tampered_binding(
+    tmp_path: Path, field: str, replacement: str
+) -> None:
+    """Every predecessor edge must bind the actual canonical summary and history."""
+    source = _source_identity()
+    summary_path = _publish_stage_chain(tmp_path, source, "convergence")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["predecessor_summary"][field] = replacement
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    _rehash_stage_manifest(summary_path)
+
+    with pytest.raises(ValueError, match="predecessor"):
+        campaign._read_stage_summary(tmp_path, "convergence", source)
+
+
+def test_recursive_predecessor_chain_rejects_cycle_and_wrong_directory_id(
+    tmp_path: Path,
+) -> None:
+    """Lineage must terminate at preflight and aggregation directories must equal their IDs."""
+    source = _source_identity()
+    summary_path = _publish_stage_chain(tmp_path, source, "convergence")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["predecessor_summary"]["path"] = str(summary_path)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    _rehash_stage_manifest(summary_path)
+    with pytest.raises(ValueError, match="cycle|predecessor"):
+        campaign._read_stage_summary(tmp_path, "convergence", source)
+
+    other = tmp_path / "other"
+    source = _source_identity()
+    preflight = _publish_stage_chain(other, source, "preflight")
+    renamed = preflight.parent.with_name("wrong-directory-id")
+    preflight.parent.rename(renamed)
+    with pytest.raises(ValueError, match="directory|execution"):
+        campaign._read_stage_summary(other, "preflight", source)
+
+
+def test_sensitivity_stage_rejects_extra_convergence_record_before_dispatch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The CLI may not truncate an extra official record through zip."""
+    source = _source_identity()
+    records = [
+        {"resolution": resolution, "factors": {"gap_um": 0.4, "coupling_length_um": 5.0, "transition_length_um": 14.0}}
+        for resolution in (10, 14, 18, 22)
+    ]
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(
+        campaign,
+        "_read_stage_summary",
+        lambda *_: (tmp_path / "summary.json", {"records": records}, {}),
+    )
+    dispatched: list[object] = []
+    monkeypatch.setattr(campaign, "_stage_execution", lambda *_: dispatched.append(True))
+
+    with pytest.raises(ValueError, match="exactly three"):
+        campaign._run_sensitivity_stage(tmp_path)
+    assert dispatched == []
+
+
+def test_sensitivity_stage_publishes_not_run_for_authenticated_empty_convergence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A rejected/no-finalist convergence chain remains an honest zero-call outcome."""
+    source = _source_identity()
+    predecessor = {"path": "/convergence/summary.json"}
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(
+        campaign,
+        "_read_stage_summary",
+        lambda *_: (
+            tmp_path / "summary.json",
+            {"classification": "not_run_screen_rejected", "records": []},
+            predecessor,
+        ),
+    )
+    published: list[tuple[object, object]] = []
+    monkeypatch.setattr(
+        campaign,
+        "_publish_stage",
+        lambda _output, _stage, _source, summary, *, predecessor: published.append(
+            (summary, predecessor)
+        ),
+    )
+    dispatched: list[object] = []
+    monkeypatch.setattr(campaign, "_stage_execution", lambda *_: dispatched.append(True))
+
+    assert campaign._run_sensitivity_stage(tmp_path) == 0
+    assert dispatched == []
+    assert published == [(
+        {
+            "classification": "not_run_parent_rejected",
+            "records": [],
+            "parent_failures": ["convergence has no verified R18 parent"],
+        },
+        predecessor,
+    )]
+
+
+def test_five_argument_run_round_authenticates_source_identity() -> None:
+    """The published five-argument interface must run with source-pinned records."""
+    parent = campaign.load_parent()
+    source = _source_identity()
+    condition, factors, case = campaign.round1_candidates(parent)[0]
+    calls: list[str] = []
+
+    def runner(current_condition, current_case):
+        calls.append(current_condition)
+        return {
+            "source_identity": source,
+            "metrics": _metrics(),
+            "condition": current_condition,
+            "case_id": current_case.case_id,
+        }
+
+    summary = campaign.run_round(
+        parent,
+        "round1",
+        ((condition, factors, case),),
+        source,
+        runner,
+    )
+    assert calls == [condition]
+    assert summary["solver_invocation_count"] == 1
+    assert summary["records"][0]["source_identity"] == source
+
+
+def test_bundle_runner_real_publish_then_verified_reuse(tmp_path: Path, monkeypatch) -> None:
+    """A solve is published once and the second identical request is strictly revalidated."""
+    source = _source_identity()
+    versions = {"meep": "test"}
+    case = campaign.round1_candidates(campaign.load_parent())[0][2]
+    aggregation = campaign._execution(tmp_path, "screen-round1", source)
+    solve_calls: list[int] = []
+
+    def fake_solve(current_case, resolution):
+        solve_calls.append(resolution)
+        return BendResult(
+            resolution=resolution,
+            incident_power=1.0,
+            reflected_power=0.0,
+            total_transmitted_power=0.99,
+            desired_mode_power=0.97,
+            metrics=_metrics(),
+            epsilon=np.ones((2, 2)),
+            ez=np.ones((2, 2), dtype=np.complex128),
+            x=np.array([-1.0, 1.0]),
+            y=np.array([-1.0, 1.0]),
+            geometry={"kind": current_case.geometry.kind},
+            runtime_seconds=0.01,
+        )
+
+    monkeypatch.setattr(campaign, "solve_device", fake_solve)
+    runner = campaign._bundle_runner(
+        output=tmp_path,
+        execution=aggregation,
+        versions=versions,
+        source=source,
+        stage="screen-round1",
+    )
+    first = runner("round1-point", case)
+    second = runner("round1-point", case)
+
+    assert solve_calls == [10]
+    assert first["result_path"] == second["result_path"]
+    assert first["bundle_verified"] is second["bundle_verified"] is True
 
 
 def test_cli_stage_order_fails_closed_without_a_verified_predecessor(tmp_path, monkeypatch) -> None:
@@ -190,7 +708,12 @@ def test_stage_summary_reader_requires_summary_hash_and_aggregation_history(tmp_
     (tmp_path / "history.json").write_text(json.dumps(execution), encoding="utf-8")
     summary = {"stage": "screen-round1", "source_identity": source, "execution": execution, "summary": {"classification": "completed"}}
     (root / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
-    (root / "campaign-manifest.json").write_text(json.dumps({"source_identity": source, "files": []}), encoding="utf-8")
+    (root / "campaign-manifest.json").write_text(json.dumps({
+        "stage": "screen-round1",
+        "source_identity": source,
+        "source_identity_sha256": campaign._fingerprint(source),
+        "files": [],
+    }), encoding="utf-8")
 
     with pytest.raises(ValueError, match="summary.json"):
         campaign._read_stage_summary(tmp_path, "screen-round1", source)

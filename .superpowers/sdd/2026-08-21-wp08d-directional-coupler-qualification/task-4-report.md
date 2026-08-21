@@ -105,7 +105,64 @@ Targeted: 3 passed in 12.95s; 2 passed in 16.31s
 Full prescribed 9-file suite: 174 passed in 684.46s (0:11:24)
 ```
 
+## Fix round 5
+
+- Result publication now persists stage, condition, case, candidate, resolution,
+  source hash, execution, and an independent execution-history hash as
+  first-class bundle metadata. WP-08D validation requires the exact expected
+  identity across result, manifest, canonical history, and recomputed execution
+  ID; both new and reused bundles pass through the same validator.
+- The Round 2 finalist is reopened against its recomputed candidate, case, stage,
+  and scheduled condition. Convergence bundles are reopened only as the exact
+  ordered R10/R14/R18 set with frozen parent/candidate/case identities, and an
+  extra record is rejected before any `zip` or sensitivity dispatch.
+- Stage-summary consumption now recursively authenticates every predecessor back
+  to the preflight root. Each edge binds the canonical summary path/hash, stage,
+  aggregation ID, canonical history path/hash, source hash, execution ID, and
+  aggregation directory name; cycles and symlinked paths fail closed.
+- Bundle roots, ancestors, inventory components, manifest paths, and execution
+  histories are required to be canonical and symlink-free. The generic artifact
+  API remains backward compatible when campaign identity arguments are omitted.
+
+Test-first RED evidence, before the production schema and validators were
+extended:
+
+```text
+Campaign tamper selection: 16 failed, 2 passed, 11 deselected in 50.88s
+Artifact first-class identity test: 1 failed in 0.36s
+
+Representative failures:
+TypeError: _validate_bundle() got an unexpected keyword argument 'expected_condition'
+Failed: DID NOT RAISE ValueError (predecessor path/hash/stage/ID/history/cycle)
+TypeError: publish_result() got an unexpected keyword argument 'stage'
+```
+
+GREEN and final verification evidence:
+
+```text
+Focused schema/lineage/artifact selection: 14 passed in 23.28s
+Campaign plus artifact compatibility files: 34 passed in 125.39s (0:02:05)
+
+Late review RED: 2 failed in 2.94s
+- symlink/../ loader alias did not raise
+- authenticated empty convergence raised the exact-three error
+
+Late review GREEN (including extra-record guard): 3 passed in 1.92s
+First post-review prescribed 9-file suite: 195 passed in 741.65s (0:12:21)
+Canonical `/./` path-spelling RED: 1 failed in 2.92s
+Final focused review regressions: 5 passed in 24.64s
+Final current-code commit-gate 9-file suite: 195 passed in 738.29s (0:12:18)
+git diff --check: exit 0
+```
+
+The full command covered `test_wp08d_case.py`, `test_wp08d_four_port.py`,
+`test_wp08d_screening.py`, `test_wp08d_campaign.py`, `test_wp08b_identity.py`,
+`test_wp08b_campaign.py`, `test_wp08c_campaign.py`,
+`test_wp08_power_accounting.py`, and `test_artifacts.py`. No simulations,
+permanent-result writes, or repository-wide pytest run were performed.
+
 ## Concerns
 
-- The deliberately focused test run of one existing Task 3 screening test was interrupted by the execution harness's 30-second command limit after two selected tests had passed; it is not recorded as a passing suite.
-- The wide compatibility matrix requested by the plan has not been run here, per the scoped no-repo-wide-test constraint and the task handoff time budget.
+- Earlier fix-round timeout concerns are superseded by the completed final
+  post-review nine-file matrix above. Per task scope, no repository-wide pytest
+  run was performed.

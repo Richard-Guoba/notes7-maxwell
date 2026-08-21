@@ -78,6 +78,57 @@ def test_result_publication_creates_standard_immutable_bundle(
     ) == destination
 
 
+def test_result_publication_persists_optional_campaign_identity_as_first_class_fields(
+    tmp_path, valid_case_record
+):
+    """Campaign stage, condition, case, and candidate identities must not live only in ranking."""
+    case_module, types_module, artifacts_module = _modules()
+    case = case_module.DeviceCase.model_validate(valid_case_record)
+    result = types_module.BendResult(
+        resolution=16,
+        incident_power=1.0,
+        reflected_power=0.0,
+        total_transmitted_power=0.9,
+        desired_mode_power=0.85,
+        metrics={"accepted": True},
+        epsilon=np.ones((2, 2)),
+        ez=np.ones((2, 2), dtype=np.complex128),
+        x=np.array([-1.0, 1.0]),
+        y=np.array([-1.0, 1.0]),
+        geometry={"kind": "circular_bend"},
+        runtime_seconds=0.1,
+    )
+    execution = {
+        "execution_id": "campaign-run",
+        "stage": "convergence",
+        "condition": "r16",
+        "case_id": case.case_id,
+        "candidate_fingerprint": "candidate-1",
+        "resolution": 16,
+    }
+
+    destination = artifacts_module.publish_result(
+        case=case,
+        result=result,
+        output_root=tmp_path,
+        solver_versions={"meep": "test"},
+        execution_metadata=execution,
+        stage="convergence",
+        condition="r16",
+        candidate_fingerprint="candidate-1",
+    )
+    result_record = json.loads((destination / "result.json").read_text(encoding="utf-8"))
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+
+    for record in (result_record, manifest):
+        assert record["stage"] == "convergence"
+        assert record["condition"] == "r16"
+        assert record["case_id"] == case.case_id
+        assert record["candidate_fingerprint"] == "candidate-1"
+        assert record["resolution"] == 16
+        assert record["execution"] == execution
+
+
 def test_source_identity_covers_centerline_geometry_implementation():
     _, _, artifacts_module = _modules()
 

@@ -161,8 +161,34 @@ def publish_result(
     solver_output_log: str | None = None,
     execution_metadata: Mapping[str, object] | None = None,
     source_identity: Mapping[str, object] | None = None,
+    stage: str | None = None,
+    condition: str | None = None,
+    candidate_fingerprint: str | None = None,
 ) -> Path:
     source = dict(source_identity or producer_identity())
+    execution = dict(execution_metadata or {})
+    campaign_values = {
+        "stage": stage,
+        "condition": condition,
+        "case_id": case.case_id,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": result.resolution,
+    }
+    if any(value is not None for value in (stage, condition, candidate_fingerprint)):
+        if any(value is None for value in (stage, condition, candidate_fingerprint)):
+            raise ValueError(
+                "stage, condition, and candidate_fingerprint must be supplied together"
+            )
+        for name, value in campaign_values.items():
+            if execution.get(name) != value:
+                raise ValueError(f"execution metadata {name} does not match result")
+    source_sha256 = _fingerprint(source)
+    history_sha256 = None
+    history_value = execution.get("execution_history_path")
+    if isinstance(history_value, str):
+        history_path = Path(history_value)
+        if history_path.is_file() and not history_path.is_symlink():
+            history_sha256 = hashlib.sha256(history_path.read_bytes()).hexdigest()
     identity = result_identity(case=case, resolution=result.resolution, solver_versions=solver_versions,
                                source_identity=source, study_id=study_id, parent_case=parent_case)
     fingerprint = _fingerprint(identity)
@@ -191,6 +217,7 @@ def publish_result(
                 "runtime_seconds": result.runtime_seconds,
                 "solver_versions": dict(solver_versions),
                 "source_identity": source,
+                "source_identity_sha256": source_sha256,
                 "limitations": case.limitations,
                 "dimensional_model": case.dimensional_model,
                 "field_semantics": "classical driven finite-device Meep scattering field",
@@ -202,7 +229,9 @@ def publish_result(
                 "study_id": study_id,
                 "parent_case": parent_case,
                 "ranking": dict(ranking or {}),
-                "execution": dict(execution_metadata or {}),
+                "execution": execution,
+                "execution_history_sha256": history_sha256,
+                **campaign_values,
             },
         )
         np.savez_compressed(
@@ -237,7 +266,7 @@ def publish_result(
                 f"resolution={result.resolution}",
                 f"runtime_seconds={result.runtime_seconds:.9f}",
                 f"fingerprint={fingerprint}",
-                f"execution_id={dict(execution_metadata or {}).get('execution_id', 'unknown')}",
+                f"execution_id={execution.get('execution_id', 'unknown')}",
             )
         ) + "\n"
         if solver_output_log is None:
@@ -247,6 +276,7 @@ def publish_result(
             (staging / "solver.log").write_text(solver_output_log, encoding="utf-8")
             (staging / "run-metadata.log").write_text(metadata_log, encoding="utf-8")
         metadata = {
+            **campaign_values,
             "study_id": study_id,
             "parent_case": parent_case,
             "geometry_family": case.geometry.kind,
@@ -258,8 +288,10 @@ def publish_result(
             "multiport_metrics": dict(result.multiport_metrics),
             "power_checks": dict(result.power_checks),
             "ranking": dict(ranking or {}),
-            "execution": dict(execution_metadata or {}),
+            "execution": execution,
+            "execution_history_sha256": history_sha256,
             "source_identity": source,
+            "source_identity_sha256": source_sha256,
         }
         _write_json(staging / "manifest.json", _manifest(staging, fingerprint, metadata=metadata))
         try:

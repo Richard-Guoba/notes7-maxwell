@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import time
 from contextlib import contextmanager
@@ -1151,6 +1151,87 @@ def _frozen_finalist(
     return rebuilt, dict(finalist)
 
 
+def _absolute_path(path: str | Path) -> Path:
+    """Return an absolute lexical path without resolving away symlinks."""
+    return Path(os.path.abspath(os.fspath(path)))
+
+
+def _require_symlink_free(path: Path, label: str) -> None:
+    """Reject links in the target and every existing ancestor/component."""
+    absolute = _absolute_path(path)
+    for component in (absolute, *absolute.parents):
+        if component.is_symlink():
+            raise ValueError(f"{label} contains a symlink: {component}")
+
+
+def _canonical_manifest_path(value: object) -> bool:
+    """Accept one canonical POSIX relative file name, never an alias or escape."""
+    if not isinstance(value, str) or not value or "\\" in value:
+        return False
+    relative = PurePosixPath(value)
+    return (
+        not relative.is_absolute()
+        and len(relative.parts) == 1
+        and relative.parts[0] not in {".", ".."}
+        and relative.as_posix() == value
+    )
+
+
+def _execution_id(execution: Mapping[str, object]) -> str:
+    """Recompute the repository execution ID from the pre-location identity."""
+    identity = {
+        key: value
+        for key, value in execution.items()
+        if key not in {"execution_id", "execution_history_path"}
+    }
+    return _fingerprint(identity)[:20]
+
+
+def _validate_execution(
+    execution: Mapping[str, object],
+    *,
+    output: Path,
+    stage: str,
+    source: Mapping[str, object],
+    label: str,
+    condition: str | None = None,
+    case_id: str | None = None,
+    candidate_fingerprint: str | None = None,
+    resolution: int | None = None,
+) -> tuple[Path, str]:
+    """Authenticate one canonical aggregation or per-bundle execution history."""
+    source_sha256 = _fingerprint(dict(source))
+    if (
+        execution.get("stage") != stage
+        or execution.get("source_identity") != dict(source)
+        or execution.get("source_identity_sha256") != source_sha256
+    ):
+        raise ValueError(f"{label} execution stage/source identity is invalid")
+    expected_optional = {
+        "condition": condition,
+        "case_id": case_id,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": resolution,
+    }
+    for name, expected in expected_optional.items():
+        if expected is not None and execution.get(name) != expected:
+            raise ValueError(f"{label} execution {name.replace('_', ' ')} is invalid")
+    execution_id = execution.get("execution_id")
+    if not isinstance(execution_id, str) or execution_id != _execution_id(execution):
+        raise ValueError(f"{label} execution ID is invalid")
+    history = _absolute_path(output / "execution-history" / f"{execution_id}.json")
+    declared_history = execution.get("execution_history_path")
+    if not isinstance(declared_history, str) or declared_history != str(history):
+        raise ValueError(f"{label} execution history path is invalid")
+    _require_symlink_free(history, f"{label} execution history")
+    if not history.is_file():
+        raise ValueError(f"{label} execution history is missing")
+    history_bytes = history.read_bytes()
+    if json.loads(history_bytes) != dict(execution):
+        raise ValueError(f"{label} execution history mismatch")
+    return history, hashlib.sha256(history_bytes).hexdigest()
+
+
 def _validate_bundle(
     root: Path,
     case: DeviceCase,
@@ -1158,14 +1239,23 @@ def _validate_bundle(
     source_identity: Mapping[str, object],
     *,
     parent_case: str | None = None,
-    candidate_fingerprint: str | None = None,
-    expected_stage: str | None = None,
+    candidate_fingerprint: str,
+    expected_stage: str,
+    expected_condition: str,
+    expected_case_id: str,
 ) -> dict[str, object]:
     """Validate an already-published result bundle without ever repairing it."""
     required = {
         "input.json", "result.json", "fields.npz", "permittivity.png",
         "field_ez_magnitude.png", "solver.log", "run-metadata.log",
     }
+    root = _absolute_path(root)
+    _require_symlink_free(root, "WP-08D bundle")
+    for component in root.rglob("*") if root.is_dir() else ():
+        if component.is_symlink():
+            raise ValueError(f"WP-08D bundle contains a symlink: {component}")
+    if root.parent.name != expected_case_id:
+        raise ValueError(f"WP-08D bundle case directory mismatch: {root}")
     manifest_path = root / "manifest.json"
     if not manifest_path.is_file() or not root.is_dir():
         raise ValueError(f"WP-08D bundle is incomplete: {root}")
@@ -1174,12 +1264,23 @@ def _validate_bundle(
         raise ValueError(f"WP-08D bundle lacks required evidence: {root}")
     observed_input = json.loads((root / "input.json").read_text(encoding="utf-8"))
     result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    if case.case_id != expected_case_id or result.get("case_id") != expected_case_id:
+        raise ValueError(f"WP-08D bundle result case identity mismatch: {root}")
     if observed_input != case.canonical_record():
         raise ValueError(f"WP-08D bundle canonical input mismatch: {root}")
     source = validate_source_identity(result.get("source_identity"))
-    if source != dict(source_identity) or manifest.get("source_identity") != source:
+    source_sha256 = _fingerprint(source)
+    if (
+        source != dict(source_identity)
+        or manifest.get("source_identity") != source
+        or result.get("source_identity_sha256") != source_sha256
+        or manifest.get("source_identity_sha256") != source_sha256
+    ):
         raise ValueError(f"WP-08D bundle source identity mismatch: {root}")
-    if result.get("resolution") != case.solver.resolution:
+    if (
+        result.get("resolution") != case.solver.resolution
+        or manifest.get("resolution") != case.solver.resolution
+    ):
         raise ValueError(f"WP-08D bundle resolution mismatch: {root}")
     if result.get("study_id") != STUDY_ID or manifest.get("study_id") != STUDY_ID:
         raise ValueError(f"WP-08D bundle study identity mismatch: {root}")
@@ -1189,6 +1290,16 @@ def _validate_bundle(
         raise ValueError(f"WP-08D bundle solver version mismatch: {root}")
     if manifest.get("execution") != result.get("execution"):
         raise ValueError(f"WP-08D bundle manifest execution identity mismatch: {root}")
+    expected_identity = {
+        "stage": expected_stage,
+        "condition": expected_condition,
+        "case_id": expected_case_id,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": case.solver.resolution,
+    }
+    for name, expected in expected_identity.items():
+        if result.get(name) != expected or manifest.get(name) != expected:
+            raise ValueError(f"WP-08D bundle {name.replace('_', ' ')} mismatch: {root}")
     fingerprint = result_fingerprint(
         case=case, resolution=case.solver.resolution, solver_versions=versions,
         source_identity=source, study_id=STUDY_ID, parent_case=parent_case,
@@ -1198,39 +1309,58 @@ def _validate_bundle(
     files = manifest.get("files")
     if not isinstance(files, list):
         raise ValueError(f"WP-08D bundle manifest entries are missing: {root}")
-    names = {item.get("path") for item in files if isinstance(item, Mapping)}
-    if not required.issubset(names):
-        raise ValueError(f"WP-08D bundle manifest lacks required evidence: {root}")
+    names: set[str] = set()
     for item in files:
         if not isinstance(item, Mapping):
             raise ValueError(f"WP-08D bundle manifest entry is malformed: {root}")
-        path = root / str(item.get("path"))
-        try:
-            resolved_root = root.resolve(strict=True)
-            resolved_path = path.resolve(strict=True)
-        except OSError as error:
-            raise ValueError(f"WP-08D bundle manifest path is invalid: {path}") from error
-        if resolved_root not in resolved_path.parents or path.is_symlink():
-            raise ValueError(f"WP-08D bundle manifest path escapes bundle: {path}")
+        relative = item.get("path")
+        if not _canonical_manifest_path(relative):
+            raise ValueError(f"WP-08D bundle manifest path is invalid: {relative}")
+        if str(relative) in names:
+            raise ValueError(f"WP-08D bundle manifest path is duplicated: {relative}")
+        names.add(str(relative))
+        path = root / str(relative)
+        _require_symlink_free(path, "WP-08D bundle manifest path")
         if (
             not path.is_file() or path.stat().st_size != item.get("bytes")
             or hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256")
         ):
             raise ValueError(f"WP-08D bundle manifest hash mismatch: {path}")
+    if not required.issubset(names):
+        raise ValueError(f"WP-08D bundle manifest lacks required evidence: {root}")
+    actual_names = {
+        path.name for path in root.iterdir() if path.is_file() and path != manifest_path
+    }
+    if names != actual_names:
+        raise ValueError(f"WP-08D bundle manifest inventory mismatch: {root}")
     execution = _mapping(result.get("execution"))
-    history = Path(str(execution.get("execution_history_path"))) if execution else None
-    if execution is None or not execution.get("execution_id") or history is None or not history.is_file():
+    if execution is None:
         raise ValueError(f"WP-08D bundle producer execution history is missing: {root}")
-    if history.name != f"{execution['execution_id']}.json" or history.parent.name != "execution-history":
-        raise ValueError(f"WP-08D bundle producer execution history location is invalid: {root}")
-    if json.loads(history.read_text(encoding="utf-8")) != dict(execution):
-        raise ValueError(f"WP-08D bundle producer execution history mismatch: {root}")
-    if candidate_fingerprint is not None and result.get("ranking", {}).get("candidate_fingerprint") != candidate_fingerprint:
+    output = root.parent.parent
+    _, history_sha256 = _validate_execution(
+        execution,
+        output=output,
+        stage=expected_stage,
+        source=source,
+        condition=expected_condition,
+        case_id=expected_case_id,
+        candidate_fingerprint=candidate_fingerprint,
+        resolution=case.solver.resolution,
+        label="WP-08D bundle producer",
+    )
+    if (
+        result.get("execution_history_sha256") != history_sha256
+        or manifest.get("execution_history_sha256") != history_sha256
+    ):
+        raise ValueError(f"WP-08D bundle producer execution history hash mismatch: {root}")
+    if result.get("ranking", {}).get("candidate_fingerprint") != candidate_fingerprint:
         raise ValueError(f"WP-08D bundle candidate fingerprint mismatch: {root}")
-    if expected_stage is not None and result.get("ranking", {}).get("stage") != expected_stage:
+    if result.get("ranking", {}).get("stage") != expected_stage:
         raise ValueError(f"WP-08D bundle stage mismatch: {root}")
     return {
         "case_id": result.get("case_id"), "resolution": result.get("resolution"),
+        "stage": expected_stage, "condition": expected_condition,
+        "candidate_fingerprint": candidate_fingerprint,
         "metrics": result.get("metrics"), "result_path": str(root),
         "source_identity": source, "producer_execution": dict(execution),
         "result_fingerprint": fingerprint, "bundle_verified": True,
@@ -1240,15 +1370,21 @@ def _validate_bundle(
 def _load_validated_bundle(
     result_path: str | Path, case: DeviceCase, versions: Mapping[str, str],
     source_identity: Mapping[str, object], *, parent_case: str | None,
-    candidate_fingerprint: str | None = None, expected_stage: str | None = None,
+    candidate_fingerprint: str, expected_stage: str, expected_condition: str,
+    expected_case_id: str,
 ) -> dict[str, object]:
     """Reopen immutable raw evidence; cached nested audit booleans are never inputs."""
-    root = Path(result_path)
+    raw_path = os.fspath(result_path)
+    canonical_path = os.path.abspath(raw_path)
+    if not isinstance(raw_path, str) or raw_path != canonical_path:
+        raise ValueError("WP-08D bundle path is not canonical")
+    root = Path(canonical_path)
+    _require_symlink_free(root, "WP-08D bundle load path")
     validated = _validate_bundle(root, case, versions, source_identity,
-        parent_case=parent_case, candidate_fingerprint=candidate_fingerprint)
-    result = json.loads((root / "result.json").read_text(encoding="utf-8"))
-    return {**validated, "metrics": result["metrics"], "resolution": result["resolution"],
-        "source_identity": result["source_identity"], "result_path": str(root)}
+        parent_case=parent_case, candidate_fingerprint=candidate_fingerprint,
+        expected_stage=expected_stage, expected_condition=expected_condition,
+        expected_case_id=expected_case_id)
+    return validated
 
 
 def _convergence_record(
@@ -1259,6 +1395,8 @@ def _convergence_record(
     source_identity: Mapping[str, object],
     run_fingerprint: str,
     allow_sensitivity_cell_change: bool = False,
+    stage: str = "convergence",
+    condition: str | None = None,
 ) -> dict[str, object]:
     """Bind a runner response to its scheduled official parent rather than its labels."""
     record = dict(raw)
@@ -1270,8 +1408,8 @@ def _convergence_record(
     if supplied_resolution is not None and supplied_resolution != case.solver.resolution:
         identity_failures.append("runner resolution does not match official convergence resolution")
     record.update(
-        stage="convergence",
-        condition=f"convergence-r{case.solver.resolution}",
+        stage=stage,
+        condition=condition or f"{stage}-r{case.solver.resolution}",
         resolution=case.solver.resolution,
         factors=dict(factors),
         geometry_audit=coupler_geometry_audit(
@@ -1487,6 +1625,8 @@ def run_sensitivity(
             source_identity=source_identity,
             run_fingerprint=str(lineage["run_fingerprint"]),
             allow_sensitivity_cell_change=factor in {"pml", "padding"},
+            stage="sensitivity",
+            condition=condition,
         )
         item_failures = list(_mapping(record["candidate_audit"]).get("exclusion_reasons", []))
         try:
@@ -1522,14 +1662,31 @@ def _write_json(path: Path, record: object) -> None:
     path.write_text(json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def _execution(output: Path, stage: str, source_identity: Mapping[str, object]) -> dict[str, object]:
+def _execution(
+    output: Path,
+    stage: str,
+    source_identity: Mapping[str, object],
+    *,
+    condition: str | None = None,
+    case_id: str | None = None,
+    candidate_fingerprint: str | None = None,
+    resolution: int | None = None,
+) -> dict[str, object]:
     identity = {
         "stage": stage, "created_ns": time.time_ns(),
         "interpreter": str(Path(sys.executable).resolve()), "cwd": str(Path.cwd().resolve()),
         "argv": list(sys.argv), "source_identity": dict(source_identity),
+        "source_identity_sha256": _fingerprint(dict(source_identity)),
     }
+    optional = {
+        "condition": condition,
+        "case_id": case_id,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": resolution,
+    }
+    identity.update({name: value for name, value in optional.items() if value is not None})
     identity["execution_id"] = _fingerprint(identity)[:20]
-    history = output / "execution-history" / f"{identity['execution_id']}.json"
+    history = _absolute_path(output / "execution-history" / f"{identity['execution_id']}.json")
     identity["execution_history_path"] = str(history)
     _write_json(history, identity)
     return identity
@@ -1554,28 +1711,66 @@ def _publish_stage(
     root = output / stage / str(execution["execution_id"])
     record = {
         "schema_version": 1, "stage": stage, "source_identity": dict(source),
+        "source_identity_sha256": _fingerprint(dict(source)),
         "execution": execution, "aggregation_execution_id": execution["execution_id"],
         "classification": summary.get("classification"), "summary": dict(summary),
     }
     if predecessor is not None:
         record["predecessor_summary"] = dict(predecessor)
     _write_json(root / "summary.json", record)
-    _manifest_tree(root, metadata={"source_identity": dict(source), "execution": execution})
+    _manifest_tree(root, metadata={
+        "stage": stage,
+        "source_identity": dict(source),
+        "source_identity_sha256": _fingerprint(dict(source)),
+        "execution": execution,
+    })
     return root / "summary.json"
 
 
-def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) -> tuple[Path, dict[str, object], dict[str, object]]:
-    """Load one complete immutable predecessor stage, rejecting stale/corrupt history."""
-    roots = sorted((output / stage).glob("*/summary.json"))
+_STAGE_PREDECESSOR = {
+    "preflight": None,
+    "screen-round1": "preflight",
+    "screen-round2": "screen-round1",
+    "convergence": "screen-round2",
+    "sensitivity": "convergence",
+}
+
+
+def _one_stage_summary(output: Path, stage: str) -> Path:
+    stage_root = _absolute_path(output / stage)
+    _require_symlink_free(stage_root, f"{stage} stage root")
+    roots = sorted(stage_root.glob("*/summary.json"))
     if len(roots) != 1:
         raise ValueError(f"{stage} requires exactly one immutable prior summary")
-    path = roots[0]
+    return roots[0]
+
+
+def _validate_stage_summary(
+    output: Path,
+    stage: str,
+    source: Mapping[str, object],
+    path: Path,
+    seen: set[Path],
+) -> tuple[dict[str, object], dict[str, object]]:
+    path = _absolute_path(path)
+    if path in seen:
+        raise ValueError(f"{stage} predecessor cycle is invalid")
+    seen.add(path)
+    expected_path = _absolute_path(output / stage / path.parent.name / "summary.json")
+    if path != expected_path:
+        raise ValueError(f"{stage} summary path is not canonical")
+    _require_symlink_free(path, f"{stage} summary")
     root = path.parent
     manifest = root / "campaign-manifest.json"
     if not manifest.is_file():
         raise ValueError(f"{stage} summary manifest is missing")
     manifest_record = json.loads(manifest.read_text(encoding="utf-8"))
-    if manifest_record.get("source_identity") != dict(source):
+    source_sha256 = _fingerprint(dict(source))
+    if (
+        manifest_record.get("stage") != stage
+        or manifest_record.get("source_identity") != dict(source)
+        or manifest_record.get("source_identity_sha256") != source_sha256
+    ):
         raise ValueError(f"{stage} summary source identity is stale")
     files = manifest_record.get("files")
     if not isinstance(files, list):
@@ -1585,29 +1780,70 @@ def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) 
     for item in files:
         if not isinstance(item, Mapping):
             raise ValueError(f"{stage} summary manifest entry is malformed")
+        if not _canonical_manifest_path(item.get("path")):
+            raise ValueError(f"{stage} summary manifest path is invalid")
         item_path = root / str(item.get("path"))
+        _require_symlink_free(item_path, f"{stage} summary manifest path")
         if not item_path.is_file() or item_path.stat().st_size != item.get("bytes") or hashlib.sha256(item_path.read_bytes()).hexdigest() != item.get("sha256"):
             raise ValueError(f"{stage} summary manifest hash mismatch")
     summary = json.loads(path.read_text(encoding="utf-8"))
-    if summary.get("stage") != stage or summary.get("source_identity") != dict(source):
+    if (
+        summary.get("stage") != stage
+        or summary.get("source_identity") != dict(source)
+        or summary.get("source_identity_sha256") != source_sha256
+    ):
         raise ValueError(f"{stage} summary identity mismatch")
     execution = _mapping(summary.get("execution"))
     if execution is None or not execution.get("execution_id"):
         raise ValueError(f"{stage} aggregation execution is missing")
-    history = Path(str(execution.get("execution_history_path")))
-    if not history.is_file() or json.loads(history.read_text(encoding="utf-8")) != dict(execution):
-        raise ValueError(f"{stage} aggregation execution history is invalid")
+    history, history_sha256 = _validate_execution(
+        execution,
+        output=output,
+        stage=stage,
+        source=source,
+        label=f"{stage} aggregation",
+    )
     if manifest_record.get("execution") != dict(execution) or summary.get("aggregation_execution_id") != execution.get("execution_id"):
         raise ValueError(f"{stage} aggregation execution binding is invalid")
+    if root.name != execution.get("execution_id"):
+        raise ValueError(f"{stage} aggregation directory does not match execution ID")
     payload = _mapping(summary.get("summary"))
     if payload is None:
         raise ValueError(f"{stage} summary payload is missing")
-    return path, dict(payload), {
-        "path": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    metadata = {
+        "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "stage": stage, "aggregation_execution_id": execution["execution_id"],
-        "history_path": str(history.resolve()),
-        "history_sha256": hashlib.sha256(history.read_bytes()).hexdigest(),
+        "history_path": str(history),
+        "history_sha256": history_sha256,
     }
+    predecessor_stage = _STAGE_PREDECESSOR.get(stage)
+    if stage not in _STAGE_PREDECESSOR:
+        raise ValueError(f"unknown WP-08D stage: {stage}")
+    predecessor_record = _mapping(summary.get("predecessor_summary"))
+    if predecessor_stage is None:
+        if predecessor_record is not None:
+            raise ValueError("preflight predecessor chain must terminate at the root")
+    else:
+        if predecessor_record is None:
+            raise ValueError(f"{stage} predecessor summary is missing")
+        predecessor_path = _one_stage_summary(output, predecessor_stage)
+        if _absolute_path(str(predecessor_record.get("path"))) in seen:
+            raise ValueError(f"{stage} predecessor cycle is invalid")
+        _, predecessor_metadata = _validate_stage_summary(
+            output, predecessor_stage, source, predecessor_path, seen
+        )
+        if dict(predecessor_record) != predecessor_metadata:
+            raise ValueError(f"{stage} predecessor summary binding is invalid")
+    return dict(payload), metadata
+
+
+def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) -> tuple[Path, dict[str, object], dict[str, object]]:
+    """Recursively authenticate one immutable stage chain back to preflight."""
+    output = _absolute_path(output)
+    _require_symlink_free(output, f"{stage} output root")
+    path = _one_stage_summary(output, stage)
+    payload, metadata = _validate_stage_summary(output, stage, source, path, set())
+    return path, payload, metadata
 
 
 @contextmanager
@@ -1632,6 +1868,13 @@ def _bundle_runner(
 ) -> Callable[[str, DeviceCase], Mapping[str, object]]:
     """Solve once or strictly validate the exact immutable result that already exists."""
     def run(condition: str, case: DeviceCase) -> Mapping[str, object]:
+        geometry = coupler_geometry_audit(case, allow_sensitivity_cell_change=stage == "sensitivity")
+        factors = geometry["factor_record"]
+        expected_candidate = candidate_fingerprint
+        if expected_candidate is None and stage.startswith("screen"):
+            expected_candidate = screening_fingerprint(case, factors, source, geometry)
+        if not isinstance(expected_candidate, str) or not expected_candidate:
+            raise ValueError("WP-08D bundle candidate fingerprint is required")
         fingerprint = result_fingerprint(case=case, resolution=case.solver.resolution,
             solver_versions=versions, source_identity=source, study_id=STUDY_ID, parent_case=parent_case)
         destination = output / case.case_id / fingerprint
@@ -1639,15 +1882,25 @@ def _bundle_runner(
             log = output / "captured-solver-output" / str(execution["execution_id"]) / f"{stage}-{condition}-r{case.solver.resolution}-{fingerprint[:12]}.log"
             with _capture_solver_output(log):
                 solved = solve_device(case, case.solver.resolution)
+            producer_execution = _execution(
+                output,
+                stage,
+                source,
+                condition=condition,
+                case_id=case.case_id,
+                candidate_fingerprint=expected_candidate,
+                resolution=case.solver.resolution,
+            )
             destination = publish_result(case=case, result=solved, output_root=output,
                 solver_versions=versions, study_id=STUDY_ID, parent_case=parent_case,
-        ranking={"candidate_fingerprint": candidate_fingerprint, "stage": stage},
-                solver_output_log=log.read_text(encoding="utf-8"), execution_metadata=execution,
-                source_identity=source)
+                ranking={"candidate_fingerprint": expected_candidate, "stage": stage},
+                solver_output_log=log.read_text(encoding="utf-8"),
+                execution_metadata=producer_execution, source_identity=source,
+                stage=stage, condition=condition,
+                candidate_fingerprint=expected_candidate)
         record = _validate_bundle(destination, case, versions, source, parent_case=parent_case,
-            candidate_fingerprint=candidate_fingerprint)
-        geometry = coupler_geometry_audit(case, allow_sensitivity_cell_change=stage == "sensitivity")
-        factors = geometry["factor_record"]
+            candidate_fingerprint=expected_candidate, expected_stage=stage,
+            expected_condition=condition, expected_case_id=case.case_id)
         if stage.startswith("screen"):
             record.update(condition=condition, round="round1" if stage == "screen-round1" else "round2",
                 factors=factors, geometry_audit=geometry, resolution=case.solver.resolution,
@@ -1719,17 +1972,40 @@ def _run_convergence_stage(output: Path) -> int:
     factors = _mapping(finalist.get("factors")) or {}
     case = candidate_case(load_parent(), **{name: float(factors[name]) for name in ("gap_um", "coupling_length_um", "transition_length_um")})
     execution, versions = _stage_execution(output, "convergence", source)
-    reopened = _load_validated_bundle(finalist["result_path"], _r10_case(case), versions, source, parent_case=None)
+    r10_case = _r10_case(case)
+    r10_geometry = coupler_geometry_audit(r10_case)
+    candidate_fingerprint = screening_fingerprint(
+        r10_case, factors, source, r10_geometry
+    )
+    if finalist.get("fingerprint") != candidate_fingerprint:
+        raise ValueError("screen-round2 finalist candidate fingerprint is invalid")
+    expected_screen_condition = (
+        f"round2-gap-{float(factors['gap_um']):.1f}"
+        f"-length-{float(factors['coupling_length_um']):.1f}"
+        f"-transition-{float(factors['transition_length_um']):.1f}"
+    )
+    if finalist.get("condition") != expected_screen_condition:
+        raise ValueError("screen-round2 finalist condition is invalid")
+    reopened = _load_validated_bundle(
+        finalist["result_path"],
+        r10_case,
+        versions,
+        source,
+        parent_case=None,
+        candidate_fingerprint=candidate_fingerprint,
+        expected_stage="screen-round2",
+        expected_condition=expected_screen_condition,
+        expected_case_id=case.case_id,
+    )
     finalist = {**dict(finalist), **reopened}
     screening = {**dict(screening), "finalist": finalist,
         "finalist_selection": {**dict(_mapping(screening.get("finalist_selection")) or {}), "finalist": finalist}}
-    candidate_fingerprint = str(finalist.get("fingerprint"))
     parent_fingerprint = validate_convergence_lineage([
         case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
         for resolution in (10, 14, 18)
     ], source)["parent_fingerprint"]
     runner = _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="convergence", parent_case=parent_fingerprint, candidate_fingerprint=candidate_fingerprint)
-    summary = run_convergence(case, screening, source, lambda level: runner(f"r{level.solver.resolution}", level))
+    summary = run_convergence(case, screening, source, lambda level: runner(f"convergence-r{level.solver.resolution}", level))
     summary.update(solver_versions=dict(versions), producer_execution=execution)
     _publish_stage(output, "convergence", source, summary, predecessor=screening_meta)
     return 0
@@ -1739,7 +2015,29 @@ def _run_sensitivity_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
     _, convergence, convergence_meta = _read_stage_summary(output, "convergence", source)
     records = convergence.get("records", [])
-    factors = _mapping(_mapping(records[-1]).get("factors")) if isinstance(records, Sequence) and records else None
+    if (
+        convergence.get("classification") == "not_run_screen_rejected"
+        and isinstance(records, Sequence)
+        and not isinstance(records, (str, bytes))
+        and len(records) == 0
+    ):
+        _publish_stage(output, "sensitivity", source, {
+            "classification": "not_run_parent_rejected", "records": [],
+            "parent_failures": ["convergence has no verified R18 parent"],
+        }, predecessor=convergence_meta)
+        return 0
+    if (
+        not isinstance(records, Sequence)
+        or isinstance(records, (str, bytes))
+        or len(records) != 3
+    ):
+        raise ValueError("convergence requires exactly three official records")
+    official = [_mapping(record) for record in records]
+    if any(record is None for record in official) or [
+        record.get("resolution") for record in official if record is not None
+    ] != [10, 14, 18]:
+        raise ValueError("convergence records must be ordered exactly R10/R14/R18")
+    factors = _mapping(official[-1].get("factors")) if official[-1] is not None else None
     if factors is None:
         _publish_stage(output, "sensitivity", source, {"classification": "not_run_parent_rejected", "records": [], "parent_failures": ["convergence has no verified R18 parent"]}, predecessor=convergence_meta)
         return 0
@@ -1750,17 +2048,34 @@ def _run_sensitivity_stage(output: Path) -> int:
         for resolution in (10, 14, 18)
     ], source)["parent_fingerprint"]
     reopened_records = []
-    for resolution, record in zip((10, 14, 18), records):
+    candidate_fingerprint = str(convergence.get("screening_finalist_fingerprint"))
+    for resolution, record in zip((10, 14, 18), official, strict=True):
+        assert record is not None
         reopened_records.append({**dict(_mapping(record) or {}), **_load_validated_bundle(
-            _mapping(record).get("result_path"),
+            record.get("result_path"),
             case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})}),
             versions, source, parent_case=parent_lineage,
-            candidate_fingerprint=str(convergence.get("screening_finalist_fingerprint")),
+            candidate_fingerprint=candidate_fingerprint,
+            expected_stage="convergence", expected_condition=f"convergence-r{resolution}",
+            expected_case_id=case.case_id,
         )})
     convergence = {**dict(convergence), "records": reopened_records}
     parent = str(_mapping(records[-1]).get("run_fingerprint"))
-    runner = _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="sensitivity", parent_case=parent, candidate_fingerprint=str(convergence.get("screening_finalist_fingerprint")))
-    summary = run_sensitivity(case, convergence, source, lambda variant: runner("ofat", variant))
+    runner = _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="sensitivity", parent_case=parent, candidate_fingerprint=candidate_fingerprint)
+    sensitivity_conditions = {
+        _fingerprint(variant.canonical_record()): condition
+        for condition, _, variant in sensitivity_variants(
+            case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": 18})})
+        )
+    }
+    summary = run_sensitivity(
+        case,
+        convergence,
+        source,
+        lambda variant: runner(
+            sensitivity_conditions[_fingerprint(variant.canonical_record())], variant
+        ),
+    )
     summary.update(solver_versions=dict(versions), producer_execution=execution)
     _publish_stage(output, "sensitivity", source, summary, predecessor=convergence_meta)
     return 0
