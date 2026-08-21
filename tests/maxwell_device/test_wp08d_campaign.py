@@ -544,6 +544,19 @@ def test_recursive_predecessor_chain_rejects_cycle_and_wrong_directory_id(
         campaign._read_stage_summary(other, "preflight", source)
 
 
+def test_stage_summary_rejects_symlinked_campaign_manifest(tmp_path: Path) -> None:
+    """A stage manifest symlink must be rejected before its target is read."""
+    source = _source_identity()
+    summary_path = _publish_stage_chain(tmp_path, source, "preflight")
+    manifest = summary_path.parent / "campaign-manifest.json"
+    external = tmp_path / "external-campaign-manifest.json"
+    manifest.rename(external)
+    manifest.symlink_to(external)
+
+    with pytest.raises(ValueError, match="symlink"):
+        campaign._read_stage_summary(tmp_path, "preflight", source)
+
+
 def test_sensitivity_stage_rejects_extra_convergence_record_before_dispatch(
     tmp_path: Path, monkeypatch
 ) -> None:

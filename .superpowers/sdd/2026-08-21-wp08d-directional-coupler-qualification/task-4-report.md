@@ -161,6 +161,23 @@ The full command covered `test_wp08d_case.py`, `test_wp08d_four_port.py`,
 `test_wp08_power_accounting.py`, and `test_artifacts.py`. No simulations,
 permanent-result writes, or repository-wide pytest run were performed.
 
+## Exceptional fix round 6
+
+- Stage-summary validation now rejects a symlinked
+  `campaign-manifest.json` before checking file type, reading JSON, hashing
+  content, or assembling stage metadata.
+- The change is limited to one pre-read symlink check and one regression test.
+
+```text
+RED: test_stage_summary_rejects_symlinked_campaign_manifest
+1 failed in 0.90s (DID NOT RAISE ValueError)
+
+GREEN: tests/maxwell_device/test_wp08d_campaign.py -k 'stage_summary or recursive_predecessor'
+9 passed, 22 deselected in 0.51s
+```
+
+No simulations or permanent-result writes were performed.
+
 ## Concerns
 
 - Earlier fix-round timeout concerns are superseded by the completed final

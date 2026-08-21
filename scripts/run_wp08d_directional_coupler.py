@@ -1762,6 +1762,7 @@ def _validate_stage_summary(
     _require_symlink_free(path, f"{stage} summary")
     root = path.parent
     manifest = root / "campaign-manifest.json"
+    _require_symlink_free(manifest, f"{stage} summary manifest")
     if not manifest.is_file():
         raise ValueError(f"{stage} summary manifest is missing")
     manifest_record = json.loads(manifest.read_text(encoding="utf-8"))
