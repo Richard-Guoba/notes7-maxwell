@@ -30,11 +30,13 @@ SOLVER_SOURCE_FILES = (
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/geometry.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/meep_backend.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/metrics.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/qualification.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/artifacts.py",
     "scripts/run_wp08_straight_screening.py",
     "scripts/run_wp08_bend_screening.py",
     "scripts/run_wp08_multioutput_screening.py",
     "scripts/run_wp08_sensitivity_campaign.py",
+    "scripts/run_wp08b_requalification.py",
 )
 
 
