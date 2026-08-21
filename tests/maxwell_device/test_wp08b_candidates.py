@@ -49,10 +49,10 @@ def test_y_has_connected_throat_mirrored_branches_and_forward_outputs() -> None:
         path for path in case.geometry.paths if path.name == "upper_branch"
     ).length_um == 12.0
     assert audit["input_throat_overlap_um"] == pytest.approx(0.5)
-    assert audit["throat_exit_y_um"] == [-1.0, 1.0]
+    assert audit["throat_exit_y_um"] == [-0.5, 0.5]
     assert audit["branch_start_centers_um"] == {
-        "upper_branch": [-2.0, 0.5],
-        "lower_branch": [-2.0, -0.5],
+        "upper_branch": [-2.0, 0.25],
+        "lower_branch": [-2.0, -0.25],
     }
     assert audit["throat_branch_boundary_error_um"] == 0.0
     assert audit["maximum_branch_mirror_error_um"] == 0.0
@@ -62,6 +62,9 @@ def test_y_has_connected_throat_mirrored_branches_and_forward_outputs() -> None:
         for port in layout.ports
         if port.name in {"upper", "lower"}
     } == {"upper": [1.0, 0.0], "lower": [1.0, 0.0]}
+    assert {
+        port.width for port in layout.ports if port.name in {"upper", "lower"}
+    } == {0.5}
 
 
 def test_euler_has_exact_linear_curvature_and_aligned_fixed_cell() -> None:
