@@ -151,3 +151,89 @@ def test_geometry_audit_rejects_mutated_fixed_or_derived_controls() -> None:
 
     for changed in changed_cases:
         assert campaign.coupler_geometry_audit(changed)["accepted"] is False
+
+
+def test_geometry_audit_rejects_wavelength_mutation() -> None:
+    """The 1.55-um operating wavelength is a fixed physical control."""
+    case = campaign.candidate_case(
+        campaign.load_parent(), gap_um=0.4, coupling_length_um=6.0, transition_length_um=12.0
+    )
+    changed = case.model_copy(
+        update={"wavelength": case.wavelength.model_copy(update={"center_um": 1.5})}
+    )
+
+    assert campaign.coupler_geometry_audit(changed)["accepted"] is False
+
+
+def test_geometry_audit_rejects_convergence_grid_mutation() -> None:
+    """The R10/R14/R18 grid contract cannot be silently changed."""
+    case = campaign.candidate_case(
+        campaign.load_parent(), gap_um=0.4, coupling_length_um=6.0, transition_length_um=12.0
+    )
+    changed = case.model_copy(
+        update={
+            "solver": case.solver.model_copy(
+                update={"convergence_resolutions": [10, 12, 18]}
+            )
+        }
+    )
+
+    assert campaign.coupler_geometry_audit(changed)["accepted"] is False
+
+
+def test_geometry_audit_rejects_port_only_width_mutation() -> None:
+    """Ports must retain the same 0.66-um cross-section as their guides."""
+    case = campaign.candidate_case(
+        campaign.load_parent(), gap_um=0.4, coupling_length_um=6.0, transition_length_um=12.0
+    )
+    changed = case.model_copy(
+        update={
+            "ports": tuple(
+                port.model_copy(update={"width_um": 0.65})
+                if port.name == "bar_right"
+                else port
+                for port in case.ports
+            )
+        }
+    )
+
+    assert campaign.coupler_geometry_audit(changed)["accepted"] is False
+
+
+def test_geometry_audit_rejects_nonstraight_coupling_path() -> None:
+    """A nominal coupling section must not change to another path family."""
+    case = campaign.candidate_case(
+        campaign.load_parent(), gap_um=0.4, coupling_length_um=6.0, transition_length_um=12.0
+    )
+    record = case.model_dump(mode="json")
+    bar = record["geometry"]["paths"][2]
+    record["geometry"]["paths"][2] = {
+        "kind": "s_bend",
+        "name": bar["name"],
+        "start": bar["start"],
+        "length_um": 6.0,
+        "offset_um": 0.0,
+        "width_um": bar["width_um"],
+        "samples": bar["samples"],
+    }
+    changed = DeviceCase.model_validate(record)
+
+    assert campaign.coupler_geometry_audit(changed)["accepted"] is False
+
+
+def test_geometry_audit_rejects_coupling_tilt_and_varying_separation() -> None:
+    """Mirrored tilted paths must not masquerade as a parallel coupler."""
+    case = campaign.candidate_case(
+        campaign.load_parent(), gap_um=0.4, coupling_length_um=6.0, transition_length_um=12.0
+    )
+    record = case.model_dump(mode="json")
+    paths = record["geometry"]["paths"]
+    paths[1]["offset_um"] = 2.1
+    paths[2]["start"] = [-3.0, -0.43]
+    paths[2]["end"] = [3.0, -0.53]
+    paths[6]["offset_um"] = -2.1
+    paths[7]["start"] = [-3.0, 0.43]
+    paths[7]["end"] = [3.0, 0.53]
+    changed = DeviceCase.model_validate(record)
+
+    assert campaign.coupler_geometry_audit(changed)["accepted"] is False

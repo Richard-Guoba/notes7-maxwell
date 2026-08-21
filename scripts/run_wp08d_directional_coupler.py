@@ -195,6 +195,29 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     guide_width = next(iter(guide_widths)) if len(guide_widths) == 1 else None
     parallel_length = math.dist(bar.start_point, bar.end_point)
     coupling_gap = abs(cross.start_point[1] - bar.start_point[1]) - float(guide_width or 0.0)
+    coupling_paths_are_straight = (
+        by_name["bar_coupling"].kind == "straight"
+        and by_name["cross_coupling"].kind == "straight"
+    )
+    coupling_paths_are_horizontal = all(
+        math.isclose(point[1], bar.start_point[1], abs_tol=GEOMETRY_TOLERANCE_UM)
+        for point in bar.points
+    ) and all(
+        math.isclose(point[1], cross.start_point[1], abs_tol=GEOMETRY_TOLERANCE_UM)
+        for point in cross.points
+    )
+    coupling_sampled_edge_gaps = tuple(
+        abs(upper[1] - lower[1]) - float(guide_width or 0.0)
+        for lower, upper in zip(bar.points, cross.points)
+    )
+    coupling_sampled_separation_accepted = (
+        len(bar.points) == len(cross.points)
+        and bool(coupling_sampled_edge_gaps)
+        and all(
+            math.isclose(gap, coupling_gap, abs_tol=GEOMETRY_TOLERANCE_UM)
+            for gap in coupling_sampled_edge_gaps
+        )
+    )
     transition_lengths = [float(by_name[name].length_um) for name in (
         "active_approach", "active_departure", "passive_approach", "passive_departure"
     ) if hasattr(by_name[name], "length_um")]
@@ -258,6 +281,7 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     transition_samples_accepted = all(path.samples == TRANSITION_SAMPLES for path in transition_paths)
 
     port_positions = {port.name: list(port.position_um) for port in case.ports}
+    port_widths = {port.name: port.width_um for port in case.ports}
     expected_port_positions = {
         "active_left": [-PORT_PLANE_UM, -ACCESS_CENTER_UM],
         "passive_left": [-PORT_PLANE_UM, ACCESS_CENTER_UM],
@@ -273,6 +297,10 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     port_contract_accepted = [
         (port.name, port.role, port.direction, port.tangent) for port in case.ports
     ] == list(expected_port_contract)
+    port_widths_accepted = (
+        set(port_widths) == set(expected_port_positions)
+        and all(width == GUIDE_WIDTH_UM for width in port_widths.values())
+    )
     outward_tangents = {
         port.name: list((-port.tangent[0], -port.tangent[1]) if port.direction == "toward_device" else port.tangent)
         for port in case.ports
@@ -309,7 +337,9 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     fixed_materials_accepted = (
         case.materials.core_epsilon == 4.0 and case.materials.cladding_epsilon == 2.0736
     )
+    fixed_wavelength_accepted = case.wavelength.center_um == 1.55
     fixed_source_accepted = case.source.polarization == "Ez" and case.source.mode_band == 1
+    fixed_convergence_resolutions_accepted = case.solver.convergence_resolutions == [10, 14, 18]
     expected_offset = ACCESS_CENTER_UM - 0.5 * (GUIDE_WIDTH_UM + coupling_gap)
     offsets = (
         getattr(by_name["active_approach"], "offset_um", math.nan),
@@ -332,6 +362,9 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     accepted = all((
         paths_present,
         guide_widths == {GUIDE_WIDTH_UM},
+        coupling_paths_are_straight,
+        coupling_paths_are_horizontal,
+        coupling_sampled_separation_accepted,
         transition_family_accepted,
         declared_radius_accepted,
         transition_samples_accepted,
@@ -344,12 +377,15 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         minimum_radius + GEOMETRY_TOLERANCE_UM >= MINIMUM_RADIUS_UM,
         port_positions == expected_port_positions,
         port_contract_accepted,
+        port_widths_accepted,
         minimum_monitor_clearance >= 1.5,
         min(pml_clearance) >= case.boundaries.padding_um,
         fixed_cell_accepted,
         cell_aligned,
         fixed_materials_accepted,
+        fixed_wavelength_accepted,
         fixed_source_accepted,
+        fixed_convergence_resolutions_accepted,
         not height_modelled,
     ))
     return {
@@ -357,6 +393,10 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         "guide_width_um": guide_width,
         "coupling_gap_um": coupling_gap,
         "parallel_coupling_length_um": parallel_length,
+        "coupling_paths_are_straight": coupling_paths_are_straight,
+        "coupling_paths_are_horizontal": coupling_paths_are_horizontal,
+        "coupling_sampled_edge_gaps_um": list(coupling_sampled_edge_gaps),
+        "coupling_sampled_separation_accepted": coupling_sampled_separation_accepted,
         "transition_length_um": transition_length,
         "factor_record": factor_record,
         "maximum_join_error_um": max(join_errors, default=math.inf),
@@ -369,6 +409,7 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         "declared_radius_accepted": declared_radius_accepted,
         "transition_samples_accepted": transition_samples_accepted,
         "port_positions_um": port_positions,
+        "port_widths_um": port_widths,
         "port_outward_tangents": outward_tangents,
         "port_lead_distances_um": port_lead_distances,
         "minimum_monitor_clearance_um": minimum_monitor_clearance,
@@ -376,6 +417,8 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         "cell_grid_products": cell_grid_products,
         "cell_aligned_at_all_resolutions": cell_aligned,
         "fixed_cell_accepted": fixed_cell_accepted,
+        "fixed_wavelength_accepted": fixed_wavelength_accepted,
+        "fixed_convergence_resolutions_accepted": fixed_convergence_resolutions_accepted,
         "height_modelled": height_modelled,
         "accepted": accepted,
     }
