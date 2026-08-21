@@ -33,7 +33,7 @@ from experiments.maxwell_device.meep_backend import solve_device, solver_version
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix3")
+DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4")
 CANDIDATE_CASES = {
     "wp08-straight-screening": PROJECT_ROOT / "cases/device/wp08-straight-screening.json",
     "wp08-circular-bend-screening": PROJECT_ROOT / "cases/device/wp08-circular-bend-screening.json",
@@ -43,6 +43,24 @@ CANDIDATE_CASES = {
 }
 GATES = {"residual": 0.02, "transmission": 1.02, "decay": 0.001, "desired_fraction": 0.95, "imbalance": 0.02, "delta": 0.02}
 REQUIRED_BUNDLE_FILES = {"input.json", "result.json", "fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"}
+WINDOWS_COMPARISON_FILES = (
+    Path("experiments/ch01_single_waveguide/slab/run_1b.py"),
+    Path("experiments/ch01_single_waveguide/slab/baseline_parameters.json"),
+    Path("assets/experiments/ch01/slab/1b_results.json"),
+    Path("experiments/ch01_single_waveguide/rectangular/run_1c.py"),
+    Path("experiments/ch01_single_waveguide/rectangular/baseline_parameters.json"),
+    Path("assets/experiments/ch01/rectangular/1c_results.json"),
+    Path("experiments/ch01_single_waveguide/triangular/run_1d.py"),
+    Path("experiments/ch01_single_waveguide/triangular/baseline_parameters.json"),
+    Path("assets/experiments/ch01/triangular/1d_results.json"),
+    Path("experiments/ch02_two_waveguides/uniform_pair/run_2a.py"),
+    Path("experiments/ch02_two_waveguides/uniform_pair/baseline_parameters.json"),
+    Path("assets/experiments/ch02/uniform_pair/2a_results.json"),
+)
+LOCAL_COMPARISON_FILES = (
+    Path("docs/literature/benchmark-data/benchmarks.json"),
+    Path("docs/literature/waveguide-benchmark-matrix.md"),
+)
 PRIOR_ROOTS = {
     "wp08-straight-screening": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/straight-screening-port-leads",
     "wp08-circular-bend-screening": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-captured-logs",
@@ -67,8 +85,27 @@ CONDITIONS = (
 )
 
 
+class BundleValidationError(ValueError):
+    """A named immutable-evidence dimension failed strict validation."""
+
+    def __init__(self, dimension: str, message: str):
+        self.dimension = dimension
+        super().__init__(message)
+
+
+class CorruptExpectedBundleError(ValueError):
+    """The destination already contains the expected fingerprint, but it is corrupt."""
+
+
 def _r18(case: DeviceCase) -> DeviceCase:
     return case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": 18, "convergence_resolutions": [10, 14, 18]})})
+
+
+def _case_at_resolution(case: DeviceCase, resolution: int) -> DeviceCase:
+    """Return the exact canonical case for one allowed convergence resolution."""
+    if resolution not in case.solver.convergence_resolutions:
+        raise ValueError(f"resolution {resolution} is not declared by {case.case_id}")
+    return case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
 
 
 def _anchor_samples(case: DeviceCase) -> dict[str, int]:
@@ -116,17 +153,25 @@ def build_campaign_cases() -> dict[str, dict[str, DeviceCase]]:
     return {case_id: {condition.name: _variant(load_case(path), condition) for condition in CONDITIONS} for case_id, path in CANDIDATE_CASES.items()}
 
 
-def _imbalance(result: dict[str, object], case_id: str) -> float | None:
+def _forward_balance(result: dict[str, object], case_id: str) -> tuple[float | None, dict[str, float]]:
     multi = dict(result.get("multiport_metrics", {}))
     ratios = dict(multi.get("splitting_ratio", {}))
     if case_id in {"wp08-symmetric-y-candidate", "wp08-mmi-1x2-candidate"} and {"upper", "lower"} <= set(ratios):
-        return abs(float(ratios["upper"]) - float(ratios["lower"]))
+        forward = {name: float(ratios[name]) for name in ("upper", "lower")}
+        return abs(forward["upper"] - forward["lower"]), forward
     if "directional-coupler" in case_id:
         records = [item for item in multi.get("mode_records", []) if item.get("direction") == "away_from_device" and item.get("channel") in {"bar:1", "cross:1"}]
         powers = {str(item["channel"]).split(":")[0]: float(item["amplitude"]["power"]) for item in records}
         if set(powers) == {"bar", "cross"} and sum(powers.values()) > 0:
-            return abs(powers["bar"] - powers["cross"]) / sum(powers.values())
-    return None
+            total = sum(powers.values())
+            forward = {name: powers[name] / total for name in ("bar", "cross")}
+            return abs(forward["bar"] - forward["cross"]), forward
+    return None, {}
+
+
+def _imbalance(result: dict[str, object], case_id: str) -> float | None:
+    """Compatibility wrapper for the fixed absolute imbalance gate."""
+    return _forward_balance(result, case_id)[0]
 
 
 def classify(metrics: dict[str, object], imbalance: float | None, *, configured_decay_by: float) -> str:
@@ -139,8 +184,14 @@ def classify(metrics: dict[str, object], imbalance: float | None, *, configured_
 def compare_variant(baseline: dict[str, object], variant: dict[str, object]) -> dict[str, object]:
     first, second = dict(baseline["metrics"]), dict(variant["metrics"])
     deltas = {name: abs(float(second[name]) - float(first[name])) for name in ("total_transmission", "power_balance_residual", "mode_purity")}
-    base_imbalance, variant_imbalance = baseline.get("imbalance"), variant.get("imbalance")
-    if base_imbalance is not None and variant_imbalance is not None: deltas["imbalance"] = abs(float(variant_imbalance) - float(base_imbalance))
+    base_imbalance = baseline.get("forward_modal_imbalance", baseline.get("imbalance"))
+    variant_imbalance = variant.get("forward_modal_imbalance", variant.get("imbalance"))
+    if base_imbalance is not None and variant_imbalance is not None:
+        deltas["forward_modal_imbalance"] = abs(float(variant_imbalance) - float(base_imbalance))
+    base_splits = dict(baseline.get("forward_split_ratios") or {})
+    variant_splits = dict(variant.get("forward_split_ratios") or {})
+    for name in sorted(set(base_splits) & set(variant_splits)):
+        deltas[f"forward_split_ratio.{name}"] = abs(float(variant_splits[name]) - float(base_splits[name]))
     return {"classification_unchanged": baseline["classification"] == variant["classification"], "deltas": deltas, "accepted": baseline["classification"] == variant["classification"] and all(value <= GATES["delta"] for value in deltas.values())}
 
 
@@ -164,25 +215,76 @@ def _capture(path: Path):
             sys.stdout.flush(); sys.stderr.flush(); os.dup2(out, 1); os.dup2(err, 2); os.close(out); os.close(err)
 
 
-def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) -> None:
+def _absolute_plot_series(records: list[dict[str, object]]) -> dict[str, list[float]]:
+    series = {
+        "total_transmission": [float(item.get("metrics", {}).get("total_transmission", float("nan"))) for item in records],
+        "signed_power_residual": [float(item.get("metrics", {}).get("power_balance_residual", float("nan"))) for item in records],
+        "desired_mode_purity": [float(item.get("metrics", {}).get("mode_purity", float("nan"))) for item in records],
+        "observed_decay": [float(item.get("metrics", {}).get("field_decay_ratio", float("nan"))) for item in records],
+        "configured_decay": [float(item.get("configured_decay_by", float("nan"))) for item in records],
+    }
+    if any(item.get("forward_modal_imbalance", item.get("imbalance")) is not None for item in records):
+        series["forward_modal_imbalance"] = [float(item.get("forward_modal_imbalance", item.get("imbalance", float("nan")))) for item in records]
+    split_names = sorted({name for item in records for name in dict(item.get("forward_split_ratios") or {})})
+    for name in split_names:
+        series[f"forward_split_ratio.{name}"] = [float(dict(item.get("forward_split_ratios") or {}).get(name, float("nan"))) for item in records]
+    return series
+
+
+def _delta_plot_series(records: list[dict[str, object]]) -> dict[str, list[float]]:
+    deltas = [dict(item.get("comparison", {}).get("deltas", {})) for item in records]
+    names = sorted({name for record in deltas for name in record})
+    return {f"delta.{name}": [float(record.get(name, float("nan"))) for record in deltas] for name in names}
+
+
+def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) -> list[Path]:
     names = [item["condition"] for item in records]
-    metrics = [("total_transmission", GATES["transmission"]), ("power_balance_residual", None), ("mode_purity", GATES["desired_fraction"]), ("field_decay_ratio", None)]
-    figure, axes = plt.subplots(len(metrics), 1, figsize=(9, 8), constrained_layout=True)
-    for axis, (metric, gate) in zip(axes, metrics):
-        values = [item.get("metrics", {}).get(metric, float("nan")) for item in records]
-        axis.plot(names, values, "o-", label=metric)
-        if metric == "power_balance_residual": axis.axhline(.02, color="crimson", linestyle="--", label="+0.02"); axis.axhline(-.02, color="crimson", linestyle="--", label="-0.02")
-        elif metric == "field_decay_ratio": axis.plot(names, [item.get("configured_decay_by", float("nan")) for item in records], "--", label="configured decay")
-        else: axis.axhline(gate, color="crimson", linestyle="--", label="gate")
-        axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
-    figure.savefig(output / f"sensitivity-metrics-{case_id}-{records[0]['execution_id']}.png", dpi=180); plt.close(figure)
-    deltas = [item.get("comparison", {}).get("deltas", {}) for item in records]
+    execution_id = str(records[0].get("aggregation_execution_id", records[0].get("execution_id")))
+    series = _absolute_plot_series(records)
+    groups = [
+        ("total_transmission",),
+        ("signed_power_residual",),
+        ("desired_mode_purity",),
+        ("observed_decay", "configured_decay"),
+    ]
+    if "forward_modal_imbalance" in series:
+        groups.append(("forward_modal_imbalance",))
+    split_names = tuple(name for name in series if name.startswith("forward_split_ratio."))
+    if split_names:
+        groups.append(split_names)
+    figure, axes = plt.subplots(len(groups), 1, figsize=(9, 2.2 * len(groups)), constrained_layout=True, squeeze=False)
+    for axis, group in zip(axes[:, 0], groups):
+        for name in group:
+            linestyle = "--" if name == "configured_decay" else "o-"
+            axis.plot(names, series[name], linestyle, label=name)
+        if group == ("total_transmission",):
+            axis.axhline(GATES["transmission"], color="crimson", linestyle="--", label="T <= 1.02")
+        elif group == ("signed_power_residual",):
+            axis.axhline(GATES["residual"], color="crimson", linestyle="--", label="+0.02")
+            axis.axhline(-GATES["residual"], color="crimson", linestyle="--", label="-0.02")
+        elif group == ("desired_mode_purity",):
+            axis.axhline(GATES["desired_fraction"], color="crimson", linestyle="--", label="purity >= 0.95")
+        elif group == ("forward_modal_imbalance",):
+            axis.axhline(GATES["imbalance"], color="crimson", linestyle="--", label="imbalance <= 0.02")
+        axis.tick_params(axis="x", rotation=35)
+        axis.legend()
+        axis.grid(alpha=.25)
+    absolute_path = output / f"sensitivity-metrics-{case_id}-{execution_id}.png"
+    figure.savefig(absolute_path, dpi=180)
+    plt.close(figure)
+
     figure, axis = plt.subplots(figsize=(9, 4.5), constrained_layout=True)
-    for metric in ("total_transmission", "power_balance_residual", "mode_purity", "imbalance"):
-        values = [record.get(metric, float("nan")) for record in deltas]
-        if any(math.isfinite(float(value)) for value in values): axis.plot(names, values, "o-", label=f"delta {metric}")
-    axis.axhline(GATES["delta"], color="crimson", linestyle="--", label="0.02 delta gate"); axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
-    figure.savefig(output / f"sensitivity-deltas-{case_id}-{records[0]['execution_id']}.png", dpi=180); plt.close(figure)
+    for name, values in _delta_plot_series(records).items():
+        if any(math.isfinite(value) for value in values):
+            axis.plot(names, values, "o-", label=name)
+    axis.axhline(GATES["delta"], color="crimson", linestyle="--", label="0.02 delta gate")
+    axis.tick_params(axis="x", rotation=35)
+    axis.legend()
+    axis.grid(alpha=.25)
+    delta_path = output / f"sensitivity-deltas-{case_id}-{execution_id}.png"
+    figure.savefig(delta_path, dpi=180)
+    plt.close(figure)
+    return [absolute_path, delta_path]
 
 
 def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
@@ -190,47 +292,218 @@ def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, s
     return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _validate_bundle(root: Path, case: DeviceCase, resolution: int, versions: dict[str, str], *, strict_execution: bool) -> dict[str, object]:
+def _validate_bundle(
+    root: Path,
+    case: DeviceCase,
+    resolution: int,
+    versions: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """Apply the one strict trust boundary used by reuse and prior lineage."""
+    root = Path(root)
     input_path, result_path, manifest_path = root / "input.json", root / "result.json", root / "manifest.json"
-    if not (input_path.is_file() and result_path.is_file() and manifest_path.is_file()): raise ValueError(f"missing immutable bundle files: {root}")
-    if json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record(): raise ValueError(f"input mismatch: {root}")
-    result, manifest = json.loads(result_path.read_text(encoding="utf-8")), json.loads(manifest_path.read_text(encoding="utf-8"))
-    if result.get("case_id") != case.case_id or int(result.get("resolution", -1)) != resolution: raise ValueError(f"case/resolution mismatch: {root}")
-    if manifest.get("fingerprint") != _bundle_fingerprint(case, resolution, versions): raise ValueError(f"fingerprint/solver identity mismatch: {root}")
-    files = manifest.get("files"); names = {item.get("path") for item in files or [] if isinstance(item, dict)}
-    if not REQUIRED_BUNDLE_FILES.issubset(names): raise ValueError(f"manifest lacks required entries: {root}")
+    if not all(path.is_file() for path in (input_path, result_path, manifest_path)):
+        raise BundleValidationError("bundle_files", f"missing immutable bundle files: {root}")
+    try:
+        input_record = json.loads(input_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise BundleValidationError("canonical_input", f"unreadable canonical input: {input_path}") from error
+    exact_case = _case_at_resolution(case, resolution)
+    if input_record != exact_case.canonical_record():
+        raise BundleValidationError("canonical_input", f"input mismatch: {root}")
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise BundleValidationError("bundle_files", f"unreadable result or manifest: {root}") from error
+
+    result_versions = result.get("solver_versions")
+    expected_versions = dict(versions) if versions is not None else dict(result_versions or {})
+    if (
+        result.get("case_id") != exact_case.case_id
+        or int(result.get("resolution", -1)) != resolution
+        or not isinstance(result_versions, dict)
+        or dict(result_versions) != expected_versions
+    ):
+        raise BundleValidationError("result_identity", f"case/resolution/solver identity mismatch: {root}")
+    expected_fingerprint = _bundle_fingerprint(exact_case, resolution, expected_versions)
+    if manifest.get("fingerprint") != expected_fingerprint or root.name != expected_fingerprint:
+        raise BundleValidationError("fingerprint", f"recomputed fingerprint mismatch: {root}")
+
+    files = manifest.get("files")
+    if not isinstance(files, list) or not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in files):
+        raise BundleValidationError("manifest_entries", f"manifest files are malformed: {root}")
+    names = [str(item["path"]) for item in files]
+    if len(names) != len(set(names)) or not REQUIRED_BUNDLE_FILES.issubset(names):
+        raise BundleValidationError("manifest_entries", f"manifest lacks unique required entries: {root}")
+    for log_name in ("solver.log", "run-metadata.log"):
+        if not (root / log_name).is_file():
+            raise BundleValidationError("producer_logs", f"producer log is missing: {root / log_name}")
     for item in files:
-        artifact = root / item["path"]
-        if not artifact.is_file() or artifact.stat().st_size != item.get("bytes") or hashlib.sha256(artifact.read_bytes()).hexdigest() != item.get("sha256"): raise ValueError(f"manifest hash mismatch: {artifact}")
-    execution = dict(result.get("execution") or {}); manifest_execution = dict(manifest.get("execution") or {}); execution_id = execution.get("execution_id")
-    metadata = dict(line.split("=", 1) for line in (root / "run-metadata.log").read_text(encoding="utf-8").splitlines() if "=" in line)
-    if strict_execution:
-        if not execution_id or manifest_execution.get("execution_id") != execution_id or metadata.get("execution_id") != execution_id: raise ValueError(f"execution provenance mismatch: {root}")
-        history = root.parents[1] / "execution-history" / f"{execution_id}.json"
-        if not history.is_file() or json.loads(history.read_text(encoding="utf-8")).get("execution_id") != execution_id: raise ValueError(f"missing immutable history: {root}")
-    return {"path": str(root), "fingerprint": root.name, "result": result, "execution_schema_available": bool(execution_id), "strict_execution_validated": strict_execution}
+        name = str(item["path"])
+        artifact = root / name
+        if artifact.parent != root or not artifact.is_file():
+            dimension = "producer_logs" if name in {"solver.log", "run-metadata.log"} else "manifest_entries"
+            raise BundleValidationError(dimension, f"manifest artifact is missing or unsafe: {artifact}")
+        if artifact.stat().st_size != item.get("bytes"):
+            raise BundleValidationError("manifest_size", f"manifest size mismatch: {artifact}")
+        if hashlib.sha256(artifact.read_bytes()).hexdigest() != item.get("sha256"):
+            raise BundleValidationError("manifest_hash", f"manifest hash mismatch: {artifact}")
+
+    result_execution = dict(result.get("execution") or {})
+    manifest_execution = dict(manifest.get("execution") or {})
+    execution_id = result_execution.get("execution_id")
+    metadata = dict(
+        line.split("=", 1)
+        for line in (root / "run-metadata.log").read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+    if (
+        not execution_id
+        or result_execution != manifest_execution
+        or manifest_execution.get("execution_id") != execution_id
+        or metadata.get("execution_id") != execution_id
+        or metadata.get("case_id") != exact_case.case_id
+        or metadata.get("resolution") != str(resolution)
+        or metadata.get("fingerprint") != expected_fingerprint
+    ):
+        raise BundleValidationError("producer_provenance", f"producer provenance mismatch: {root}")
+
+    history_path = root.parents[1] / "execution-history" / f"{execution_id}.json"
+    declared_history = result_execution.get("execution_history_path")
+    if declared_history is not None and Path(str(declared_history)).resolve() != history_path.resolve():
+        raise BundleValidationError("execution_history", f"producer history path mismatch: {root}")
+    if not history_path.is_file():
+        raise BundleValidationError("execution_history", f"missing immutable history: {history_path}")
+    try:
+        history_execution = json.loads(history_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise BundleValidationError("execution_history", f"unreadable immutable history: {history_path}") from error
+    execution_without_path = {key: value for key, value in result_execution.items() if key != "execution_history_path"}
+    if history_execution not in (result_execution, execution_without_path):
+        raise BundleValidationError("execution_history", f"immutable history does not match producer metadata: {history_path}")
+    return {
+        "path": str(root),
+        "fingerprint": expected_fingerprint,
+        "result": result,
+        "producer_execution_id": str(execution_id),
+        "producer_execution_history": str(history_path),
+        "producer_solver_log": str(root / "solver.log"),
+        "producer_run_metadata_log": str(root / "run-metadata.log"),
+        "strict_execution_validated": True,
+    }
 
 
-def _existing_payload(output: Path, case: DeviceCase) -> tuple[Path, dict[str, object]] | None:
-    """Reuse only a fully hash/provenance-validated exact producer bundle."""
-    expected = output / case.case_id / _bundle_fingerprint(case, 18, solver_versions())
+def _existing_payload(
+    output: Path,
+    case: DeviceCase,
+    versions: dict[str, str] | None = None,
+) -> tuple[Path, dict[str, object]] | None:
+    """Reuse only the fully validated bundle at the exact expected fingerprint."""
+    expected_versions = dict(versions) if versions is not None else solver_versions()
+    expected = output / case.case_id / _bundle_fingerprint(case, 18, expected_versions)
     if expected.exists():
         try:
-            validated = _validate_bundle(expected, case, 18, solver_versions(), strict_execution=True)
-        except ValueError as error:
-            raise ValueError(f"corrupt expected same-fingerprint evidence must not be solved, published, or consumed: {expected}: {error}") from error
-        return expected, dict(validated["result"])
-    for result_path in sorted((output / case.case_id).glob("*/result.json")):
-        root = result_path.parent
-        input_path = root / "input.json"
-        if input_path.is_file() and json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record():
-            continue
-        try:
-            validated = _validate_bundle(root, case, 18, solver_versions(), strict_execution=True)
-        except ValueError as error:
-            raise ValueError(f"corrupt same-variant evidence must not be consumed or overwritten: {root}: {error}") from error
-        return root, dict(validated["result"])
+            validated = _validate_bundle(expected, case, 18, expected_versions)
+        except BundleValidationError as error:
+            raise CorruptExpectedBundleError(
+                f"corrupt expected same-fingerprint evidence must not be solved, published, reloaded, or consumed: {expected}: {error}"
+            ) from error
+        return expected, validated
     return None
+
+
+def _read_result_payload(destination: Path) -> dict[str, object]:
+    return json.loads((destination / "result.json").read_text(encoding="utf-8"))
+
+
+def _record_header(case: DeviceCase, condition: str, execution_id: str) -> dict[str, object]:
+    return {
+        "condition": condition,
+        "aggregation_execution_id": execution_id,
+        "input_case_id": case.case_id,
+        "resolution": 18,
+        "configured_decay_by": case.solver.decay_by,
+        "pml_um": case.boundaries.pml_um,
+        "padding_um": case.boundaries.padding_um,
+        "ports": [port.model_dump(mode="json") for port in case.ports],
+    }
+
+
+def _run_record(
+    *,
+    output: Path,
+    case_id: str,
+    case: DeviceCase,
+    condition: str,
+    execution: dict[str, object],
+    versions: dict[str, str],
+) -> dict[str, object]:
+    """Solve or strictly reuse one record while preserving producer identity."""
+    aggregation_id = str(execution["execution_id"])
+    item = _record_header(case, condition, aggregation_id)
+    log = output / "captured-solver-output" / aggregation_id / f"{case_id}-{condition}.log"
+    reusable = _existing_payload(output, case, versions)
+    if reusable is None:
+        with _capture(log):
+            result = solve_device(case, 18)
+        destination = publish_result(
+            case=case,
+            result=result,
+            output_root=output,
+            solver_versions=versions,
+            solver_output_log=log.read_text(encoding="utf-8"),
+            execution_metadata=execution,
+        )
+        validated = _validate_bundle(destination, case, 18, versions)
+        payload = _read_result_payload(destination)
+    else:
+        destination, validated = reusable
+        payload = dict(validated["result"])
+    metrics = dict(payload["metrics"])
+    imbalance, split_ratios = _forward_balance(payload, case_id)
+    item.update(
+        result_path=str(destination),
+        fingerprint=destination.name,
+        producer_execution_id=validated["producer_execution_id"],
+        producer_solver_log=validated["producer_solver_log"],
+        producer_run_metadata_log=validated["producer_run_metadata_log"],
+        producer_execution_history=validated["producer_execution_history"],
+        runtime_seconds=payload["runtime_seconds"],
+        metrics=metrics,
+        forward_modal_imbalance=imbalance,
+        forward_split_ratios=split_ratios,
+        imbalance=imbalance,
+        classification=classify(metrics, imbalance, configured_decay_by=case.solver.decay_by),
+        deduplicated_existing_bundle=reusable is not None,
+    )
+    return item
+
+
+def _is_partial_execution(*, case_selected: bool, condition_selected: bool) -> bool:
+    return case_selected or condition_selected
+
+
+def _candidate_classification(
+    records: list[dict[str, object]],
+    *,
+    comparisons: dict[str, dict[str, object]],
+    lineage: dict[str, object],
+    partial: bool,
+) -> str:
+    if partial:
+        return "partial_execution_not_a_sensitivity_conclusion"
+    if any(item["classification"] == "failed" for item in records):
+        return "unevaluated_due_to_failures"
+    baseline = next((item for item in records if item["condition"] == "baseline"), None)
+    stable = len(comparisons) == 7 and all(bool(item["accepted"]) for item in comparisons.values())
+    classification = "sensitivity-stable rejection" if stable and baseline and baseline["classification"] == "rejected" else "sensitivity-unstable rejection"
+    if classification == "sensitivity-stable rejection" and not lineage["drift_accepted"]:
+        return "convergence-failing rejection"
+    return classification
+
+
+def _campaign_exit_code(candidates: list[dict[str, object]]) -> int:
+    return 1 if any(record["classification"] == "failed" for candidate in candidates for record in candidate["records"]) else 0
 
 
 def _geometry_audit(output: Path, execution_id: str, case: DeviceCase, condition: str) -> dict[str, object]:
@@ -248,24 +521,67 @@ def _geometry_audit(output: Path, execution_id: str, case: DeviceCase, condition
 
 
 def _prior_lineage(case_id: str, case: DeviceCase) -> dict[str, object]:
-    root = Path(PRIOR_ROOTS[case_id]); records = []
+    root = Path(PRIOR_ROOTS[case_id])
+    records = []
     for resolution in (10, 14, 18):
         candidates = sorted((root / case_id).glob("*/result.json")) if root.exists() else []
-        match = None
+        exact_case = _case_at_resolution(case, resolution)
+        exact_candidates: list[Path] = []
         for result_path in candidates:
-            payload = json.loads(result_path.read_text(encoding="utf-8"))
             input_path = result_path.parent / "input.json"
-            if not input_path.is_file() or int(payload.get("resolution", -1)) != resolution: continue
-            old = json.loads(input_path.read_text(encoding="utf-8")); expected = case.canonical_record(); old["solver"]["resolution"] = resolution; expected["solver"]["resolution"] = resolution
-            if old == expected: match = result_path.parent; break
-        if match is None: records.append({"resolution": resolution, "status": "missing_exact_lineage"}); continue
-        try:
-            result = json.loads((match / "result.json").read_text(encoding="utf-8")); manifest = json.loads((match / "manifest.json").read_text(encoding="utf-8"))
-            records.append({"resolution": resolution, "status": "legacy_available", "path": str(match), "fingerprint": manifest.get("fingerprint", match.name), "total_transmission": result.get("metrics", {}).get("total_transmission"), "missing_dimensions": ["execution_history" if not result.get("execution") else None]})
-        except Exception as error: records.append({"resolution": resolution, "status": "invalid", "error": repr(error)})
+            if not input_path.is_file():
+                continue
+            try:
+                if json.loads(input_path.read_text(encoding="utf-8")) == exact_case.canonical_record():
+                    exact_candidates.append(result_path.parent)
+            except (OSError, json.JSONDecodeError):
+                continue
+        if not exact_candidates:
+            records.append({"resolution": resolution, "status": "missing_exact_lineage", "missing_dimensions": ["canonical_input"]})
+            continue
+        failures: list[tuple[Path, BundleValidationError]] = []
+        for candidate in exact_candidates:
+            try:
+                validated = _validate_bundle(candidate, case, resolution)
+            except BundleValidationError as error:
+                failures.append((candidate, error))
+                continue
+            result = dict(validated["result"])
+            records.append(
+                {
+                    "resolution": resolution,
+                    "status": "validated_exact_lineage",
+                    "path": str(candidate),
+                    "fingerprint": validated["fingerprint"],
+                    "total_transmission": result.get("metrics", {}).get("total_transmission"),
+                    "producer_execution_id": validated["producer_execution_id"],
+                    "producer_execution_history": validated["producer_execution_history"],
+                    "producer_solver_log": validated["producer_solver_log"],
+                    "producer_run_metadata_log": validated["producer_run_metadata_log"],
+                    "missing_dimensions": [],
+                }
+            )
+            break
+        else:
+            missing_dimensions = sorted({error.dimension for _, error in failures})
+            records.append(
+                {
+                    "resolution": resolution,
+                    "status": "unverified_exact_lineage",
+                    "path": str(failures[0][0]),
+                    "fingerprint": failures[0][0].name,
+                    "missing_dimensions": missing_dimensions,
+                    "errors": [str(error) for _, error in failures],
+                }
+            )
     values = {item["resolution"]: item.get("total_transmission") for item in records if item.get("total_transmission") is not None}
     drift = abs(float(values[18]) - float(values[14])) if 14 in values and 18 in values else None
-    return {"source_root": str(root), "records": records, "r14_to_r18_drift": drift, "drift_accepted": drift is not None and drift <= 0.02 and all(item.get("status") == "legacy_available" for item in records)}
+    return {
+        "source_root": str(root),
+        "records": records,
+        "r14_to_r18_drift": drift,
+        "drift_accepted": drift is not None and drift <= 0.02 and all(item.get("status") == "validated_exact_lineage" for item in records),
+    }
 
 
 def _campaign_manifest(output: Path, execution_id: str) -> Path:
@@ -273,17 +589,91 @@ def _campaign_manifest(output: Path, execution_id: str) -> Path:
     path = output / f"campaign-manifest-{execution_id}.json"; path.write_text(json.dumps({"execution_id": execution_id, "files": files}, indent=2, sort_keys=True) + "\n", encoding="utf-8"); return path
 
 
-def _comparison_evidence(output: Path, execution_id: str) -> tuple[Path, Path]:
-    mounted = Path("/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss")
-    command = ["find", str(mounted), "-type", "f", "-name", "baseline_parameters.json"]
-    completed = subprocess.run(command, check=False, text=True, capture_output=True)
-    rendered = " ".join(shlex.quote(token) for token in command)
+def _comparison_evidence(
+    output: Path,
+    execution_id: str,
+    *,
+    mounted: Path = Path("/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss"),
+    project_root: Path = PROJECT_ROOT,
+) -> tuple[Path, Path]:
+    expected_mounted = [mounted / relative for relative in WINDOWS_COMPARISON_FILES]
+    search_roots = sorted({str(path.parent) for path in expected_mounted})
+    find_command = [
+        "find", *search_roots, "-maxdepth", "1", "-type", "f", "(",
+        "-name", "run_*.py", "-o", "-name", "baseline_parameters.json", "-o",
+        "-name", "*_results.json", "-o", "-iname", "*manifest*", ")", "-print",
+    ]
+    find_run = subprocess.run(find_command, check=False, text=True, capture_output=True)
+    found = sorted(Path(line) for line in find_run.stdout.splitlines() if line.strip())
+    missing = [str(path) for path in expected_mounted if path not in found]
+    if find_run.returncode != 0 or missing:
+        raise RuntimeError(f"comparison find failed or omitted required evidence: exit={find_run.returncode}, missing={missing}, stderr={find_run.stderr!r}")
+    local = [project_root / relative for relative in LOCAL_COMPARISON_FILES]
+    missing_local = [str(path) for path in local if not path.is_file()]
+    if missing_local:
+        raise RuntimeError(f"local comparison evidence is missing: {missing_local}")
+    selected = sorted(set(found + local))
+    sha_command = ["sha256sum", *(str(path) for path in selected)]
+    sha_run = subprocess.run(sha_command, check=False, text=True, capture_output=True)
+    if sha_run.returncode != 0:
+        raise RuntimeError(f"comparison sha256sum failed: exit={sha_run.returncode}, stderr={sha_run.stderr!r}")
+
+    commands = [
+        {"tool": "find", "command": shlex.join(find_command), "stdout": find_run.stdout, "stderr": find_run.stderr, "exit_code": find_run.returncode},
+        {"tool": "sha256sum", "command": shlex.join(sha_command), "stdout": sha_run.stdout, "stderr": sha_run.stderr, "exit_code": sha_run.returncode},
+    ]
     transcript = output / f"comparison-audit-{execution_id}.txt"
-    transcript.write_text(f"execution_id={execution_id}\ncommand={rendered}\nexit_status={completed.returncode}\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}\n", encoding="utf-8")
-    selected = [PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json", PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md"]
-    for source in completed.stdout.splitlines(): selected.append(Path(source))
+    transcript_lines = [f"execution_id={execution_id}"]
+    for record in commands:
+        transcript_lines.extend(
+            (
+                f"tool={record['tool']}",
+                f"command={record['command']}",
+                f"exit_code={record['exit_code']}",
+                "stdout:",
+                str(record["stdout"]).rstrip("\n"),
+                "stderr:",
+                str(record["stderr"]).rstrip("\n"),
+            )
+        )
+    transcript.write_text("\n".join(transcript_lines) + "\n", encoding="utf-8")
+
+    def role(path: Path) -> str:
+        if path.name.startswith("run_"):
+            return "mounted_source"
+        if path.name == "baseline_parameters.json":
+            return "mounted_baseline"
+        if path.name.endswith("_results.json"):
+            return "mounted_result"
+        if "manifest" in path.name.lower():
+            return "mounted_manifest"
+        return "wp05_source"
+
     comparison = output / f"comparison-inputs-{execution_id}.json"
-    comparison.write_text(json.dumps({"execution_id": execution_id, "mounted_windows_root": str(mounted), "command": rendered, "exit_status": completed.returncode, "files": [{"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in selected if path.is_file()], "equivalence_matrix": {"numerical_difference": "null/not_applicable"}}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    comparison.write_text(
+        json.dumps(
+            {
+                "execution_id": execution_id,
+                "mounted_windows_root": str(mounted),
+                "commands": commands,
+                "files": [
+                    {
+                        "path": str(path),
+                        "role": role(path),
+                        "bytes": path.stat().st_size,
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    }
+                    for path in selected
+                ],
+                "mounted_manifest_files_found": [str(path) for path in found if "manifest" in path.name.lower()],
+                "equivalence_matrix": {"numerical_difference": "null/not_applicable"},
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return comparison, transcript
 
 
@@ -296,8 +686,11 @@ def main() -> int:
     execution, versions, variants = _execution(output), solver_versions(), build_campaign_cases()
     if arguments.case:
         variants = {arguments.case: variants[arguments.case]}
-    (output / f"variant-inputs-{execution['execution_id']}.json").write_text(json.dumps({case_id: {name: value.canonical_record() for name, value in rows.items()} for case_id, rows in variants.items()}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    comparison_path, transcript = _comparison_evidence(output, str(execution["execution_id"]))
+    execution_id = str(execution["execution_id"])
+    partial = _is_partial_execution(case_selected=bool(arguments.case), condition_selected=bool(arguments.condition))
+    variant_path = output / f"variant-inputs-{execution_id}.json"
+    variant_path.write_text(json.dumps({case_id: {name: value.canonical_record() for name, value in rows.items()} for case_id, rows in variants.items()}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    comparison_path, transcript = _comparison_evidence(output, execution_id)
     candidates = []
     for case_id, rows in variants.items():
         records = []
@@ -305,42 +698,64 @@ def main() -> int:
         for condition in CONDITIONS:
             if arguments.condition and condition.name != arguments.condition:
                 continue
-            case = rows[condition.name]; log = output / "captured-solver-output" / str(execution["execution_id"]) / f"{case_id}-{condition.name}.log"
-            item: dict[str, object] = {"condition": condition.name, "execution_id": execution["execution_id"], "input_case_id": case.case_id, "resolution": 18, "configured_decay_by": case.solver.decay_by, "pml_um": case.boundaries.pml_um, "padding_um": case.boundaries.padding_um, "ports": [port.model_dump(mode="json") for port in case.ports]}
+            case = rows[condition.name]
+            log = output / "captured-solver-output" / execution_id / f"{case_id}-{condition.name}.log"
             try:
-                reusable = _existing_payload(output, case)
-                if reusable is None:
-                    with _capture(log): result = solve_device(case, 18)
-                    destination = publish_result(case=case, result=result, output_root=output, solver_versions=versions, solver_output_log=log.read_text(encoding="utf-8"), execution_metadata=execution)
-                    payload = json.loads((destination / "result.json").read_text(encoding="utf-8"))
-                else:
-                    destination, payload = reusable
-                metrics = dict(payload["metrics"]); imbalance = _imbalance(payload, case_id)
-                producer = dict(payload.get("execution") or {})
-                item.update(result_path=str(destination), fingerprint=destination.name, producer_execution_id=producer.get("execution_id"), producer_solver_log=str(destination / "solver.log"), producer_execution_history=str(destination.parents[1] / "execution-history" / f"{producer.get('execution_id')}.json"), runtime_seconds=payload["runtime_seconds"], metrics=metrics, imbalance=imbalance, classification=classify(metrics, imbalance, configured_decay_by=case.solver.decay_by), deduplicated_existing_bundle=reusable is not None)
+                item = _run_record(
+                    output=output,
+                    case_id=case_id,
+                    case=case,
+                    condition=condition.name,
+                    execution=execution,
+                    versions=versions,
+                )
+            except CorruptExpectedBundleError:
+                raise
             except Exception as error:
+                item = _record_header(case, condition.name, execution_id)
                 item.update(classification="failed", error=repr(error), captured_solver_log=str(log))
             records.append(item)
-            geometry_audits.append(_geometry_audit(output, str(execution["execution_id"]), case, condition.name))
-        partial = bool(arguments.condition)
+            geometry_audits.append(_geometry_audit(output, execution_id, case, condition.name))
         baseline = next((item for item in records if item["condition"] == "baseline"), None)
         comparisons = {} if partial or baseline is None else {item["condition"]: compare_variant(baseline, item) for item in records if item["condition"] != "baseline" and item["classification"] != "failed" and baseline["classification"] != "failed"}
-        for item in records[1:]: item["comparison"] = comparisons.get(item["condition"], {})
-        stable = len(comparisons) == 7 and all(item["accepted"] for item in comparisons.values())
+        for item in records:
+            if item["condition"] != "baseline":
+                item["comparison"] = comparisons.get(item["condition"], {})
         lineage = _prior_lineage(case_id, rows["baseline"])
-        candidate_classification = "partial_execution_not_a_sensitivity_conclusion" if partial else ("unevaluated_due_to_failures" if any(item["classification"] == "failed" for item in records) else ("sensitivity-stable rejection" if stable and baseline and baseline["classification"] == "rejected" else "sensitivity-unstable rejection"))
-        if candidate_classification == "sensitivity-stable rejection" and not lineage["drift_accepted"]: candidate_classification = "convergence-failing rejection"
+        candidate_classification = _candidate_classification(records, comparisons=comparisons, lineage=lineage, partial=partial)
         candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "geometry_audits": geometry_audits, "prior_convergence_lineage": lineage})
         _write_plot(output, case_id, records)
-    summary = {"schema_version": 1, "execution": execution, "comparison_input_path": str(comparison_path), "comparison_transcript_path": str(transcript), "output_root": str(output), "solver_versions": versions, "fixed_gates": GATES, "candidates": candidates, "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim."}
-    summary_path = output / f"campaign-summary-{execution['execution_id']}.json"; summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    with (output / f"campaign-summary-{execution['execution_id']}.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["case_id", "condition", "classification", "total_transmission", "power_balance_residual", "mode_purity", "imbalance", "result_path"]); writer.writeheader()
+    manifest_path = output / f"campaign-manifest-{execution_id}.json"
+    summary = {
+        "schema_version": 1,
+        "execution": execution,
+        "execution_scope": {
+            "case": arguments.case,
+            "condition": arguments.condition,
+            "partial": partial,
+            "semantic_status": "partial_execution_not_a_sensitivity_conclusion" if partial else "complete_5x8_campaign",
+        },
+        "variant_input_path": str(variant_path),
+        "comparison_input_path": str(comparison_path),
+        "comparison_transcript_path": str(transcript),
+        "campaign_manifest_path": str(manifest_path),
+        "output_root": str(output),
+        "solver_versions": versions,
+        "fixed_gates": GATES,
+        "candidates": candidates,
+        "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim.",
+    }
+    summary_path = output / f"campaign-summary-{execution_id}.json"
+    summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    csv_path = output / f"campaign-summary-{execution_id}.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["case_id", "condition", "classification", "total_transmission", "power_balance_residual", "mode_purity", "forward_modal_imbalance", "forward_split_ratios", "result_path"]); writer.writeheader()
         for candidate in candidates:
             for item in candidate["records"]:
-                metrics = item.get("metrics", {}); writer.writerow({"case_id": candidate["case_id"], "condition": item["condition"], "classification": item["classification"], "total_transmission": metrics.get("total_transmission"), "power_balance_residual": metrics.get("power_balance_residual"), "mode_purity": metrics.get("mode_purity"), "imbalance": item.get("imbalance"), "result_path": item.get("result_path")})
-    _campaign_manifest(output, str(execution["execution_id"]))
-    return 1 if any(record["classification"] == "failed" for candidate in candidates for record in candidate["records"]) else 0
+                metrics = item.get("metrics", {})
+                writer.writerow({"case_id": candidate["case_id"], "condition": item["condition"], "classification": item["classification"], "total_transmission": metrics.get("total_transmission"), "power_balance_residual": metrics.get("power_balance_residual"), "mode_purity": metrics.get("mode_purity"), "forward_modal_imbalance": item.get("forward_modal_imbalance"), "forward_split_ratios": json.dumps(item.get("forward_split_ratios", {}), sort_keys=True), "result_path": item.get("result_path")})
+    _campaign_manifest(output, execution_id)
+    return _campaign_exit_code(candidates)
 
 
 if __name__ == "__main__": raise SystemExit(main())

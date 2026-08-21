@@ -186,3 +186,90 @@ tests/maxwell_device/test_wp08_power_accounting.py tests/maxwell_device/test_art
 returned `16 passed in 1.68s`. `rg -n '^def test_'
 tests/maxwell_device/test_wp08_sensitivity_campaign.py` reports five actual
 campaign test definitions; this count is recorded without overstating coverage.
+
+## Fix round 4 — authoritative current evidence (supersedes every earlier current/failure table)
+
+**SUPERSEDED:** every failure table, five-row status table, “current” root, and
+“current” ID above is historical only.  The authoritative fix4 root is
+`/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4`.
+No prior root was overwritten.  The literal campaign command was:
+
+`PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08-fix4-mpl .environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4`
+
+It exited 0 and printed `Elapsed run time = 285.8993 s`.  Execution ID
+`b480b110cfc76712f142` agrees internally and in all final filenames:
+`variant-inputs-b480b110cfc76712f142.json`,
+`campaign-summary-b480b110cfc76712f142.json` and adjacent CSV,
+`comparison-inputs-b480b110cfc76712f142.json`,
+`comparison-audit-b480b110cfc76712f142.txt`, and
+`campaign-manifest-b480b110cfc76712f142.json`.
+
+### Corrected current five-row table
+
+All 40 records are numerical R18 rejections; none failed.  `R` means rejected
+by the unchanged fixed gates.
+
+| case | base | PML- | PML+ | pad- | pad+ | decay 1e-4 | ports toward | ports away | authoritative conclusion |
+|---|---|---|---|---|---|---|---|---|---|
+| straight | R | R | R | R | R | R | R | R | sensitivity-unstable rejection; exact prior lineage absent |
+| circular bend | R | R | R | R | R | R | R | R | sensitivity-unstable rejection; exact legacy records are unverified |
+| conventional-v2 coupler | R | R | R | R | R | R | R | R | convergence-failing rejection; R14→R18 drift 0.0275178493 |
+| symmetric Y | R | R | R | R | R | R | R | R | sensitivity-unstable rejection |
+| 1x2 MMI | R | R | R | R | R | R | R | R | sensitivity-stable rejection |
+
+Reuse and prior convergence now enter the same strict validator.  It requires
+the exact canonical input modulo only the requested declared resolution and
+recorded historical solver provenance, recomputes the fingerprint, verifies
+the fingerprint directory name, result identity, unique required manifest
+entries and every byte count/hash, equal producer execution metadata in
+result/manifest/run metadata, matching immutable execution history, and both
+producer logs.  Missing history/provenance is
+`unverified_exact_lineage`, never drift-accepted; missing-dimension arrays
+contain only actual dimension names.  Consequently circular R10/R14/R18 are
+unverified rather than accepted legacy evidence.  Coupler/Y/MMI have three
+strict-valid lineage bundles; straight has no exact canonical prior match.
+
+An expected same-fingerprint corrupt destination raises before solve,
+publication, or result reload.  Deduplicated records carry separate
+`aggregation_execution_id` and original `producer_execution_id`, producer
+history, solver log, and run-metadata log paths.  Scoped `--case` or
+`--condition` runs are partial non-conclusions; any failed family is
+`unevaluated_due_to_failures` and makes campaign exit nonzero.
+
+Each applicable absolute plot contains total transmission, signed residual
+with ±0.02 lines, desired-mode purity, observed/configured decay, forward
+modal imbalance, and named forward split ratios.  Delta plots contain
+transmission, residual, purity, imbalance, and every named split delta.  Ten
+final metric/delta plots and all 40 geometry plots use the final execution ID;
+the final campaign manifest covers 416 files with checked byte counts and
+SHA-256 values.
+
+The final comparison JSON hashes 14 actually inspected inputs: both WP-05
+sources plus mounted run_1b.py/run_1c.py/run_1d.py/run_2a.py, four baseline
+records, and four result records.  Its literal shell-safe `find` and
+`sha256sum` commands were both executed; command, stdout, stderr, and exit code
+are captured in both machine JSON and transcript.  The mounted target
+directories contained no manifest-named file, recorded explicitly as an empty
+manifest-search result rather than an invented hash.  The source hashes remain
+`1449dd4867fa96ddb7372989c6dea010b7fc63f29d8da9e7053a67036935ec1f`,
+`b9d4d272dec1739a4ff621ac2375ac9402cd5fd70b0837b83b1b2b87b8088bff`,
+`34b7778fabaaad6ee025dddcd0e1133c45b73c71b5c0b568cd533eca70879ac2`,
+and `f02adcf2a53aa60b146ad9309dd6a1c32664e36adb850a344ae2f08ac0e159e6`;
+the final comparison JSON and captured `sha256sum` stdout back each claim.
+These remain non-equivalent modal/coupled-mode comparisons with numerical
+difference `null/not_applicable`.
+
+Literal focused verification command:
+
+`PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python -m pytest -q -p no:cacheprovider tests/maxwell_device/test_wp08_sensitivity_campaign.py tests/maxwell_device/test_wp08_power_accounting.py tests/maxwell_device/test_artifacts.py`
+
+Literal output: `....................................... [100%]` followed by
+`39 passed in 7.32s`.  `rg -n '^def test_'
+tests/maxwell_device/test_wp08_sensitivity_campaign.py` reports 15 actual test
+definitions, expanding to 28 Task 4 pytest cases through parameterization.
+They exercise configured 1e-4 decay, exact 5x8 construction, failed-family
+exit semantics, all strict corruption dimensions, terminal corrupt
+destinations, producer/dedup identity, partial semantics, full plot metrics,
+strict lineage accept/reject, campaign-manifest coverage, and executable
+comparison transcripts/hashes.  No gate or classification threshold changed,
+and no candidate is qualified.
