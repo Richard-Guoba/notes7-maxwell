@@ -108,6 +108,55 @@ The prescribed focused selection was rerun after the reviewer fixes:
 No repository-wide pytest invocation or numerical simulation was run for this
 fix round.
 
+## Reviewer-fix addendum (round 3/5, tests only)
+
+### RED → GREEN evidence
+
+The prior residual fixture was non-isolating: changing only the reported
+residual forced a negative passive-left flux, so rejection could not be
+attributed solely to the residual gate. The replacement constructs consistent
+raw fluxes, transmission, and total outgoing power, and asserts exactly the
+residual exclusion reason.
+
+The initial independent identity matrix was RED because its test helper built
+the canonical candidate at its parent R18 resolution rather than scheduled
+R10:
+
+```text
+8 failed, 1 passed in 31.19s
+```
+
+The helper was corrected to create the valid R10 scheduled baseline. The
+corrected residual test plus eight independent identity/missing-field cases
+then passed:
+
+```text
+9 passed in 35.87s
+```
+
+### Tests strengthened
+
+- The residual threshold mutation now keeps all four raw port fluxes
+  nonnegative and internally consistent; every other gate passes.
+- The former combined scheduled-identity mutation is now eight parametrized,
+  independent cases. Each begins with a valid canonical R10 runner record and
+  separately rejects changed factors/canonical input, resolution, source
+  identity, geometry audit, fingerprint, and each required missing source,
+  geometry, or fingerprint field.
+- This round changed tests and the required report only; no production files
+  or solver behavior changed.
+
+### Focused verification
+
+The prescribed focused selection was rerun:
+
+```text
+129 passed in 587.82s (0:09:47)
+```
+
+No repository-wide pytest invocation or numerical simulation was run for this
+tests-only round.
+
 ## Reviewer-fix addendum (round 2/5)
 
 ### RED → GREEN evidence

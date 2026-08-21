@@ -211,7 +211,6 @@ def test_screening_stops_after_round1_without_a_valid_broad_bracket() -> None:
 @pytest.mark.parametrize(
     "mutation",
     [
-        ("power_balance_residual", 0.0200001),
         ("right_purity", 0.949999),
         ("aggregate_purity", 0.949999),
         ("imbalance", 0.0200001),
@@ -228,11 +227,7 @@ def test_audit_excludes_every_invalid_right_or_physical_gate(mutation) -> None:
     record = _record(bar=0.50, cross=0.49)
     kind, value = mutation
     metrics = record["metrics"]
-    if kind == "power_balance_residual":
-        metrics["power_balance_residual"] = value
-        metrics["physical_port_fluxes"]["passive_left"] = 1.0 - value - 0.50 - 0.49
-        metrics["total_outgoing_power"] = 1.0 - value
-    elif kind == "right_purity":
+    if kind == "right_purity":
         metrics["output_mode_purities"]["bar_right"] = value
     elif kind == "aggregate_purity":
         metrics["aggregate_modal_ledger"]["purity"] = value
@@ -260,6 +255,23 @@ def test_audit_excludes_every_invalid_right_or_physical_gate(mutation) -> None:
     audit = campaign.coupler_record_audit(record)
     assert audit["accepted"] is False
     assert audit["exclusion_reasons"]
+
+
+def test_audit_rejects_only_residual_above_threshold_with_consistent_raw_fluxes() -> None:
+    """Residual rejection must not rely on an unphysical negative passive-left flux."""
+    baseline = _record(bar=0.50, cross=0.49)
+    assert campaign.coupler_record_audit(baseline)["accepted"] is True
+
+    record = _record(bar=0.49, cross=0.48, residual=0.0200001)
+    metrics = record["metrics"]
+    metrics["physical_port_fluxes"]["passive_left"] = 1.0 - 0.0200001 - 0.49 - 0.48
+    metrics["total_transmission"] = 0.97
+    metrics["total_outgoing_power"] = 1.0 - 0.0200001
+
+    audit = campaign.coupler_record_audit(record)
+
+    assert audit["accepted"] is False
+    assert audit["exclusion_reasons"] == ["absolute signed residual exceeds 0.02"]
 
 
 def test_audit_rejects_negative_passive_left_with_every_other_gate_valid() -> None:
@@ -430,26 +442,58 @@ def test_crossing_basin_requires_exact_grid_neighbors_without_bridging_missing_l
     assert campaign.select_crossing_basin(off_grid) is None
 
 
-def test_run_round_overwrites_scheduled_fields_and_rejects_stale_fingerprint() -> None:
-    """Runner output cannot rewrite a scheduled case or pass with another case identity."""
-    condition, factors, case = campaign.round1_candidates(campaign.load_parent())[0]
+@pytest.mark.parametrize(
+    ("mutation", "expected_reason"),
+    [
+        ("factors", "runner factors do not match the scheduled factors"),
+        ("resolution", "runner resolution does not match scheduled R10"),
+        ("source_identity", "source identity is missing or unverified"),
+        ("geometry_audit", "runner geometry audit does not match scheduled geometry"),
+        ("fingerprint", "runner fingerprint does not match canonical scheduled identity"),
+        ("missing_source_identity", "source identity is missing"),
+        ("missing_geometry_audit", "runner geometry audit is missing"),
+        ("missing_fingerprint", "runner fingerprint does not match canonical scheduled identity"),
+    ],
+)
+def test_run_round_rejects_each_scheduled_identity_component_independently(
+    mutation, expected_reason
+) -> None:
+    """Every required scheduled identity field is checked from an otherwise valid record."""
+    parent = campaign.load_parent()
+    factors = {"gap_um": 0.2, "coupling_length_um": 2.0, "transition_length_um": 12.0}
+    case = campaign._r10_case(campaign.candidate_case(parent, **factors))
+    condition = "round1-gap-0.2-length-2.0"
 
     def runner(_condition, current_case):
         record = _scheduled_record(condition, current_case, round_name="round1")
-        record["factors"] = {"gap_um": 0.6, "coupling_length_um": 10.0, "transition_length_um": 12.0}
-        record["resolution"] = 14
-        record["geometry_audit"] = {"accepted": False}
-        record["fingerprint"] = "stale-identity"
+        if mutation == "factors":
+            record["factors"] = {"gap_um": 0.6, "coupling_length_um": 10.0, "transition_length_um": 12.0}
+        elif mutation == "resolution":
+            record["resolution"] = 14
+        elif mutation == "source_identity":
+            record["source_identity"]["git_clean"] = False
+        elif mutation == "geometry_audit":
+            record["geometry_audit"] = {**record["geometry_audit"], "accepted": False}
+        elif mutation == "fingerprint":
+            record["fingerprint"] = "stale-identity"
+        elif mutation == "missing_source_identity":
+            record.pop("source_identity")
+        elif mutation == "missing_geometry_audit":
+            record.pop("geometry_audit")
+        elif mutation == "missing_fingerprint":
+            record.pop("fingerprint")
         return record
 
     summary = campaign.run_round("round1", ((condition, factors, case),), runner)
     record = summary["records"][0]
+    scheduled = record["scheduled_identity_audit"]
 
     assert record["factors"] == factors
     assert record["resolution"] == 10
     assert record["geometry_audit"] == campaign.coupler_geometry_audit(case)
+    assert scheduled["accepted"] is False
+    assert expected_reason in scheduled["exclusion_reasons"]
     assert record["candidate_audit"]["accepted"] is False
-    assert any("fingerprint" in reason for reason in record["candidate_audit"]["exclusion_reasons"])
 
 
 def test_finalist_rejects_equal_rank_and_duplicate_identity_as_ambiguous() -> None:
