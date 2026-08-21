@@ -2,15 +2,32 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import sys
+import time
+from contextlib import contextmanager
 from typing import Any, Callable, Mapping, Sequence
 
-from experiments.maxwell_device.artifacts import _fingerprint, validate_source_identity
+from experiments.maxwell_device.artifacts import (
+    _fingerprint,
+    producer_identity,
+    publish_result,
+    result_fingerprint,
+    validate_source_identity,
+)
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline
 from experiments.maxwell_device.geometry_paths import _curvature_samples
+from experiments.maxwell_device.meep_backend import solve_device, solver_versions
+from experiments.maxwell_device.qualification import (
+    validate_convergence_lineage,
+    validate_sensitivity_variant,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +53,27 @@ PHYSICAL_PORTS = ("active_left", "passive_left", *RIGHT_OUTPUT_PORTS)
 WP08D_RUNNER_SOURCE = "scripts/run_wp08d_directional_coupler.py"
 ROUND1_GAPS = (0.2, 0.4, 0.6)
 ROUND1_LENGTHS = (2.0, 4.0, 6.0, 8.0, 10.0)
+DEFAULT_OUTPUT = Path(
+    "/home/guoba/projects/summer-research/maxwell-results/wp08d-directional-coupler"
+)
+STUDY_ID = "wp08d-directional-coupler"
+SENSITIVITY_METRICS = (
+    "forward_transmission",
+    "total_outgoing_power",
+    "signed_residual",
+    "active_reflection",
+    "passive_left_return",
+    "bar_right_normalized_power",
+    "cross_right_normalized_power",
+    "bar_right_split_fraction",
+    "cross_right_split_fraction",
+    "imbalance",
+    "bar_right_purity",
+    "cross_right_purity",
+    "aggregate_purity",
+    "bar_right_modal_coverage_fraction",
+    "cross_right_modal_coverage_fraction",
+)
 
 
 def _quarter_um_samples(length_um: float) -> int:
@@ -183,7 +221,9 @@ def _maximum_pairwise_error(
     return max((math.dist(left, right) for left, right in zip(first, second)), default=0.0)
 
 
-def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
+def coupler_geometry_audit(
+    case: DeviceCase, *, allow_sensitivity_cell_change: bool = False
+) -> dict[str, object]:
     """Audit the built centerlines and fixed WP-08D controls without labels."""
     expected_names = (
         "active_left_lead", "active_approach", "bar_coupling", "active_departure",
@@ -341,6 +381,11 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
     )
     height_modelled = "height_um" in json.dumps(case.canonical_record(), sort_keys=True)
     fixed_cell_accepted = cell == FIXED_CELL_UM
+    sensitivity_cell_adjustment_accepted = (
+        allow_sensitivity_cell_change
+        and cell is not None
+        and all(math.isfinite(dimension) and dimension > 0.0 for dimension in cell)
+    )
     fixed_materials_accepted = (
         case.materials.core_epsilon == 4.0 and case.materials.cladding_epsilon == 2.0736
     )
@@ -387,7 +432,7 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         port_widths_accepted,
         minimum_monitor_clearance >= 1.5,
         min(pml_clearance) >= case.boundaries.padding_um,
-        fixed_cell_accepted,
+        fixed_cell_accepted or sensitivity_cell_adjustment_accepted,
         cell_aligned,
         fixed_materials_accepted,
         fixed_wavelength_accepted,
@@ -424,6 +469,7 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         "cell_grid_products": cell_grid_products,
         "cell_aligned_at_all_resolutions": cell_aligned,
         "fixed_cell_accepted": fixed_cell_accepted,
+        "sensitivity_cell_adjustment_accepted": sensitivity_cell_adjustment_accepted,
         "fixed_wavelength_accepted": fixed_wavelength_accepted,
         "fixed_convergence_resolutions_accepted": fixed_convergence_resolutions_accepted,
         "height_modelled": height_modelled,
@@ -480,8 +526,10 @@ def _mapping(value: object) -> Mapping[str, object] | None:
     return value if isinstance(value, Mapping) else None
 
 
-def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
-    """Fail closed on every R10 physical, modal, geometry, and lineage gate."""
+def coupler_record_audit(
+    record: Mapping[str, object], *, expected_resolution: int = R10_RESOLUTION
+) -> dict[str, object]:
+    """Fail closed on every physical, modal, geometry, and lineage gate."""
     failures: list[str] = []
     metrics = _mapping(record.get("metrics"))
     factors = _mapping(record.get("factors"))
@@ -498,8 +546,8 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
     )}
     if any(value is None or value <= 0.0 for value in factor_values.values()):
         failures.append("screening factors are non-finite or non-positive")
-    if record.get("resolution") != R10_RESOLUTION:
-        failures.append("screening record is not R10")
+    if record.get("resolution") != expected_resolution:
+        failures.append(f"record is not the scheduled R{expected_resolution}")
     fingerprint = record.get("fingerprint", record.get("run_fingerprint"))
     if not isinstance(fingerprint, str) or not fingerprint:
         failures.append("screening fingerprint is missing")
@@ -825,13 +873,21 @@ def round2_candidates(
 
 
 def run_round(
-    round_name: str,
-    candidates: Sequence[tuple[str, dict[str, float], DeviceCase]],
-    runner: Callable[[str, DeviceCase], Mapping[str, object]],
-    *,
-    invocation_cap: int | None = None,
+    *args: object, invocation_cap: int | None = None,
 ) -> dict[str, object]:
     """Run a bounded schedule with an append-only ledger and infra-only retries."""
+    if len(args) == 3:  # Task 3 compatibility: round_name, candidates, runner.
+        round_name, candidates, runner = args
+        source_identity = None
+    elif len(args) == 5:  # Published Task 4 interface: parent, round_name, candidates, source, runner.
+        parent, round_name, candidates, source_identity, runner = args
+        if not isinstance(parent, DeviceCase):
+            raise TypeError("run_round parent must be a DeviceCase")
+        validate_source_identity(dict(source_identity) if isinstance(source_identity, Mapping) else {})
+    else:
+        raise TypeError("run_round expects either 3 legacy arguments or 5 source-pinned arguments")
+    if not isinstance(round_name, str) or not isinstance(candidates, Sequence) or not callable(runner):
+        raise TypeError("run_round arguments are invalid")
     ledger: list[dict[str, object]] = []
     records: list[dict[str, object]] = []
     completed: set[tuple[float, float, float]] = set()
@@ -855,6 +911,8 @@ def run_round(
             result = runner(condition, case)
             if not isinstance(result, Mapping):
                 result = {"failure_class": "invalid_runner_result"}
+            elif source_identity is not None and result.get("source_identity") != source_identity:
+                result = {**result, "failure_class": "source_identity_mismatch"}
             failure_class = result.get("failure_class")
             physical_result_present = bool(
                 result.get("physical_result") is True or isinstance(result.get("metrics"), Mapping)
@@ -1048,3 +1106,428 @@ def select_finalist(records: Sequence[Mapping[str, object]]) -> dict[str, object
     selection = finalist_selection_audit(records)
     finalist = selection["finalist"]
     return finalist if isinstance(finalist, dict) else None
+
+
+def _frozen_finalist(
+    finalist_case: DeviceCase,
+    screening: Mapping[str, object],
+    source_identity: Mapping[str, object],
+) -> tuple[DeviceCase, dict[str, object]] | None:
+    """Rebuild and authenticate the sole R10 finalist before any official solve."""
+    selection = _mapping(screening.get("finalist_selection"))
+    finalist = _mapping(screening.get("finalist"))
+    if selection is not None and selection.get("accepted") is not True:
+        return None
+    if finalist is None:
+        return None
+    if screening.get("classification") != "screening_candidate_selected":
+        return None
+    factors = _mapping(finalist.get("factors"))
+    geometry = _mapping(finalist.get("geometry_audit"))
+    recorded_source = _mapping(finalist.get("source_identity"))
+    if factors is None or geometry is None or recorded_source is None:
+        return None
+    try:
+        source = validate_source_identity(dict(source_identity))
+        if dict(recorded_source) != source:
+            return None
+        rebuilt = _r10_case(candidate_case(load_parent(), **{
+            name: float(factors[name])
+            for name in ("gap_um", "coupling_length_um", "transition_length_um")
+        }))
+        rebuilt_geometry = coupler_geometry_audit(rebuilt)
+        if rebuilt_geometry != dict(geometry):
+            return None
+        if _r10_case(finalist_case).canonical_record() != rebuilt.canonical_record():
+            return None
+        expected = screening_fingerprint(rebuilt, factors, source, rebuilt_geometry)
+        if finalist.get("fingerprint", finalist.get("run_fingerprint")) != expected:
+            return None
+        if coupler_record_audit(finalist)["accepted"] is not True:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return rebuilt, dict(finalist)
+
+
+def _validate_bundle(
+    root: Path,
+    case: DeviceCase,
+    versions: Mapping[str, str],
+    source_identity: Mapping[str, object],
+    *,
+    parent_case: str | None = None,
+) -> dict[str, object]:
+    """Validate an already-published result bundle without ever repairing it."""
+    required = {
+        "input.json", "result.json", "fields.npz", "permittivity.png",
+        "field_ez_magnitude.png", "solver.log", "run-metadata.log",
+    }
+    manifest_path = root / "manifest.json"
+    if not manifest_path.is_file() or not root.is_dir():
+        raise ValueError(f"WP-08D bundle is incomplete: {root}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not all((root / name).is_file() for name in required):
+        raise ValueError(f"WP-08D bundle lacks required evidence: {root}")
+    observed_input = json.loads((root / "input.json").read_text(encoding="utf-8"))
+    result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    if observed_input != case.canonical_record():
+        raise ValueError(f"WP-08D bundle canonical input mismatch: {root}")
+    source = validate_source_identity(result.get("source_identity"))
+    if source != dict(source_identity) or manifest.get("source_identity") != source:
+        raise ValueError(f"WP-08D bundle source identity mismatch: {root}")
+    if result.get("resolution") != case.solver.resolution:
+        raise ValueError(f"WP-08D bundle resolution mismatch: {root}")
+    fingerprint = result_fingerprint(
+        case=case, resolution=case.solver.resolution, solver_versions=versions,
+        source_identity=source, study_id=STUDY_ID, parent_case=parent_case,
+    )
+    if root.name != fingerprint or manifest.get("fingerprint") != fingerprint:
+        raise ValueError(f"WP-08D bundle fingerprint mismatch: {root}")
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise ValueError(f"WP-08D bundle manifest entries are missing: {root}")
+    names = {item.get("path") for item in files if isinstance(item, Mapping)}
+    if not required.issubset(names):
+        raise ValueError(f"WP-08D bundle manifest lacks required evidence: {root}")
+    for item in files:
+        if not isinstance(item, Mapping):
+            raise ValueError(f"WP-08D bundle manifest entry is malformed: {root}")
+        path = root / str(item.get("path"))
+        if (
+            not path.is_file() or path.stat().st_size != item.get("bytes")
+            or hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256")
+        ):
+            raise ValueError(f"WP-08D bundle manifest hash mismatch: {path}")
+    execution = _mapping(result.get("execution"))
+    history = Path(str(execution.get("execution_history_path"))) if execution else None
+    if execution is None or not execution.get("execution_id") or history is None or not history.is_file():
+        raise ValueError(f"WP-08D bundle producer execution history is missing: {root}")
+    return {
+        "case_id": result.get("case_id"), "resolution": result.get("resolution"),
+        "metrics": result.get("metrics"), "result_path": str(root),
+        "source_identity": source, "producer_execution": dict(execution),
+        "result_fingerprint": fingerprint, "bundle_verified": True,
+    }
+
+
+def _convergence_record(
+    raw: Mapping[str, object],
+    *,
+    case: DeviceCase,
+    factors: Mapping[str, object],
+    source_identity: Mapping[str, object],
+    run_fingerprint: str,
+    allow_sensitivity_cell_change: bool = False,
+) -> dict[str, object]:
+    """Bind a runner response to its scheduled official parent rather than its labels."""
+    record = dict(raw)
+    supplied_source = _mapping(record.get("source_identity"))
+    identity_failures = []
+    if supplied_source is not None and dict(supplied_source) != dict(source_identity):
+        identity_failures.append("runner source identity does not match the frozen producer")
+    supplied_resolution = record.get("resolution")
+    if supplied_resolution is not None and supplied_resolution != case.solver.resolution:
+        identity_failures.append("runner resolution does not match official convergence resolution")
+    record.update(
+        stage="convergence",
+        condition=f"convergence-r{case.solver.resolution}",
+        resolution=case.solver.resolution,
+        factors=dict(factors),
+        geometry_audit=coupler_geometry_audit(
+            case, allow_sensitivity_cell_change=allow_sensitivity_cell_change
+        ),
+        source_identity=dict(source_identity),
+        fingerprint=run_fingerprint,
+        run_fingerprint=run_fingerprint,
+        runner_identity_failures=identity_failures,
+        bundle_verified=record.get("bundle_verified", True),
+    )
+    audit = coupler_record_audit(record, expected_resolution=case.solver.resolution)
+    if identity_failures:
+        audit["accepted"] = False
+        audit["exclusion_reasons"] = [*audit["exclusion_reasons"], *identity_failures]
+    if record["bundle_verified"] is not True:
+        audit["accepted"] = False
+        audit["exclusion_reasons"] = [*audit["exclusion_reasons"], "official bundle manifest is unverified"]
+    record["candidate_audit"] = audit
+    return record
+
+
+def run_convergence(
+    finalist_case: DeviceCase,
+    screening: Mapping[str, object],
+    source_identity: Mapping[str, object],
+    runner: Callable[[DeviceCase], Mapping[str, object]],
+) -> dict[str, object]:
+    """Run only the official R10/R14/R18 triplet for one authenticated finalist."""
+    frozen = _frozen_finalist(finalist_case, screening, source_identity)
+    if frozen is None:
+        return {
+            "case_id": finalist_case.case_id,
+            "classification": "not_run_screen_rejected",
+            "records": [],
+            "failures": ["screening does not contain one selected authenticated finalist"],
+            "eligible_for_sensitivity": False,
+        }
+    r10, finalist = frozen
+    levels = [
+        r10.model_copy(update={"solver": r10.solver.model_copy(update={"resolution": resolution})})
+        for resolution in (10, 14, 18)
+    ]
+    lineage = validate_convergence_lineage(levels, source_identity)
+    factors = dict(_mapping(finalist.get("factors")) or {})
+    records = []
+    for level, identity in zip(levels, lineage["runs"]):
+        raw = runner(level)
+        if not isinstance(raw, Mapping):
+            raw = {"metrics": {}}
+        records.append(_convergence_record(
+            raw,
+            case=level,
+            factors=factors,
+            source_identity=source_identity,
+            run_fingerprint=str(identity["run_fingerprint"]),
+        ))
+    transmissions = [_number(_mapping(record.get("metrics")).get("total_transmission"))
+                     if _mapping(record.get("metrics")) is not None else None for record in records]
+    drift = None if transmissions[1] is None or transmissions[2] is None else abs(transmissions[2] - transmissions[1])
+    failures = []
+    for record in records:
+        audit = _mapping(record.get("candidate_audit")) or {}
+        failures.extend(f"R{record['resolution']}: {reason}" for reason in audit.get("exclusion_reasons", []))
+    if (
+        drift is None
+        or not math.isfinite(drift)
+        or (drift > 0.02 and not math.isclose(drift, 0.02, abs_tol=1e-12))
+    ):
+        failures.append("R14-to-R18 forward transmission drift exceeds 0.02 or is unavailable")
+    failures = list(dict.fromkeys(failures))
+    return {
+        "case_id": r10.case_id,
+        "screening_finalist_fingerprint": finalist["fingerprint"],
+        "convergence_identity": lineage,
+        "records": records,
+        "r14_to_r18_transmission_drift": drift,
+        "failures": failures,
+        "eligible_for_sensitivity": not failures,
+        "classification": "accepted_convergence_pending_sensitivity" if not failures else "rejected_convergence",
+    }
+
+
+def sensitivity_variants(parent: DeviceCase) -> tuple[tuple[str, str, DeviceCase], ...]:
+    """Build exactly the six allowed R18 one-factor sensitivity cases."""
+    cell = parent.boundaries.cell_size_um
+    if parent.solver.resolution != 18 or cell is None:
+        raise ValueError("sensitivity requires an R18 parent with an explicit cell")
+
+    def boundary_variant(factor: str, value: float) -> DeviceCase:
+        field = "pml_um" if factor == "pml" else "padding_um"
+        delta = value - float(getattr(parent.boundaries, field))
+        boundaries = parent.boundaries.model_copy(update={
+            field: value,
+            "cell_size_um": (cell[0] + 2.0 * delta, cell[1] + 2.0 * delta),
+        })
+        return DeviceCase.model_validate(parent.model_copy(update={"boundaries": boundaries}).model_dump())
+
+    def port_variant(displacement: float) -> DeviceCase:
+        offsets = {port.name: displacement for port in parent.ports}
+        solver = parent.solver.model_copy(update={"monitor_displacements_um": offsets})
+        return DeviceCase.model_validate(parent.model_copy(update={"solver": solver}).model_dump())
+
+    return (
+        ("pml_low", "pml", boundary_variant("pml", 0.75)),
+        ("pml_high", "pml", boundary_variant("pml", 1.25)),
+        ("padding_low", "padding", boundary_variant("padding", 1.25)),
+        ("padding_high", "padding", boundary_variant("padding", 1.75)),
+        ("ports_toward_0.25um", "port", port_variant(0.25)),
+        ("ports_away_0.25um", "port", port_variant(-0.25)),
+    )
+
+
+def _sensitivity_vector(record: Mapping[str, object]) -> dict[str, float]:
+    """Extract the complete declared raw sensitivity vector without left-modal gates."""
+    metrics = _mapping(record.get("metrics")) or {}
+    ports = _mapping(metrics.get("physical_port_fluxes"))
+    incident = _number(metrics.get("incident_flux_power"))
+    outputs = _mapping(metrics.get("output_mode_purities"))
+    ledgers = _mapping(metrics.get("output_modal_ledgers"))
+    aggregate = _mapping(metrics.get("aggregate_modal_ledger"))
+    required = {
+        "forward_transmission": _number(metrics.get("total_transmission")),
+        "total_outgoing_power": _number(metrics.get("total_outgoing_power")),
+        "signed_residual": _number(metrics.get("power_balance_residual")),
+        "active_reflection": _number(ports.get("active_left")) / incident if ports and incident else None,
+        "passive_left_return": _number(ports.get("passive_left")) / incident if ports and incident else None,
+        "bar_right_normalized_power": _number(ports.get("bar_right")) / incident if ports and incident else None,
+        "cross_right_normalized_power": _number(ports.get("cross_right")) / incident if ports and incident else None,
+        "bar_right_purity": _number(outputs.get("bar_right")) if outputs else None,
+        "cross_right_purity": _number(outputs.get("cross_right")) if outputs else None,
+        "aggregate_purity": _number(aggregate.get("purity")) if aggregate else None,
+        "bar_right_modal_coverage_fraction": _number(_mapping(ledgers.get("bar_right")).get("modal_coverage_fraction")) if ledgers and _mapping(ledgers.get("bar_right")) else None,
+        "cross_right_modal_coverage_fraction": _number(_mapping(ledgers.get("cross_right")).get("modal_coverage_fraction")) if ledgers and _mapping(ledgers.get("cross_right")) else None,
+    }
+    bar = required["bar_right_normalized_power"]
+    cross = required["cross_right_normalized_power"]
+    transmission = required["forward_transmission"]
+    required["bar_right_split_fraction"] = bar / transmission if bar is not None and transmission and transmission > 0.0 else None
+    required["cross_right_split_fraction"] = cross / transmission if cross is not None and transmission and transmission > 0.0 else None
+    required["imbalance"] = abs(bar - cross) / (bar + cross) if bar is not None and cross is not None and bar + cross > 0.0 else None
+    unavailable = [name for name, value in required.items() if value is None or not math.isfinite(value)]
+    if unavailable:
+        raise ValueError("sensitivity vector metrics are unavailable: " + ", ".join(unavailable))
+    return {name: float(required[name]) for name in SENSITIVITY_METRICS}
+
+
+def _sensitivity_deltas(parent: Mapping[str, object], variant: Mapping[str, object]) -> dict[str, float]:
+    parent_vector = _sensitivity_vector(parent)
+    variant_vector = _sensitivity_vector(variant)
+    deltas = {name: abs(variant_vector[name] - parent_vector[name]) for name in SENSITIVITY_METRICS}
+    return {name: 0.02 if math.isclose(value, 0.02, abs_tol=1e-12) else value for name, value in deltas.items()}
+
+
+def run_sensitivity(
+    finalist_case: DeviceCase,
+    convergence: Mapping[str, object],
+    source_identity: Mapping[str, object],
+    runner: Callable[[DeviceCase], Mapping[str, object]],
+) -> dict[str, object]:
+    """Run six complete OFAT checks only after one verified accepted R18 parent."""
+    if convergence.get("eligible_for_sensitivity") is not True:
+        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": list(convergence.get("failures", []))}
+    levels = [
+        finalist_case.model_copy(update={"solver": finalist_case.solver.model_copy(update={"resolution": resolution})})
+        for resolution in (10, 14, 18)
+    ]
+    expected_lineage = validate_convergence_lineage(levels, source_identity)
+    records = convergence.get("records")
+    if convergence.get("convergence_identity") != expected_lineage or not isinstance(records, Sequence) or len(records) != 3:
+        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["convergence lineage or official records are not verified"]}
+    baseline = _mapping(records[-1])
+    expected_r18 = expected_lineage["runs"][-1]["run_fingerprint"]
+    if baseline is None or baseline.get("run_fingerprint") != expected_r18 or baseline.get("bundle_verified") is not True:
+        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["R18 parent fingerprint or manifest is unverified"]}
+    drift = _number(convergence.get("r14_to_r18_transmission_drift"))
+    if drift is None or (drift > 0.02 and not math.isclose(drift, 0.02, abs_tol=1e-12)):
+        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["R14-to-R18 drift is unavailable or rejected"]}
+    factors = _mapping(baseline.get("factors")) or {}
+    parent = levels[-1]
+    campaign_records = []
+    failures: list[str] = []
+    for condition, factor, variant in sensitivity_variants(parent):
+        lineage = validate_sensitivity_variant(parent, variant, factor, source_identity)
+        raw = runner(variant)
+        if not isinstance(raw, Mapping):
+            raw = {"metrics": {}}
+        record = _convergence_record(
+            raw,
+            case=variant,
+            factors=factors,
+            source_identity=source_identity,
+            run_fingerprint=str(lineage["run_fingerprint"]),
+            allow_sensitivity_cell_change=factor in {"pml", "padding"},
+        )
+        item_failures = list(_mapping(record["candidate_audit"]).get("exclusion_reasons", []))
+        try:
+            deltas = _sensitivity_deltas(baseline, record)
+            item_failures.extend(
+                f"sensitivity delta {name} exceeds 0.02"
+                for name, value in deltas.items() if value > 0.02
+            )
+        except ValueError as error:
+            deltas = {name: math.nan for name in SENSITIVITY_METRICS}
+            item_failures.append(str(error))
+        item_failures = list(dict.fromkeys(item_failures))
+        failures.extend(f"{condition}: {failure}" for failure in item_failures)
+        campaign_records.append({
+            "condition": condition,
+            "factor": factor,
+            "lineage": lineage,
+            "result": record,
+            "comparison": {"deltas": deltas, "failures": item_failures, "accepted": not item_failures},
+        })
+    return {
+        "case_id": parent.case_id,
+        "physical_parent_fingerprint": expected_lineage["parent_fingerprint"],
+        "r18_parent_run_fingerprint": expected_r18,
+        "records": campaign_records,
+        "failures": failures,
+        "classification": "qualified" if not failures else "rejected_sensitivity",
+    }
+
+
+def _write_json(path: Path, record: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _execution(output: Path, stage: str, source_identity: Mapping[str, object]) -> dict[str, object]:
+    identity = {
+        "stage": stage, "created_ns": time.time_ns(),
+        "interpreter": str(Path(sys.executable).resolve()), "cwd": str(Path.cwd().resolve()),
+        "argv": list(sys.argv), "source_identity": dict(source_identity),
+    }
+    identity["execution_id"] = _fingerprint(identity)[:20]
+    history = output / "execution-history" / f"{identity['execution_id']}.json"
+    identity["execution_history_path"] = str(history)
+    _write_json(history, identity)
+    return identity
+
+
+def _manifest_tree(root: Path, *, metadata: Mapping[str, object]) -> Path:
+    manifest = root / "campaign-manifest.json"
+    files = [
+        {"path": str(path.relative_to(root)), "bytes": path.stat().st_size,
+         "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        for path in sorted(root.rglob("*")) if path.is_file() and path != manifest
+    ]
+    _write_json(manifest, {"schema_version": 1, **dict(metadata), "files": files})
+    return manifest
+
+
+def _publish_stage(
+    output: Path, stage: str, source: Mapping[str, object], summary: Mapping[str, object]
+) -> Path:
+    execution = _execution(output, stage, source)
+    root = output / stage / str(execution["execution_id"])
+    record = {
+        "schema_version": 1, "stage": stage, "source_identity": dict(source),
+        "execution": execution, "aggregation_execution_id": execution["execution_id"],
+        "classification": summary.get("classification"), "summary": dict(summary),
+    }
+    _write_json(root / "summary.json", record)
+    _manifest_tree(root, metadata={"source_identity": dict(source), "execution": execution})
+    return root / "summary.json"
+
+
+def _run_preflight_stage(output: Path) -> int:
+    source = producer_identity(require_clean=True)
+    parent = load_parent()
+    audit = coupler_geometry_audit(parent)
+    _publish_stage(output, "preflight", source, {
+        "classification": "preflight_ready" if audit.get("accepted") is True else "preflight_rejected",
+        "geometry_audit": audit, "factor_key": None, "reference_audit": None,
+        "solver_invocation_count": 0, "exclusions": [] if audit.get("accepted") else ["geometry audit failed"],
+    })
+    return 0 if audit.get("accepted") is True else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Expose fail-closed stage names; later execution stages require prior evidence."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="stage", required=True)
+    for stage in ("preflight", "screen-round1", "screen-round2", "converge", "sensitivity"):
+        command = subparsers.add_parser(stage)
+        command.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    arguments = parser.parse_args(argv)
+    output = arguments.output.resolve()
+    if arguments.stage == "preflight":
+        return _run_preflight_stage(output)
+    raise RuntimeError(
+        f"{arguments.stage} requires a verified immutable prior-stage summary; "
+        "stage execution is intentionally unavailable without it"
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
