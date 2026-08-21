@@ -101,6 +101,18 @@ def diagnostic_variants(
     ]
     padding_high = _case_from_record(padding_record)
 
+    branch_record = baseline.model_dump(mode="json")
+    for path in branch_record["geometry"]["paths"]:
+        if path["name"] in {"upper_branch", "lower_branch"}:
+            path["length_um"] += 4.0
+        elif path["name"] in {"upper_lead", "lower_lead"}:
+            path["start"][0] += 4.0
+            path["samples"] -= 8
+    for port in branch_record["ports"]:
+        if port["name"] in {"upper", "lower"}:
+            port["sample_index"] -= 8
+    longer_branches = _case_from_record(branch_record)
+
     return (
         ("baseline", "baseline", baseline),
         ("monitors_toward_split_0.5um", "monitor_distance", monitor_variant(0.5)),
@@ -108,6 +120,7 @@ def diagnostic_variants(
         ("output_leads_longer_2um", "output_lead_length", longer_leads),
         ("pml_distance_farther_1um", "pml_distance", farther_pml),
         ("padding_high", "padding", padding_high),
+        ("branches_longer_4um", "branch_adiabaticity", longer_branches),
     )
 
 
@@ -143,15 +156,36 @@ def validate_diagnostic_variant(
             "boundaries.cell_size_um[0]",
             "boundaries.cell_size_um[1]",
         },
+        "branch_adiabaticity": {
+            "solver.resolution",
+            "geometry.paths[1].length_um",
+            "geometry.paths[2].length_um",
+            "geometry.paths[3].start[0]",
+            "geometry.paths[3].samples",
+            "geometry.paths[4].start[0]",
+            "geometry.paths[4].samples",
+            "ports[1].sample_index",
+            "ports[2].sample_index",
+        },
     }
     if factor not in allowed_by_factor:
         raise ValueError(f"unsupported diagnostic factor: {factor}")
     allowed = allowed_by_factor[factor]
-    dependent_prefixes = (
-        ("canonical_geometry.paths[2].", "canonical_geometry.paths[4].")
-        if factor == "output_lead_length"
-        else ()
-    )
+    dependent_prefixes_by_factor = {
+        "output_lead_length": (
+            "canonical_geometry.paths[2].",
+            "canonical_geometry.paths[4].",
+        ),
+        "branch_adiabaticity": (
+            "canonical_geometry.paths[1].",
+            "canonical_geometry.paths[2].",
+            "canonical_geometry.paths[3].",
+            "canonical_geometry.paths[4].",
+            "canonical_geometry.ports[1].",
+            "canonical_geometry.ports[2].",
+        ),
+    }
+    dependent_prefixes = dependent_prefixes_by_factor.get(factor, ())
     disallowed = sorted(
         path
         for path in set(changed) - allowed

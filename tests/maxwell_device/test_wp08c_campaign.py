@@ -190,6 +190,7 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
         ("output_leads_longer_2um", "output_lead_length"),
         ("pml_distance_farther_1um", "pml_distance"),
         ("padding_high", "padding"),
+        ("branches_longer_4um", "branch_adiabaticity"),
     ]
     for condition, factor, variant in variants:
         validation = campaign.validate_diagnostic_variant(case, variant, factor)
@@ -198,8 +199,9 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
         assert variant.acceptance == case.acceptance
         assert variant.source == case.source
         assert variant.materials == case.materials
-        assert variant.geometry.paths[1] == case.geometry.paths[1]
-        assert variant.geometry.paths[2] == case.geometry.paths[2]
+        if factor != "branch_adiabaticity":
+            assert variant.geometry.paths[1] == case.geometry.paths[1]
+            assert variant.geometry.paths[2] == case.geometry.paths[2]
 
 
 def test_diagnostic_variant_rejects_an_unapproved_gate_change() -> None:
@@ -231,6 +233,7 @@ def test_run_diagnostics_builds_metric_preflight_from_baseline() -> None:
         ("output_leads_longer_2um", 10),
         ("pml_distance_farther_1um", 10),
         ("padding_high", 10),
+        ("branches_longer_4um", 10),
     ]
     assert summary["preflight"]["accepted"] is True
     assert summary["records"][0]["condition"] == "baseline"
