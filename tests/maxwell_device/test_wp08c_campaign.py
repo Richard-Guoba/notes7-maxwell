@@ -202,6 +202,16 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
         if factor != "branch_adiabaticity":
             assert variant.geometry.paths[1] == case.geometry.paths[1]
             assert variant.geometry.paths[2] == case.geometry.paths[2]
+        else:
+            baseline_audit = campaign.y_geometry_monitor_audit(case)
+            variant_audit = campaign.y_geometry_monitor_audit(variant)
+            for field in (
+                "uniform_lead_before_monitor_um",
+                "uniform_lead_after_monitor_um",
+                "monitor_to_pml_inner_distance_um",
+                "lead_end_to_pml_inner_distance_um",
+            ):
+                assert variant_audit[field] == baseline_audit[field]
 
 
 def test_diagnostic_variant_rejects_an_unapproved_gate_change() -> None:

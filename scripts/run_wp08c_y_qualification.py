@@ -107,10 +107,11 @@ def diagnostic_variants(
             path["length_um"] += 4.0
         elif path["name"] in {"upper_lead", "lower_lead"}:
             path["start"][0] += 4.0
-            path["samples"] -= 8
+            path["end"][0] += 4.0
     for port in branch_record["ports"]:
         if port["name"] in {"upper", "lower"}:
-            port["sample_index"] -= 8
+            port["position_um"][0] += 4.0
+    branch_record["boundaries"]["cell_size_um"][0] += 8.0
     longer_branches = _case_from_record(branch_record)
 
     return (
@@ -161,11 +162,12 @@ def validate_diagnostic_variant(
             "geometry.paths[1].length_um",
             "geometry.paths[2].length_um",
             "geometry.paths[3].start[0]",
-            "geometry.paths[3].samples",
+            "geometry.paths[3].end[0]",
             "geometry.paths[4].start[0]",
-            "geometry.paths[4].samples",
-            "ports[1].sample_index",
-            "ports[2].sample_index",
+            "geometry.paths[4].end[0]",
+            "ports[1].position_um[0]",
+            "ports[2].position_um[0]",
+            "boundaries.cell_size_um[0]",
         },
     }
     if factor not in allowed_by_factor:
