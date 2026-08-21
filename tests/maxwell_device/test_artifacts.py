@@ -75,3 +75,12 @@ def test_result_publication_creates_standard_immutable_bundle(
         solver_versions={"meep": "test"},
         solver_output_log="actual solver stdout\nactual solver stderr\n",
     ) == destination
+
+
+def test_source_identity_covers_centerline_geometry_implementation():
+    _, _, artifacts_module = _modules()
+
+    assert (
+        "notes/07_photon_modes_waveguides_and_loss/experiments/"
+        "maxwell_device/geometry_paths.py"
+    ) in artifacts_module.SOLVER_SOURCE_FILES
