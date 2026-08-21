@@ -1376,14 +1376,19 @@ def _sensitivity_vector(record: Mapping[str, object]) -> dict[str, float]:
     outputs = _mapping(metrics.get("output_mode_purities"))
     ledgers = _mapping(metrics.get("output_modal_ledgers"))
     aggregate = _mapping(metrics.get("aggregate_modal_ledger"))
+    def normalized_port(name: str) -> float | None:
+        value = _number(ports.get(name)) if ports is not None else None
+        return value / incident if value is not None and incident is not None and incident > 0.0 else None
+
+    total_outgoing = _number(metrics.get("total_outgoing_power"))
     required = {
         "forward_transmission": _number(metrics.get("total_transmission")),
-        "total_outgoing_power": _number(metrics.get("total_outgoing_power")) / incident if incident else None,
+        "total_outgoing_power": total_outgoing / incident if total_outgoing is not None and incident is not None and incident > 0.0 else None,
         "signed_residual": _number(metrics.get("power_balance_residual")),
-        "active_reflection": _number(ports.get("active_left")) / incident if ports and incident else None,
-        "passive_left_return": _number(ports.get("passive_left")) / incident if ports and incident else None,
-        "bar_right_normalized_power": _number(ports.get("bar_right")) / incident if ports and incident else None,
-        "cross_right_normalized_power": _number(ports.get("cross_right")) / incident if ports and incident else None,
+        "active_reflection": normalized_port("active_left"),
+        "passive_left_return": normalized_port("passive_left"),
+        "bar_right_normalized_power": normalized_port("bar_right"),
+        "cross_right_normalized_power": normalized_port("cross_right"),
         "bar_right_purity": _number(outputs.get("bar_right")) if outputs else None,
         "cross_right_purity": _number(outputs.get("cross_right")) if outputs else None,
         "aggregate_purity": _number(aggregate.get("purity")) if aggregate else None,

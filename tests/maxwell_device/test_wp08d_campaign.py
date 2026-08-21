@@ -196,6 +196,13 @@ def test_stage_summary_reader_requires_summary_hash_and_aggregation_history(tmp_
         campaign._read_stage_summary(tmp_path, "screen-round1", source)
 
 
+def test_partial_sensitivity_vector_is_a_finite_structured_rejection() -> None:
+    """Absent physical-port operands must not crash arithmetic or create NaN evidence."""
+    record = {"metrics": {**_metrics(), "physical_port_fluxes": {"active_left": 0.0}}}
+    with pytest.raises(ValueError, match="unavailable"):
+        campaign._sensitivity_vector(record)
+
+
 def test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift() -> None:
     """Only R10/R14/R18 of one serialized finalist may establish convergence."""
     parent = campaign.load_parent()

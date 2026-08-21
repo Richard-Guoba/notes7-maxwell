@@ -85,6 +85,15 @@ Focused fix-round commands/results:
 
 The prescribed compatibility command was started with all requested focused files. The execution harness terminated the noninteractive process at its 30-second tool limit after 20 progress dots, before a final count; this is not recorded as a passing full matrix.
 
+## Fix round 3
+
+- Added a pre-arithmetic operand validator for the sensitivity vector. Partial physical-port data now produces a finite `ValueError` rejection rather than a `TypeError` or a NaN payload.
+- Re-ran the prescribed focused compatibility matrix in a persistent PTY session (rather than the noninteractive 30-second limit):
+
+```text
+173 passed in 677.53s (0:11:17)
+```
+
 ## Concerns
 
 - The deliberately focused test run of one existing Task 3 screening test was interrupted by the execution harness's 30-second command limit after two selected tests had passed; it is not recorded as a passing suite.
