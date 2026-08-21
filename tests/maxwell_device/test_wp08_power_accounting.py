@@ -57,6 +57,9 @@ def test_path_power_accounting_preserves_negative_balance_as_overshoot() -> None
     assert report["power_balance_residual"] == pytest.approx(-0.03)
     assert report["unmonitored_power"] == 0.0
     assert report["power_overshoot"] == pytest.approx(0.03)
+    assert report["total_outgoing_power"] == pytest.approx(103.0)
+    assert report["total_outgoing_overshoot_accepted"] is False
+    assert report["accepted"] is False
 
 
 @pytest.mark.parametrize(
@@ -299,7 +302,7 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     simulations = iter((_FakeSimulation("reference"), _FakeSimulation("device")))
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
-    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_path_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
@@ -364,7 +367,7 @@ def test_solve_path_device_gates_purity_separately_at_each_output(
     simulations = iter((MultiOutputSimulation("reference"), MultiOutputSimulation("device")))
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
-    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_path_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
@@ -426,7 +429,7 @@ def test_solve_path_device_excludes_passive_left_return_from_forward_transmissio
     simulations = iter((FourPortSimulation("reference"), FourPortSimulation("device")))
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
-    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_path_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
@@ -469,7 +472,7 @@ def test_solve_path_device_uses_all_forward_propagating_modes_for_purity(
     simulations = iter((TwoModeSimulation("reference"), TwoModeSimulation("device")))
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
-    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_path_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)
@@ -511,7 +514,7 @@ def test_solve_path_device_rejects_incomplete_output_mode_search(
     )
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
-    monkeypatch.setattr(meep_backend, "_straight_reference_geometry", lambda *_args: [])
+    monkeypatch.setattr(meep_backend, "_path_reference_geometry", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
     monkeypatch.setattr(meep_backend, "_run_until_decayed", lambda *_args: 0.0005)

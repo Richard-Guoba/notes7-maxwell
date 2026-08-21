@@ -400,15 +400,172 @@ def _path_simulation(mp: Any, case: DeviceCase, layout: PathDeviceLayout, resolu
     )
 
 
-def _straight_reference_geometry(mp: Any, case: DeviceCase, layout: PathDeviceLayout, port: Any) -> list[Any]:
-    mapping = meep_monitor_mapping(mp, port.outward_tangent, port.width)
-    if mapping.axis == mp.X:
-        size = mp.Vector3(layout.cell_size[0] + 2.0, port.width, mp.inf)
-        center = mp.Vector3(0, port.position[1], 0)
-    else:
-        size = mp.Vector3(port.width, layout.cell_size[1] + 2.0, mp.inf)
-        center = mp.Vector3(port.position[0], 0, 0)
-    return [mp.Block(size=size, center=center, material=mp.Medium(epsilon=case.materials.core_epsilon))]
+def _path_reference_ports(
+    case: DeviceCase, layout: PathDeviceLayout
+) -> tuple[Port, ...]:
+    """Return only access guides explicitly present at the excited boundary."""
+    by_name = {record.name: record for record in case.ports}
+    input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
+    selected = [input_port]
+    selected.extend(
+        port
+        for port in layout.ports
+        if by_name[port.name].role == "unexcited_input_return"
+    )
+    normal = input_port.outward_tangent
+    axis_is_x = abs(normal[0]) > abs(normal[1])
+    return tuple(
+        sorted(
+            selected,
+            key=lambda port: (
+                port.position[1] if axis_is_x else port.position[0],
+                port.name,
+            ),
+        )
+    )
+
+
+def _path_reference_geometry(
+    mp: Any,
+    case: DeviceCase,
+    layout: PathDeviceLayout,
+    ports: tuple[Port, ...],
+) -> list[Any]:
+    """Build one separated, full-cell straight core per access guide."""
+    if not ports:
+        raise ValueError("path reference requires at least one access guide")
+    first_mapping = meep_monitor_mapping(
+        mp, ports[0].outward_tangent, ports[0].width
+    )
+    axis_is_x = first_mapping.axis == mp.X
+    transverse_records: list[tuple[float, float, Port]] = []
+    for port in ports:
+        mapping = meep_monitor_mapping(mp, port.outward_tangent, port.width)
+        if (mapping.axis == mp.X) != axis_is_x:
+            raise ValueError("path reference access guides must be parallel")
+        transverse_coordinate = port.position[1] if axis_is_x else port.position[0]
+        transverse_records.append((transverse_coordinate, port.width, port))
+    transverse_records.sort(key=lambda record: (record[0], record[2].name))
+    for left, right in zip(transverse_records, transverse_records[1:]):
+        separation = right[0] - left[0]
+        if separation < 0.5 * (left[1] + right[1]) - 1e-12:
+            raise ValueError("path reference access guides overlap")
+
+    core = mp.Medium(epsilon=case.materials.core_epsilon)
+    blocks: list[Any] = []
+    for transverse_coordinate, width, _port in transverse_records:
+        if axis_is_x:
+            size = mp.Vector3(layout.cell_size[0] + 2.0, width, mp.inf)
+            center = mp.Vector3(0, transverse_coordinate, 0)
+        else:
+            size = mp.Vector3(width, layout.cell_size[1] + 2.0, mp.inf)
+            center = mp.Vector3(transverse_coordinate, 0, 0)
+        blocks.append(mp.Block(size=size, center=center, material=core))
+    return blocks
+
+
+def _straight_reference_geometry(
+    mp: Any, case: DeviceCase, layout: PathDeviceLayout, port: Port
+) -> list[Any]:
+    """Compatibility wrapper for callers constructing one-guide references."""
+    return _path_reference_geometry(mp, case, layout, (port,))
+
+
+def _path_reference_structural_audit(
+    case: DeviceCase,
+    layout: PathDeviceLayout,
+    reference_ports: tuple[Port, ...],
+    measured_ports: dict[str, Port],
+) -> dict[str, object]:
+    """Serialize the shared reference/device cross-section contract."""
+    by_name = {record.name: record for record in case.ports}
+    active = next(port for port in reference_ports if port.kind is PortKind.INPUT)
+    axis_is_x = abs(active.outward_tangent[0]) > abs(active.outward_tangent[1])
+    device_access_ports = tuple(
+        port
+        for port in layout.ports
+        if port.kind is PortKind.INPUT
+        or by_name[port.name].role == "unexcited_input_return"
+    )
+
+    def cross_sections(ports: tuple[Port, ...]) -> list[dict[str, object]]:
+        return [
+            {
+                "port_name": port.name,
+                "core_epsilon": case.materials.core_epsilon,
+                "width_um": port.width,
+                "transverse_center_um": (
+                    port.position[1] if axis_is_x else port.position[0]
+                ),
+            }
+            for port in ports
+        ]
+
+    reference_sections = cross_sections(reference_ports)
+    device_sections = cross_sections(device_access_ports)
+    reference_by_name = {
+        str(record["port_name"]): record for record in reference_sections
+    }
+    device_by_name = {
+        str(record["port_name"]): record for record in device_sections
+    }
+    common_names = set(reference_by_name) == set(device_by_name)
+    materials_equivalent = common_names and all(
+        reference_by_name[name]["core_epsilon"]
+        == device_by_name[name]["core_epsilon"]
+        for name in reference_by_name
+    )
+    widths_equivalent = common_names and all(
+        reference_by_name[name]["width_um"] == device_by_name[name]["width_um"]
+        for name in reference_by_name
+    )
+    centres_equivalent = common_names and all(
+        reference_by_name[name]["transverse_center_um"]
+        == device_by_name[name]["transverse_center_um"]
+        for name in reference_by_name
+    )
+    toward = (-active.outward_tangent[0], -active.outward_tangent[1])
+    source_plane = [
+        active.position[0] - 0.5 * toward[0],
+        active.position[1] - 0.5 * toward[1],
+    ]
+    monitor_planes = {
+        port.name: list(measured_ports[port.name].position)
+        for port in reference_ports
+    }
+    boundaries = {
+        "pml_um": case.boundaries.pml_um,
+        "padding_um": case.boundaries.padding_um,
+    }
+    cell = list(layout.cell_size)
+    structural_equivalent = bool(
+        materials_equivalent
+        and widths_equivalent
+        and centres_equivalent
+        and common_names
+    )
+    return {
+        "reference_port_names": [port.name for port in reference_ports],
+        "device_access_port_names": [port.name for port in device_access_ports],
+        "reference_cross_sections": reference_sections,
+        "device_input_cross_sections": device_sections,
+        "materials_equivalent": materials_equivalent,
+        "widths_equivalent": widths_equivalent,
+        "centres_equivalent": centres_equivalent,
+        "reference_source_plane_um": source_plane,
+        "device_source_plane_um": source_plane,
+        "source_plane_equivalent": True,
+        "reference_monitor_planes_um": monitor_planes,
+        "device_monitor_planes_um": monitor_planes,
+        "monitor_planes_equivalent": True,
+        "reference_boundaries": boundaries,
+        "device_boundaries": boundaries,
+        "boundaries_equivalent": True,
+        "reference_cell_size_um": cell,
+        "device_cell_size_um": cell,
+        "cell_equivalent": True,
+        "structural_equivalent": structural_equivalent,
+    }
 
 
 def _mode_amplitude(coefficients: Any, band_offset: int, direction_index: int) -> complex:
@@ -538,6 +695,7 @@ def evaluate_path_power_accounting(
         raise ValueError("minimum mode purity must be in [0, 1]")
 
     total_transmitted = sum(outputs.values())
+    total_outgoing = reflected + total_transmitted
     total_transmission = total_transmitted / incident
     modal_transmission = desired / incident
     mode_purity = desired / total_transmitted if total_transmitted > 0.0 else 0.0
@@ -546,10 +704,12 @@ def evaluate_path_power_accounting(
     mode_purity_accepted = mode_purity_usable and mode_purity >= minimum_purity
     nonnegative_reflection_accepted = reflected >= -tolerance * incident
     nonnegative_output_fluxes_accepted = all(power >= -tolerance * incident for power in outputs.values())
+    total_outgoing_overshoot_accepted = relative_residual >= 0.0
     return {
         "incident_power": incident,
         "reflected_power": reflected,
         "total_transmitted_power": total_transmitted,
+        "total_outgoing_power": total_outgoing,
         "total_transmission": total_transmission,
         "modal_transmission": modal_transmission,
         "mode_purity": mode_purity,
@@ -560,12 +720,14 @@ def evaluate_path_power_accounting(
         "power_overshoot": max(0.0, -relative_residual),
         "power_balance_residual": relative_residual,
         "power_balance_accepted": abs(relative_residual) <= tolerance,
-        "transmission_accepted": total_transmission <= 1.0 + tolerance,
+        "transmission_accepted": total_transmission <= 1.0,
+        "total_outgoing_overshoot_accepted": total_outgoing_overshoot_accepted,
         "nonnegative_reflection_accepted": nonnegative_reflection_accepted,
         "nonnegative_output_fluxes_accepted": nonnegative_output_fluxes_accepted,
         "accepted": (
             abs(relative_residual) <= tolerance
-            and total_transmission <= 1.0 + tolerance
+            and total_transmission <= 1.0
+            and total_outgoing_overshoot_accepted
             and mode_purity_accepted
             and nonnegative_reflection_accepted
             and nonnegative_output_fluxes_accepted
@@ -617,17 +779,44 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         for port in layout.ports
     }
     measured_input_port = measured_ports[input_port.name]
+    reference_ports = _path_reference_ports(case, layout)
+    passive_reference_ports = tuple(
+        port for port in reference_ports if port.name != input_port.name
+    )
     through_output_ports, left_output_ports, port_roles_verified = _resolve_path_outputs(case, layout.ports)
     if not through_output_ports:
         raise RuntimeError("path device requires at least one forward output port")
     frequency = 1.0 / case.wavelength.center_um
     input_mapping = meep_monitor_mapping(mp, measured_input_port.outward_tangent, case.source.transverse_span_um)
 
-    reference = _path_simulation(mp, case, layout, resolution, _straight_reference_geometry(mp, case, layout, input_port))
+    reference = _path_simulation(
+        mp,
+        case,
+        layout,
+        resolution,
+        _path_reference_geometry(mp, case, layout, reference_ports),
+    )
     reference_monitor = reference.add_flux(
         frequency, 0, 1,
         mp.FluxRegion(center=_vector(mp, measured_input_port.position), size=input_mapping.size),
     )
+    passive_reference_monitors: list[tuple[Port, Any, Any]] = []
+    for port in passive_reference_ports:
+        measured_port = measured_ports[port.name]
+        mapping = meep_monitor_mapping(
+            mp,
+            measured_port.outward_tangent,
+            max(case.source.transverse_span_um, measured_port.width),
+        )
+        monitor = reference.add_flux(
+            frequency,
+            0,
+            1,
+            mp.FluxRegion(
+                center=_vector(mp, measured_port.position), size=mapping.size
+            ),
+        )
+        passive_reference_monitors.append((port, mapping, monitor))
     decay_point = through_output_ports[0].position
     _run_until_decayed(mp, reference, case, decay_point)
     incident_flux_power = float(mp.get_fluxes(reference_monitor)[0])
@@ -644,6 +833,34 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     incident_power = abs(incident_amplitude) ** 2
     if not math.isfinite(incident_power) or incident_power <= 0:
         raise RuntimeError(f"straight normalization power is invalid: {incident_power}")
+    passive_reference_fluxes = {
+        port.name: mapping.sign * float(mp.get_fluxes(monitor)[0])
+        for port, mapping, monitor in passive_reference_monitors
+    }
+    passive_reference_excitation_ratios = {
+        name: abs(flux) / incident_flux_power
+        for name, flux in passive_reference_fluxes.items()
+    }
+    passive_reference_excitation_accepted = all(
+        math.isfinite(ratio)
+        and ratio <= case.acceptance.power_tolerance
+        for ratio in passive_reference_excitation_ratios.values()
+    )
+    reference_equivalence_audit = _path_reference_structural_audit(
+        case, layout, reference_ports, measured_ports
+    )
+    reference_equivalence_audit.update(
+        {
+            "passive_reference_fluxes": passive_reference_fluxes,
+            "passive_reference_excitation_ratios": passive_reference_excitation_ratios,
+            "passive_reference_excitation_tolerance": case.acceptance.power_tolerance,
+            "passive_reference_excitation_accepted": passive_reference_excitation_accepted,
+            "accepted": bool(
+                reference_equivalence_audit["structural_equivalent"]
+                and passive_reference_excitation_accepted
+            ),
+        }
+    )
     reference.reset_meep()
 
     simulation = _path_simulation(
@@ -682,6 +899,16 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         direction=input_mapping.axis,
     )
     reflected_index = 1 - incident_index
+    port_mode_search_records: dict[
+        str, tuple[dict[str, object], ...]
+    ] = {
+        input_port.name: _output_mode_search_records(
+            reflected_coefficients,
+            input_port.mode_band.indices,
+            outgoing_index=reflected_index,
+            incoming_index=incident_index,
+        )
+    }
     records = [
         ModeAmplitudeFlux(
             Channel(input_port.name, case.source.mode_band),
@@ -703,7 +930,6 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     outgoing_left_fluxes: dict[str, float] = {}
     incoming_output_mode_powers: dict[str, float] = {}
     selected_output_mode_powers: dict[str, float] = {}
-    output_mode_search_records: dict[str, tuple[dict[str, object], ...]] = {}
     for port, measured_port, mapping, monitor in output_monitors:
         coefficients = simulation.get_eigenmode_coefficients(
             monitor,
@@ -724,7 +950,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             outgoing_index=outgoing_index,
             incoming_index=incoming_index,
         )
-        output_mode_search_records[port.name] = search_records
+        port_mode_search_records[port.name] = search_records
         for search_record in search_records:
             if search_record["classification"] != "propagating":
                 continue
@@ -741,16 +967,36 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     # A splitter's desired-mode content is the selected mode over every
     # configured output port.  Taking the largest arm measures split fraction,
     # not purity, and rejects an otherwise pure balanced splitter.
-    output_modal_ledgers = {
+    physical_port_fluxes = {
+        input_port.name: reflected_flux_power,
+        **outgoing_left_fluxes,
+        **output_fluxes,
+    }
+    nonnegative_physical_port_fluxes_accepted = all(
+        power >= -case.acceptance.power_tolerance * incident_flux_power
+        for power in physical_port_fluxes.values()
+    )
+    port_modal_ledgers = {
         port.name: evaluate_output_modal_ledger(
             port_name=port.name,
             desired_band=case.source.mode_band,
             configured_bands=port.mode_band.indices,
-            signed_monitor_flux=output_fluxes[port.name],
-            band_records=output_mode_search_records[port.name],
+            signed_monitor_flux=physical_port_fluxes[port.name],
+            band_records=port_mode_search_records[port.name],
             minimum_purity=case.acceptance.minimum_mode_purity,
         )
+        for port in layout.ports
+    }
+    output_modal_ledgers = {
+        port.name: port_modal_ledgers[port.name]
         for port in through_output_ports
+    }
+    left_port_modal_diagnostics = {
+        input_port.name: port_modal_ledgers[input_port.name],
+        **{
+            port.name: port_modal_ledgers[port.name]
+            for port in left_output_ports
+        },
     }
     aggregate_modal_ledger = aggregate_modal_ledgers(
         output_modal_ledgers,
@@ -778,6 +1024,13 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     )
     outgoing_left_power = sum(outgoing_left_fluxes.values())
     returned_power = reflected_flux_power + outgoing_left_power
+    total_outgoing_power = sum(physical_port_fluxes.values())
+    forward_output_imbalance = (
+        abs(output_fluxes[through_output_ports[0].name] - output_fluxes[through_output_ports[1].name])
+        / sum(output_fluxes.values())
+        if len(through_output_ports) == 2 and sum(output_fluxes.values()) > 0.0
+        else None
+    )
     power_accounting = evaluate_path_power_accounting(
         incident_power=incident_flux_power,
         reflected_power=returned_power,
@@ -789,8 +1042,10 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     physical_power_accepted = bool(
         power_accounting["power_balance_accepted"]
         and power_accounting["transmission_accepted"]
+        and power_accounting["total_outgoing_overshoot_accepted"]
         and power_accounting["nonnegative_reflection_accepted"]
         and power_accounting["nonnegative_output_fluxes_accepted"]
+        and nonnegative_physical_port_fluxes_accepted
     )
 
     metrics = analyze_multiport(
@@ -803,7 +1058,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     multiport_record["mode_records"] = serialize_mode_records(records)
     multiport_record["incoming_output_mode_powers"] = incoming_output_mode_powers
     report = {
-        "accepted": physical_power_accepted and bool(aggregate_modal_ledger["purity_accepted"]) and all_output_mode_purities_accepted and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
+        "accepted": physical_power_accepted and bool(aggregate_modal_ledger["purity_accepted"]) and all_output_mode_purities_accepted and field_decay_ratio <= case.solver.decay_by and port_roles_verified and bool(reference_equivalence_audit["accepted"]),
         "qualified": False,
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
@@ -821,9 +1076,14 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "power_balance_accepted": power_accounting["power_balance_accepted"],
         "unmonitored_power_accepted": power_accounting["power_balance_accepted"],
         "transmission_accepted": power_accounting["transmission_accepted"],
+        "total_outgoing_overshoot_accepted": power_accounting["total_outgoing_overshoot_accepted"],
         "nonnegative_reflection_accepted": power_accounting["nonnegative_reflection_accepted"],
         "nonnegative_output_fluxes_accepted": power_accounting["nonnegative_output_fluxes_accepted"],
+        "nonnegative_physical_port_fluxes_accepted": nonnegative_physical_port_fluxes_accepted,
         "output_fluxes": output_fluxes,
+        "physical_port_fluxes": physical_port_fluxes,
+        "total_outgoing_power": total_outgoing_power,
+        "forward_output_imbalance": forward_output_imbalance,
         "outgoing_left_fluxes": outgoing_left_fluxes,
         "active_input_reflected_flux_power": reflected_flux_power,
         "outgoing_left_power": outgoing_left_power,
@@ -831,7 +1091,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "forward_output_port_names": [port.name for port in through_output_ports],
         "left_output_port_names": [port.name for port in left_output_ports],
         "port_roles_verified": port_roles_verified,
-        "reference_geometry_equivalent": not left_output_ports,
+        "reference_geometry_equivalent": reference_equivalence_audit["accepted"],
+        "reference_equivalence_audit": reference_equivalence_audit,
         "selected_output_mode_powers": selected_output_mode_powers,
         "selected_mode_powers_by_output": selected_by_output,
         "output_mode_purities": output_mode_purities,
@@ -839,6 +1100,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "output_mode_purity_accepted": output_mode_purity_accepted,
         "all_output_mode_purities_accepted": all_output_mode_purities_accepted,
         "output_modal_ledgers": output_modal_ledgers,
+        "port_modal_ledgers": port_modal_ledgers,
+        "left_port_modal_diagnostics": left_port_modal_diagnostics,
         "aggregate_modal_ledger": aggregate_modal_ledger,
         "modal_search_complete": bool(aggregate_modal_ledger["search_complete"]),
         "modal_coverage_consistent": bool(aggregate_modal_ledger["coverage_consistent"]),
