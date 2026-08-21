@@ -168,3 +168,21 @@ and thus fails convergence rather than inventing a match.  This does not alter
 the no-qualification conclusion.  Every fix2 geometry/metric/delta plot uses
 the execution ID; partial `--condition` runs report
 `partial_execution_not_a_sensitivity_conclusion`.
+
+## Fix round 3 — current immutable assembly
+
+Current root is `sensitivity-campaign-fix3`; it supersedes fix2 for final
+assembly only, preserving every earlier root. Current execution ID is
+`9fd948fc19f39b9c9e49` across `campaign-summary-9fd948fc19f39b9c9e49.json`,
+`campaign-manifest-9fd948fc19f39b9c9e49.json`,
+`comparison-inputs-9fd948fc19f39b9c9e49.json`, and
+`comparison-audit-9fd948fc19f39b9c9e49.txt`. The transcript contains a literal
+shell-safe `find` command with captured stdout/stderr and exit status.
+
+Literal focused command/output:
+`PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python -m pytest -q
+-p no:cacheprovider tests/maxwell_device/test_wp08_sensitivity_campaign.py
+tests/maxwell_device/test_wp08_power_accounting.py tests/maxwell_device/test_artifacts.py`
+returned `16 passed in 1.68s`. `rg -n '^def test_'
+tests/maxwell_device/test_wp08_sensitivity_campaign.py` reports five actual
+campaign test definitions; this count is recorded without overstating coverage.

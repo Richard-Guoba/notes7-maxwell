@@ -35,3 +35,19 @@ def test_sensitivity_stability_requires_unchanged_classification_and_each_delta(
     assert campaign.compare_variant(baseline, variant)["accepted"] is True
     variant["metrics"]["mode_purity"] = 0.93
     assert campaign.compare_variant(baseline, variant)["accepted"] is False
+
+
+def test_classification_uses_configured_stricter_decay_threshold() -> None:
+    metrics = {"total_transmission": 0.8, "power_balance_residual": 0.0, "mode_purity": 0.99, "field_decay_ratio": 0.0005}
+    assert campaign.classify(metrics, None, configured_decay_by=0.001) == "accepted_screening_not_qualified"
+    assert campaign.classify(metrics, None, configured_decay_by=0.0001) == "rejected"
+
+
+def test_expected_bundle_corruption_is_terminal(tmp_path, monkeypatch) -> None:
+    case = campaign.build_campaign_cases()["wp08-straight-screening"]["baseline"]
+    monkeypatch.setattr(campaign, "solver_versions", lambda: {"meep": "test"})
+    root = tmp_path / case.case_id / campaign._bundle_fingerprint(case, 18, {"meep": "test"})
+    root.mkdir(parents=True)
+    (root / "input.json").write_text("{}")
+    with __import__("pytest").raises(ValueError, match="corrupt expected"):
+        campaign._existing_payload(tmp_path, case)

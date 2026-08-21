@@ -16,6 +16,8 @@ import json
 import math
 import os
 from pathlib import Path
+import shlex
+import subprocess
 import sys
 import time
 from typing import Any
@@ -31,7 +33,7 @@ from experiments.maxwell_device.meep_backend import solve_device, solver_version
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix2")
+DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix3")
 CANDIDATE_CASES = {
     "wp08-straight-screening": PROJECT_ROOT / "cases/device/wp08-straight-screening.json",
     "wp08-circular-bend-screening": PROJECT_ROOT / "cases/device/wp08-circular-bend-screening.json",
@@ -211,6 +213,13 @@ def _validate_bundle(root: Path, case: DeviceCase, resolution: int, versions: di
 
 def _existing_payload(output: Path, case: DeviceCase) -> tuple[Path, dict[str, object]] | None:
     """Reuse only a fully hash/provenance-validated exact producer bundle."""
+    expected = output / case.case_id / _bundle_fingerprint(case, 18, solver_versions())
+    if expected.exists():
+        try:
+            validated = _validate_bundle(expected, case, 18, solver_versions(), strict_execution=True)
+        except ValueError as error:
+            raise ValueError(f"corrupt expected same-fingerprint evidence must not be solved, published, or consumed: {expected}: {error}") from error
+        return expected, dict(validated["result"])
     for result_path in sorted((output / case.case_id).glob("*/result.json")):
         root = result_path.parent
         input_path = root / "input.json"
@@ -264,6 +273,20 @@ def _campaign_manifest(output: Path, execution_id: str) -> Path:
     path = output / f"campaign-manifest-{execution_id}.json"; path.write_text(json.dumps({"execution_id": execution_id, "files": files}, indent=2, sort_keys=True) + "\n", encoding="utf-8"); return path
 
 
+def _comparison_evidence(output: Path, execution_id: str) -> tuple[Path, Path]:
+    mounted = Path("/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss")
+    command = ["find", str(mounted), "-type", "f", "-name", "baseline_parameters.json"]
+    completed = subprocess.run(command, check=False, text=True, capture_output=True)
+    rendered = " ".join(shlex.quote(token) for token in command)
+    transcript = output / f"comparison-audit-{execution_id}.txt"
+    transcript.write_text(f"execution_id={execution_id}\ncommand={rendered}\nexit_status={completed.returncode}\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}\n", encoding="utf-8")
+    selected = [PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json", PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md"]
+    for source in completed.stdout.splitlines(): selected.append(Path(source))
+    comparison = output / f"comparison-inputs-{execution_id}.json"
+    comparison.write_text(json.dumps({"execution_id": execution_id, "mounted_windows_root": str(mounted), "command": rendered, "exit_status": completed.returncode, "files": [{"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in selected if path.is_file()], "equivalence_matrix": {"numerical_difference": "null/not_applicable"}}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return comparison, transcript
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--case", choices=sorted(CANDIDATE_CASES), help="Run one candidate in a fresh native-solver process.")
@@ -274,13 +297,7 @@ def main() -> int:
     if arguments.case:
         variants = {arguments.case: variants[arguments.case]}
     (output / f"variant-inputs-{execution['execution_id']}.json").write_text(json.dumps({case_id: {name: value.canonical_record() for name, value in rows.items()} for case_id, rows in variants.items()}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    transcript = output / f"comparison-audit-{execution['execution_id']}.txt"
-    transcript.write_text("mounted=/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss\ncommand=find mounted experiment source/baseline/result manifests; sha256sum selected files\nwp05=docs/literature/benchmark-data/benchmarks.json\nresult=no physically equivalent Windows finite-scattering 2B artifact; numerical_difference=null/not_applicable\n", encoding="utf-8")
-    comparison_path = output / f"comparison-inputs-{execution['execution_id']}.json"
-    selected = [PROJECT_ROOT / "docs/literature/benchmark-data/benchmarks.json", PROJECT_ROOT / "docs/literature/waveguide-benchmark-matrix.md"]
-    mounted = Path("/mnt/d/Desktop/summer research/notes/07_photon_modes_waveguides_and_loss")
-    selected += [mounted / "experiments/ch01_single_waveguide/slab/run_1b.py", mounted / "experiments/ch01_single_waveguide/slab/baseline_parameters.json", mounted / "experiments/ch01_single_waveguide/rectangular/run_1c.py", mounted / "experiments/ch01_single_waveguide/rectangular/baseline_parameters.json", mounted / "experiments/ch01_single_waveguide/triangular/run_1d.py", mounted / "experiments/ch01_single_waveguide/triangular/baseline_parameters.json", mounted / "experiments/ch02_two_waveguides/uniform_pair/run_2a.py", mounted / "experiments/ch02_two_waveguides/uniform_pair/baseline_parameters.json"]
-    comparison_path.write_text(json.dumps({"files": [{"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in selected if path.is_file()], "mounted_windows_root": str(mounted), "commands": ["find mounted experiment source/baseline/result manifests", "sha256sum selected files"], "numerical_difference": "null/not_applicable"}, indent=2) + "\n", encoding="utf-8")
+    comparison_path, transcript = _comparison_evidence(output, str(execution["execution_id"]))
     candidates = []
     for case_id, rows in variants.items():
         records = []
@@ -299,7 +316,8 @@ def main() -> int:
                 else:
                     destination, payload = reusable
                 metrics = dict(payload["metrics"]); imbalance = _imbalance(payload, case_id)
-                item.update(result_path=str(destination), fingerprint=destination.name, solver_log=str(destination / "solver.log"), runtime_seconds=payload["runtime_seconds"], metrics=metrics, imbalance=imbalance, classification=classify(metrics, imbalance, configured_decay_by=case.solver.decay_by), deduplicated_existing_bundle=reusable is not None)
+                producer = dict(payload.get("execution") or {})
+                item.update(result_path=str(destination), fingerprint=destination.name, producer_execution_id=producer.get("execution_id"), producer_solver_log=str(destination / "solver.log"), producer_execution_history=str(destination.parents[1] / "execution-history" / f"{producer.get('execution_id')}.json"), runtime_seconds=payload["runtime_seconds"], metrics=metrics, imbalance=imbalance, classification=classify(metrics, imbalance, configured_decay_by=case.solver.decay_by), deduplicated_existing_bundle=reusable is not None)
             except Exception as error:
                 item.update(classification="failed", error=repr(error), captured_solver_log=str(log))
             records.append(item)
@@ -314,7 +332,7 @@ def main() -> int:
         if candidate_classification == "sensitivity-stable rejection" and not lineage["drift_accepted"]: candidate_classification = "convergence-failing rejection"
         candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "geometry_audits": geometry_audits, "prior_convergence_lineage": lineage})
         _write_plot(output, case_id, records)
-    summary = {"schema_version": 1, "execution": execution, "output_root": str(output), "solver_versions": versions, "fixed_gates": GATES, "candidates": candidates, "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim."}
+    summary = {"schema_version": 1, "execution": execution, "comparison_input_path": str(comparison_path), "comparison_transcript_path": str(transcript), "output_root": str(output), "solver_versions": versions, "fixed_gates": GATES, "candidates": candidates, "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim."}
     summary_path = output / f"campaign-summary-{execution['execution_id']}.json"; summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     with (output / f"campaign-summary-{execution['execution_id']}.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=["case_id", "condition", "classification", "total_transmission", "power_balance_residual", "mode_purity", "imbalance", "result_path"]); writer.writeheader()
