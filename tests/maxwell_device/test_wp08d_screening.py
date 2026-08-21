@@ -225,20 +225,27 @@ def test_screening_stops_after_round1_without_a_valid_broad_bracket() -> None:
 )
 def test_audit_excludes_every_invalid_right_or_physical_gate(mutation) -> None:
     """Each literal fixed gate must exclude a near miss on its raw value."""
-    record = _record(bar=0.51, cross=0.49)
+    record = _record(bar=0.50, cross=0.49)
     kind, value = mutation
     metrics = record["metrics"]
     if kind == "power_balance_residual":
         metrics["power_balance_residual"] = value
+        metrics["physical_port_fluxes"]["passive_left"] = 1.0 - value - 0.50 - 0.49
+        metrics["total_outgoing_power"] = 1.0 - value
     elif kind == "right_purity":
         metrics["output_mode_purities"]["bar_right"] = value
     elif kind == "aggregate_purity":
         metrics["aggregate_modal_ledger"]["purity"] = value
     elif kind == "imbalance":
-        metrics["physical_port_fluxes"]["bar_right"] = 0.51000005
-        metrics["physical_port_fluxes"]["cross_right"] = 0.48999995
+        metrics["physical_port_fluxes"]["bar_right"] = 0.99 * (1.0 + value) / 2.0
+        metrics["physical_port_fluxes"]["cross_right"] = 0.99 * (1.0 - value) / 2.0
     elif kind == "overshoot":
-        metrics["total_transmission"] = 1.000001
+        metrics["physical_port_fluxes"]["bar_right"] = 0.51
+        metrics["physical_port_fluxes"]["cross_right"] = 0.50
+        metrics["power_balance_residual"] = -0.01
+        metrics["total_transmission"] = 1.01
+        metrics["total_outgoing_power"] = 1.01
+        metrics["power_overshoot"] = 0.01
     elif kind == "missing_port":
         metrics["physical_port_fluxes"].pop("passive_left")
     elif kind == "incomplete_right_search":
@@ -253,6 +260,20 @@ def test_audit_excludes_every_invalid_right_or_physical_gate(mutation) -> None:
     audit = campaign.coupler_record_audit(record)
     assert audit["accepted"] is False
     assert audit["exclusion_reasons"]
+
+
+def test_audit_rejects_negative_passive_left_with_every_other_gate_valid() -> None:
+    """The passive-left physical flux is a signed physical gate, not a modal diagnostic."""
+    record = _record(bar=0.50, cross=0.49)
+    metrics = record["metrics"]
+    metrics["physical_port_fluxes"]["passive_left"] = -0.001
+    metrics["power_balance_residual"] = 0.011
+    metrics["total_outgoing_power"] = 0.989
+
+    audit = campaign.coupler_record_audit(record)
+
+    assert audit["accepted"] is False
+    assert any("negative" in reason for reason in audit["exclusion_reasons"])
 
 
 def test_left_modal_diagnostics_are_preserved_but_do_not_gate_finalist() -> None:
@@ -289,6 +310,31 @@ def test_finalist_order_is_exact_and_unique() -> None:
     ))
 
     assert finalist is baseline
+
+
+def test_finalist_ranking_dimensions_are_independently_ordered() -> None:
+    """Each score dimension wins before every later tie-break, including transmission."""
+    baseline = _record(gap=0.4, length=5.0, transition=12.0, bar=0.495, cross=0.495)
+
+    worse_imbalance = _record(gap=0.6, length=4.0, transition=10.0, bar=0.50, cross=0.49)
+    worse_residual = _record(gap=0.6, length=4.0, transition=10.0, bar=0.49, cross=0.49, residual=0.02)
+    lower_minimum_purity = _record(gap=0.6, length=4.0, transition=10.0, bar=0.495, cross=0.495)
+    lower_minimum_purity["metrics"]["output_mode_purities"]["bar_right"] = 0.96
+    lower_aggregate_purity = _record(gap=0.6, length=4.0, transition=10.0, bar=0.495, cross=0.495)
+    lower_aggregate_purity["metrics"]["aggregate_modal_ledger"]["purity"] = 0.97
+    lower_transmission = _record(gap=0.6, length=4.0, transition=10.0, bar=0.49, cross=0.49)
+    lower_transmission["metrics"]["physical_port_fluxes"]["passive_left"] = 0.01
+    lower_transmission["metrics"]["total_transmission"] = 0.98
+    longer_transition = _record(gap=0.6, length=4.0, transition=14.0, bar=0.495, cross=0.495)
+    longer_length = _record(gap=0.6, length=6.0, transition=12.0, bar=0.495, cross=0.495)
+    smaller_gap = _record(gap=0.3, length=5.0, transition=12.0, bar=0.495, cross=0.495)
+
+    for competitor in (
+        worse_imbalance, worse_residual, lower_minimum_purity,
+        lower_aggregate_purity, lower_transmission, longer_transition,
+        longer_length, smaller_gap,
+    ):
+        assert campaign.select_finalist((baseline, competitor)) is baseline
 
 
 def _scheduled_record(condition, case, *, round_name: str, **kwargs):
@@ -422,6 +468,88 @@ def test_finalist_rejects_equal_rank_and_duplicate_identity_as_ambiguous() -> No
     duplicate = campaign.finalist_selection_audit((first, second))
     assert duplicate["accepted"] is False
     assert duplicate["classification"] == "ambiguous_finalist_identity"
+
+
+def test_unexpected_runner_exception_propagates_without_retry() -> None:
+    """Programming/data errors are never silently reclassified as infrastructure."""
+    condition, factors, case = campaign.round1_candidates(campaign.load_parent())[0]
+    calls = []
+
+    def runner(_condition, _case):
+        calls.append(_condition)
+        raise RuntimeError("bad runner data")
+
+    with pytest.raises(RuntimeError, match="bad runner data"):
+        campaign.run_round("round1", ((condition, factors, case),), runner)
+    assert calls == [condition]
+
+
+def test_physical_failure_class_rejects_otherwise_passing_metrics() -> None:
+    """A physical failure label is terminal evidence even if metrics look acceptable."""
+    record = _record()
+    record["failure_class"] = "physical"
+
+    audit = campaign.coupler_record_audit(record)
+
+    assert audit["accepted"] is False
+    assert any("physical failure" in reason for reason in audit["exclusion_reasons"])
+
+
+def test_crossing_basin_stage_filters_each_record_in_both_input_orders() -> None:
+    """Round-2 records never enter a broad bracket regardless of the trailing record."""
+    r1_left = _record(gap=0.4, length=4.0, bar=0.50, cross=0.49)
+    r1_right = _record(gap=0.4, length=6.0, bar=0.49, cross=0.50)
+    r2_left = _record(gap=0.2, length=4.0, bar=0.50, cross=0.49, residual=0.0)
+    r2_right = _record(gap=0.2, length=6.0, bar=0.49, cross=0.50, residual=0.0)
+    r2_left["round"] = "round2"
+    r2_right["round"] = "round2"
+
+    trailing_round2 = campaign.select_crossing_basin((r1_left, r1_right, r2_left))
+    trailing_round1 = campaign.select_crossing_basin((r2_left, r2_right, r1_left, r1_right))
+
+    assert trailing_round2 is not None
+    assert trailing_round1 is not None
+    assert trailing_round2["factors"]["gap_um"] == 0.4
+    assert trailing_round1["factors"]["gap_um"] == 0.4
+
+
+def test_finalist_recomputes_raw_audit_instead_of_trusting_embedded_audit() -> None:
+    """A stale passing candidate_audit cannot hide a rejected physical record."""
+    record = _record()
+    record["metrics"]["accepted"] = False
+    record["candidate_audit"] = {"accepted": True, "score_operands": {}}
+
+    selection = campaign.finalist_selection_audit((record,))
+
+    assert selection["accepted"] is False
+    assert selection["classification"] == "not_run_screen_rejected"
+
+
+def test_cap_with_unresolved_round2_candidates_rejects_early_passing_record() -> None:
+    """An incomplete capped round cannot promote its first passing physical result."""
+    calls = []
+
+    def runner(condition, case):
+        factors = campaign.coupler_geometry_audit(case)["factor_record"]
+        if condition.startswith("round1"):
+            return _scheduled_record(
+                condition,
+                case,
+                round_name="round1",
+                bar=0.50 if factors["coupling_length_um"] <= 2.0 else 0.49,
+                cross=0.49 if factors["coupling_length_um"] <= 2.0 else 0.50,
+            )
+        calls.append(condition)
+        if len(calls) == 1:
+            return _scheduled_record(condition, case, round_name="round2")
+        return {"failure_class": "infrastructure"}
+
+    summary = campaign.run_screening(campaign.load_parent(), runner)
+
+    assert summary["round2"]["classification"] == "stopped_round2_invocation_cap"
+    assert summary["round2"]["unresolved_factor_keys"]
+    assert summary["classification"] == "not_run_screen_incomplete_round2"
+    assert summary["finalist"] is None
 
 
 def test_source_digest_covers_wp08d_campaign(tmp_path, monkeypatch) -> None:

@@ -572,6 +572,8 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
         failures.append("reported raw power overshoot is positive or unavailable")
     if record.get("failure_class") == "contradictory_failure_classification":
         failures.append("failure classification contradicts the physical result")
+    if record.get("failure_class") == "physical":
+        failures.append("physical failure classification is terminal")
 
     purities = _mapping(metrics.get("output_mode_purities"))
     usable = _mapping(metrics.get("output_mode_purity_usable"))
@@ -735,9 +737,11 @@ def select_crossing_basin(records: Sequence[Mapping[str, object]]) -> dict[str, 
             audited.append({"record": record, "audit": audit})
     by_gap: dict[float, list[dict[str, object]]] = {}
     for item in audited:
+        item_record = _mapping(item["record"])
         factors = _mapping(_mapping(item["audit"])["factors"])  # type: ignore[index,union-attr]
         if (
-            record.get("round") == "round1"
+            item_record is not None
+            and item_record.get("round") == "round1"
             and factors is not None
             and float(factors["gap_um"]) in ROUND1_GAPS
             and float(factors["coupling_length_um"]) in ROUND1_LENGTHS
@@ -848,10 +852,7 @@ def run_round(
                 "physical_result_present": False,
             }
             ledger.append(entry)
-            try:
-                result = runner(condition, case)
-            except Exception as error:  # Infrastructure exception has no physical result to preserve.
-                result = {"failure_class": "infrastructure", "infrastructure_error": repr(error)}
+            result = runner(condition, case)
             if not isinstance(result, Mapping):
                 result = {"failure_class": "invalid_runner_result"}
             failure_class = result.get("failure_class")
@@ -891,6 +892,11 @@ def run_round(
     classification = "completed"
     if stopped:
         classification = "stopped_round2_invocation_cap" if round_name == "round2" else "stopped_invocation_cap"
+    unresolved = [
+        list(_factor_key(factors))
+        for _, factors, _ in candidates
+        if _factor_key(factors) not in completed
+    ]
     return {
         "round": round_name,
         "classification": classification,
@@ -899,6 +905,7 @@ def run_round(
         "solver_invocation_count": len(ledger),
         "completed_factor_keys": [list(key) for key in sorted(completed)],
         "candidate_audits": [record["candidate_audit"] for record in records],
+        "unresolved_factor_keys": unresolved,
     }
 
 
@@ -932,10 +939,27 @@ def run_screening(
         runner,
         invocation_cap=25,
     )
-    selection = finalist_selection_audit(second["records"])
+    incomplete_round2 = (
+        second["classification"] == "stopped_round2_invocation_cap"
+        and bool(second["unresolved_factor_keys"])
+    )
+    selection = (
+        {
+            "accepted": False,
+            "classification": "incomplete_round2_invocation_cap",
+            "finalist": None,
+            "candidate_audits": second["candidate_audits"],
+            "unresolved_factor_keys": second["unresolved_factor_keys"],
+        }
+        if incomplete_round2 else finalist_selection_audit(second["records"])
+    )
     finalist = selection["finalist"]
     return {
-        "classification": "screening_candidate_selected" if finalist is not None else "not_run_screen_rejected",
+        "classification": (
+            "not_run_screen_incomplete_round2" if incomplete_round2
+            else "screening_candidate_selected" if finalist is not None
+            else "not_run_screen_rejected"
+        ),
         "round1": first,
         "round2": second,
         "crossing_basin": basin,
@@ -950,7 +974,7 @@ def finalist_selection_audit(records: Sequence[Mapping[str, object]]) -> dict[st
     passing: list[tuple[Mapping[str, object], Mapping[str, object]]] = []
     candidate_audits = []
     for record in records:
-        audit = _mapping(record.get("candidate_audit")) or coupler_record_audit(record)
+        audit = coupler_record_audit(record)
         candidate_audits.append({
             "fingerprint": record.get("fingerprint", record.get("run_fingerprint")),
             "factors": record.get("factors"),

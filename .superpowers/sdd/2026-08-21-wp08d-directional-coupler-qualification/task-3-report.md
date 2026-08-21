@@ -107,3 +107,56 @@ The prescribed focused selection was rerun after the reviewer fixes:
 
 No repository-wide pytest invocation or numerical simulation was run for this
 fix round.
+
+## Reviewer-fix addendum (round 2/5)
+
+### RED → GREEN evidence
+
+New isolated tests first ran RED with three failures:
+
+```text
+3 failed in 0.93s
+```
+
+They proved that a `physical` failure label was not terminal, finalist
+selection trusted an embedded passing audit instead of raw evidence, and the
+basin loop used the stale final `record` variable rather than each item. The
+new exception-propagation, capped-incomplete-round, raw-audit, mixed-order
+stage-filter, independent-gate, and independent-ranking tests were then added
+before the implementation changes.
+
+Focused GREEN checks after the changes were:
+
+```text
+15 passed in 0.49s
+2 passed in 112.91s (0:01:52)
+```
+
+### Changes verified
+
+- Unexpected runner exceptions now propagate; only explicit
+  `failure_class == "infrastructure"` with no physical result retries.
+- A `physical` failure class rejects the record even if every numeric metric
+  would otherwise pass.
+- Each basin item is stage-filtered from its own record, and only exact Round 1
+  grid records can form an immediately neighboring bracket.
+- Finalist selection always recomputes `coupler_record_audit` from each raw
+  record; embedded `candidate_audit` data is retained as evidence but is not
+  trusted for selection.
+- Reaching the Round 2 cap with unresolved scheduled factors produces
+  `not_run_screen_incomplete_round2`; an early passing record is not selected.
+- Gate fixtures preserve physically consistent raw values before their one
+  mutation, including an explicit negative passive-left test. Ranking tests
+  independently cover every score dimension, with transmission compared only
+  after equal imbalance and residual.
+
+### Focused verification
+
+The prescribed focused selection was rerun after these round-2 fixes:
+
+```text
+122 passed in 574.03s (0:09:34)
+```
+
+No repository-wide pytest invocation or numerical simulation was run for this
+fix round.
