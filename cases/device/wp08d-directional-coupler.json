@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "case_id": "wp08d-directional-coupler",
+  "analysis_type": "waveguide_device_2d",
+  "research_experiment": false,
+  "dimensional_model": "2d_scalar_ez",
+  "geometry": {
+    "kind": "path_layout",
+    "sampling_density": 385,
+    "geometric_tolerance_um": 1e-6,
+    "paths": [
+      {"kind": "straight", "name": "active_left_lead", "start": [-27.0, -2.53], "end": [-15.0, -2.53], "width_um": 0.66, "samples": 25},
+      {"kind": "s_bend", "name": "active_approach", "start": [-15.0, -2.53], "length_um": 12.0, "offset_um": 2.0, "width_um": 0.66, "samples": 385, "minimum_radius_um": 12.0},
+      {"kind": "straight", "name": "bar_coupling", "start": [-3.0, -0.53], "end": [3.0, -0.53], "width_um": 0.66, "samples": 13},
+      {"kind": "s_bend", "name": "active_departure", "start": [3.0, -0.53], "length_um": 12.0, "offset_um": -2.0, "width_um": 0.66, "samples": 385, "minimum_radius_um": 12.0},
+      {"kind": "straight", "name": "bar_right_lead", "start": [15.0, -2.53], "end": [27.0, -2.53], "width_um": 0.66, "samples": 25},
+      {"kind": "straight", "name": "passive_left_lead", "start": [-15.0, 2.53], "end": [-27.0, 2.53], "width_um": 0.66, "samples": 25},
+      {"kind": "s_bend", "name": "passive_approach", "start": [-15.0, 2.53], "length_um": 12.0, "offset_um": -2.0, "width_um": 0.66, "samples": 385, "minimum_radius_um": 12.0},
+      {"kind": "straight", "name": "cross_coupling", "start": [-3.0, 0.53], "end": [3.0, 0.53], "width_um": 0.66, "samples": 13},
+      {"kind": "s_bend", "name": "passive_departure", "start": [3.0, 0.53], "length_um": 12.0, "offset_um": 2.0, "width_um": 0.66, "samples": 385, "minimum_radius_um": 12.0},
+      {"kind": "straight", "name": "cross_right_lead", "start": [15.0, 2.53], "end": [27.0, 2.53], "width_um": 0.66, "samples": 25}
+    ],
+    "polygons": []
+  },
+  "ports": [
+    {"name": "active_left", "kind": "input", "position_um": [-25.5, -2.53], "tangent": [1.0, 0.0], "width_um": 0.66, "direction": "toward_device", "role": "active_input", "mode_band": {"first": 1, "last": 1}, "path_name": "active_left_lead", "sample_index": 3},
+    {"name": "passive_left", "kind": "output", "position_um": [-25.5, 2.53], "tangent": [-1.0, 0.0], "width_um": 0.66, "direction": "away_from_device", "role": "unexcited_input_return", "mode_band": {"first": 1, "last": 1}, "path_name": "passive_left_lead", "sample_index": 21},
+    {"name": "bar_right", "kind": "output", "position_um": [25.5, -2.53], "tangent": [1.0, 0.0], "width_um": 0.66, "direction": "away_from_device", "role": "forward_output", "mode_band": {"first": 1, "last": 1}, "path_name": "bar_right_lead", "sample_index": 21},
+    {"name": "cross_right", "kind": "output", "position_um": [25.5, 2.53], "tangent": [1.0, 0.0], "width_um": 0.66, "direction": "away_from_device", "role": "forward_output", "mode_band": {"first": 1, "last": 1}, "path_name": "cross_right_lead", "sample_index": 21}
+  ],
+  "materials": {"core_epsilon": 4.0, "cladding_epsilon": 2.0736},
+  "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1},
+  "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2.0},
+  "boundaries": {"pml_um": 1.0, "padding_um": 1.5, "cell_size_um": [60.0, 12.0]},
+  "solver": {"backend": "meep", "profile": "qualification", "resolution": 18, "convergence_resolutions": [10, 14, 18], "decay_check_time": 4.0, "decay_by": 0.001},
+  "outputs": {"fields": true, "plots": true},
+  "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0.95},
+  "limitations": [
+    "Two-dimensional scalar Ez directional-coupler model; the 0.30 um physical height is deferred to a three-dimensional follow-on and is not modelled here.",
+    "The canonical parent retains four physical ports so later qualification can account separately for active reflection, passive-left return, and both forward outputs.",
+    "This is a geometry and screening parent, not a completed research qualification."
+  ]
+}
