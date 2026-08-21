@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from experiments.maxwell_device.artifacts import validate_source_identity
+from experiments.maxwell_device.artifacts import _fingerprint, validate_source_identity
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline
 from experiments.maxwell_device.geometry_paths import _curvature_samples
@@ -34,6 +34,8 @@ R10_RESOLUTION = 10
 RIGHT_OUTPUT_PORTS = ("bar_right", "cross_right")
 PHYSICAL_PORTS = ("active_left", "passive_left", *RIGHT_OUTPUT_PORTS)
 WP08D_RUNNER_SOURCE = "scripts/run_wp08d_directional_coupler.py"
+ROUND1_GAPS = (0.2, 0.4, 0.6)
+ROUND1_LENGTHS = (2.0, 4.0, 6.0, 8.0, 10.0)
 
 
 def _quarter_um_samples(length_um: float) -> int:
@@ -455,8 +457,8 @@ def _screening_candidate(
 def round1_candidates(parent: DeviceCase) -> tuple[tuple[str, dict[str, float], DeviceCase], ...]:
     """Build the sole gap-major broad R10 grid, rejecting invalid geometry early."""
     candidates = []
-    for gap in (0.2, 0.4, 0.6):
-        for length in (2.0, 4.0, 6.0, 8.0, 10.0):
+    for gap in ROUND1_GAPS:
+        for length in ROUND1_LENGTHS:
             factors = {
                 "gap_um": gap,
                 "coupling_length_um": length,
@@ -503,6 +505,12 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
         failures.append("screening fingerprint is missing")
     if geometry is None or geometry.get("accepted") is not True:
         failures.append("geometry audit is not accepted")
+    scheduled_identity = _mapping(record.get("scheduled_identity_audit"))
+    if scheduled_identity is not None and scheduled_identity.get("accepted") is not True:
+        failures.extend(
+            f"scheduled identity: {reason}"
+            for reason in scheduled_identity.get("exclusion_reasons", ["is not accepted"])
+        )
     try:
         if source is None:
             raise ValueError("source identity is missing")
@@ -538,6 +546,9 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
         if len(normalized_ports) == len(PHYSICAL_PORTS) and any(value < 0.0 for value in normalized_ports.values()):
             failures.append("physical port flux is negative")
 
+    physical_transmission = None
+    physical_total = None
+    physical_residual = None
     residual = _number(metrics.get("power_balance_residual"))
     transmission = _number(metrics.get("total_transmission"))
     total_outgoing = _number(metrics.get("total_outgoing_power"))
@@ -557,12 +568,10 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
             failures.append("absolute signed residual exceeds 0.02")
         if transmission > 1.0 or total_outgoing > 1.0:
             failures.append("positive physical power overshoot")
-    else:
-        physical_transmission = None
-        physical_total = None
-        physical_residual = None
     if _number(metrics.get("power_overshoot")) is None or _number(metrics.get("power_overshoot")) > 0.0:
         failures.append("reported raw power overshoot is positive or unavailable")
+    if record.get("failure_class") == "contradictory_failure_classification":
+        failures.append("failure classification contradicts the physical result")
 
     purities = _mapping(metrics.get("output_mode_purities"))
     usable = _mapping(metrics.get("output_mode_purity_usable"))
@@ -634,6 +643,73 @@ def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def screening_fingerprint(
+    case: DeviceCase,
+    factors: Mapping[str, object],
+    source_identity: Mapping[str, object],
+    geometry_audit: Mapping[str, object],
+) -> str:
+    """Fingerprint the canonical scheduled R10 candidate, not runner-provided labels."""
+    source = validate_source_identity(dict(source_identity))
+    return _fingerprint({
+        "stage": "wp08d-r10-screening",
+        "case": case.canonical_record(),
+        "resolution": case.solver.resolution,
+        "factors": {name: float(factors[name]) for name in (
+            "gap_um", "coupling_length_um", "transition_length_um"
+        )},
+        "source_identity": source,
+        "geometry_audit": dict(geometry_audit),
+    })
+
+
+def _scheduled_identity_audit(
+    result: Mapping[str, object],
+    *,
+    condition: str,
+    round_name: str,
+    factors: Mapping[str, float],
+    case: DeviceCase,
+    geometry_audit: Mapping[str, object],
+) -> dict[str, object]:
+    """Reject stale runner labels before they can enter screened evidence."""
+    failures: list[str] = []
+    supplied_factors = _mapping(result.get("factors"))
+    if supplied_factors is not None and dict(supplied_factors) != dict(factors):
+        failures.append("runner factors do not match the scheduled factors")
+    if result.get("resolution") is not None and result.get("resolution") != case.solver.resolution:
+        failures.append("runner resolution does not match scheduled R10")
+    supplied_geometry = _mapping(result.get("geometry_audit"))
+    if supplied_geometry is None:
+        failures.append("runner geometry audit is missing")
+    elif dict(supplied_geometry) != dict(geometry_audit):
+        failures.append("runner geometry audit does not match scheduled geometry")
+    if result.get("condition") is not None and result.get("condition") != condition:
+        failures.append("runner condition does not match scheduled condition")
+    if result.get("round") is not None and result.get("round") != round_name:
+        failures.append("runner round does not match scheduled round")
+    source = _mapping(result.get("source_identity"))
+    try:
+        if source is None:
+            raise ValueError("source identity is missing")
+        expected = screening_fingerprint(case, factors, source, geometry_audit)
+        actual = result.get("fingerprint", result.get("run_fingerprint"))
+        if actual != expected:
+            failures.append("runner fingerprint does not match canonical scheduled identity")
+    except ValueError as error:
+        failures.append(str(error))
+        expected = None
+    return {
+        "accepted": not failures,
+        "exclusion_reasons": failures,
+        "expected_fingerprint": expected,
+        "provided_fingerprint": result.get("fingerprint", result.get("run_fingerprint")),
+        "scheduled_factors": dict(factors),
+        "scheduled_resolution": case.solver.resolution,
+        "scheduled_geometry_audit": dict(geometry_audit),
+    }
+
+
 def _basin_score(first: Mapping[str, object], second: Mapping[str, object]) -> tuple[float, ...]:
     first_score = _mapping(first["audit"]).get("score_operands")  # type: ignore[index,union-attr]
     second_score = _mapping(second["audit"]).get("score_operands")  # type: ignore[index,union-attr]
@@ -660,7 +736,13 @@ def select_crossing_basin(records: Sequence[Mapping[str, object]]) -> dict[str, 
     by_gap: dict[float, list[dict[str, object]]] = {}
     for item in audited:
         factors = _mapping(_mapping(item["audit"])["factors"])  # type: ignore[index,union-attr]
-        if factors is not None and float(factors["transition_length_um"]) == 12.0:
+        if (
+            record.get("round") == "round1"
+            and factors is not None
+            and float(factors["gap_um"]) in ROUND1_GAPS
+            and float(factors["coupling_length_um"]) in ROUND1_LENGTHS
+            and float(factors["transition_length_um"]) == 12.0
+        ):
             by_gap.setdefault(float(factors["gap_um"]), []).append(item)
     basins = []
     for gap, items in by_gap.items():
@@ -676,6 +758,8 @@ def select_crossing_basin(records: Sequence[Mapping[str, object]]) -> dict[str, 
             right_factors = dict(_mapping(right_audit["factors"]) or {})
             left_length = float(left_factors["coupling_length_um"])
             right_length = float(right_factors["coupling_length_um"])
+            if ROUND1_LENGTHS.index(right_length) != ROUND1_LENGTHS.index(left_length) + 1:
+                continue
             crossing = left_length + (right_length - left_length) * (-left_error) / (right_error - left_error)
             basins.append({
                 "factors": {"gap_um": gap, "coupling_length_um": left_length},
@@ -756,24 +840,50 @@ def run_round(
             if invocation_cap is not None and len(ledger) >= invocation_cap:
                 stopped = True
                 break
-            result = runner(condition, case)
-            if not isinstance(result, Mapping):
-                result = {"failure_class": "invalid_runner_result"}
-            failure_class = result.get("failure_class")
-            ledger.append({
+            entry = {
                 "condition": condition,
                 "factor_key": list(key),
                 "invocation": len(ledger) + 1,
-                "failure_class": failure_class,
-            })
-            if failure_class == "infrastructure":
+                "failure_class": "pending",
+                "physical_result_present": False,
+            }
+            ledger.append(entry)
+            try:
+                result = runner(condition, case)
+            except Exception as error:  # Infrastructure exception has no physical result to preserve.
+                result = {"failure_class": "infrastructure", "infrastructure_error": repr(error)}
+            if not isinstance(result, Mapping):
+                result = {"failure_class": "invalid_runner_result"}
+            failure_class = result.get("failure_class")
+            physical_result_present = bool(
+                result.get("physical_result") is True or isinstance(result.get("metrics"), Mapping)
+            )
+            entry["physical_result_present"] = physical_result_present
+            if failure_class == "infrastructure" and physical_result_present:
+                failure_class = "contradictory_failure_classification"
+            elif failure_class == "physical" and not physical_result_present:
+                failure_class = "contradictory_failure_classification"
+            entry["failure_class"] = failure_class
+            if failure_class == "infrastructure" and not physical_result_present:
                 continue
             completed.add(key)
             record = dict(result)
-            record.setdefault("condition", condition)
-            record.setdefault("factors", dict(factors))
-            record.setdefault("resolution", case.solver.resolution)
-            record.setdefault("geometry_audit", coupler_geometry_audit(case))
+            record["failure_class"] = failure_class
+            geometry_audit = coupler_geometry_audit(case)
+            record["condition"] = condition
+            record["round"] = round_name
+            record["factors"] = dict(factors)
+            record["resolution"] = case.solver.resolution
+            record["geometry_audit"] = geometry_audit
+            record["scheduled_identity_audit"] = _scheduled_identity_audit(
+                result,
+                condition=condition,
+                round_name=round_name,
+                factors=factors,
+                case=case,
+                geometry_audit=geometry_audit,
+            )
+            record["candidate_audit"] = coupler_record_audit(record)
             records.append(record)
             break
         if stopped:
@@ -788,6 +898,7 @@ def run_round(
         "invocation_ledger": ledger,
         "solver_invocation_count": len(ledger),
         "completed_factor_keys": [list(key) for key in sorted(completed)],
+        "candidate_audits": [record["candidate_audit"] for record in records],
     }
 
 
@@ -821,29 +932,51 @@ def run_screening(
         runner,
         invocation_cap=25,
     )
-    finalist = select_finalist((*first_records, *second["records"]))
+    selection = finalist_selection_audit(second["records"])
+    finalist = selection["finalist"]
     return {
         "classification": "screening_candidate_selected" if finalist is not None else "not_run_screen_rejected",
         "round1": first,
         "round2": second,
         "crossing_basin": basin,
         "finalist": finalist,
+        "finalist_selection": selection,
         "solver_invocation_count": first["solver_invocation_count"] + second["solver_invocation_count"],
     }
 
 
-def select_finalist(records: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
-    """Return exactly one highest-ranked passing R10 record, or fail closed."""
+def finalist_selection_audit(records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Serialize every candidate audit and reject identity or rank ambiguity."""
     passing: list[tuple[Mapping[str, object], Mapping[str, object]]] = []
+    candidate_audits = []
     for record in records:
-        audit = coupler_record_audit(record)
+        audit = _mapping(record.get("candidate_audit")) or coupler_record_audit(record)
+        candidate_audits.append({
+            "fingerprint": record.get("fingerprint", record.get("run_fingerprint")),
+            "factors": record.get("factors"),
+            "audit": audit,
+        })
         if audit["accepted"] is True:
             passing.append((record, audit))
     fingerprints = [record.get("fingerprint", record.get("run_fingerprint")) for record, _ in passing]
     duplicate_fingerprints = {value for value in fingerprints if fingerprints.count(value) > 1}
-    passing = [item for item in passing if item[0].get("fingerprint", item[0].get("run_fingerprint")) not in duplicate_fingerprints]
+    if duplicate_fingerprints:
+        return {
+            "accepted": False,
+            "classification": "ambiguous_finalist_identity",
+            "finalist": None,
+            "candidate_audits": candidate_audits,
+            "duplicate_fingerprints": sorted(str(value) for value in duplicate_fingerprints),
+            "tie_break_order": ["imbalance", "absolute_signed_residual", "minimum_right_purity_desc", "aggregate_purity_desc", "forward_transmission_desc", "transition_length", "coupling_length", "gap_desc"],
+        }
     if not passing:
-        return None
+        return {
+            "accepted": False,
+            "classification": "not_run_screen_rejected",
+            "finalist": None,
+            "candidate_audits": candidate_audits,
+            "tie_break_order": ["imbalance", "absolute_signed_residual", "minimum_right_purity_desc", "aggregate_purity_desc", "forward_transmission_desc", "transition_length", "coupling_length", "gap_desc"],
+        }
 
     def order(item: tuple[Mapping[str, object], Mapping[str, object]]) -> tuple[float, ...]:
         score = _mapping(item[1]["score_operands"]) or {}
@@ -858,5 +991,36 @@ def select_finalist(records: Sequence[Mapping[str, object]]) -> dict[str, object
             -float(score["gap_um"]),
         )
 
-    finalist = min(passing, key=order)[0]
-    return finalist if isinstance(finalist, dict) else dict(finalist)
+    ordered = sorted(passing, key=order)
+    tie_break_evidence = [
+        {
+            "fingerprint": record.get("fingerprint", record.get("run_fingerprint")),
+            "score": list(order((record, audit))),
+        }
+        for record, audit in ordered
+    ]
+    if len(ordered) > 1 and order(ordered[0]) == order(ordered[1]):
+        return {
+            "accepted": False,
+            "classification": "ambiguous_finalist_rank",
+            "finalist": None,
+            "candidate_audits": candidate_audits,
+            "tie_break_evidence": tie_break_evidence,
+            "tie_break_order": ["imbalance", "absolute_signed_residual", "minimum_right_purity_desc", "aggregate_purity_desc", "forward_transmission_desc", "transition_length", "coupling_length", "gap_desc"],
+        }
+    finalist = ordered[0][0]
+    return {
+        "accepted": True,
+        "classification": "screening_candidate_selected",
+        "finalist": finalist if isinstance(finalist, dict) else dict(finalist),
+        "candidate_audits": candidate_audits,
+        "tie_break_evidence": tie_break_evidence,
+        "tie_break_order": ["imbalance", "absolute_signed_residual", "minimum_right_purity_desc", "aggregate_purity_desc", "forward_transmission_desc", "transition_length", "coupling_length", "gap_desc"],
+    }
+
+
+def select_finalist(records: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
+    """Return exactly one unambiguous highest-ranked passing R10 record."""
+    selection = finalist_selection_audit(records)
+    finalist = selection["finalist"]
+    return finalist if isinstance(finalist, dict) else None

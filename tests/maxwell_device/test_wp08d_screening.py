@@ -42,6 +42,7 @@ def _record(
             "transition_length_um": transition,
         },
         "resolution": 10,
+        "round": "round1",
         "fingerprint": f"r10-{gap}-{length}-{transition}",
         "source_identity": _source_identity(),
         "geometry_audit": {"accepted": True},
@@ -270,16 +271,16 @@ def test_finalist_order_is_exact_and_unique() -> None:
     baseline = _record()
     worse_imbalance = _record(gap=0.6, bar=0.51, cross=0.49)
     worse_residual = _record(gap=0.5, residual=0.015)
-    lower_minimum_purity = _record(gap=0.3)
+    lower_minimum_purity = _record(gap=0.31)
     lower_minimum_purity["metrics"]["output_mode_purities"]["bar_right"] = 0.96
-    lower_aggregate_purity = _record(gap=0.2)
+    lower_aggregate_purity = _record(gap=0.32)
     lower_aggregate_purity["metrics"]["aggregate_modal_ledger"]["purity"] = 0.97
-    lower_transmission = _record(gap=0.1, bar=0.48, cross=0.49, residual=0.03)
+    lower_transmission = _record(gap=0.33, bar=0.48, cross=0.49, residual=0.03)
     lower_transmission["metrics"]["power_balance_residual"] = 0.02
     lower_transmission["metrics"]["physical_port_fluxes"]["passive_left"] = 0.01
-    longer_transition = _record(gap=0.7, transition=14.0)
-    longer_length = _record(gap=0.8, length=6.0)
-    smaller_gap = _record(gap=0.3)
+    longer_transition = _record(gap=0.34, transition=14.0)
+    longer_length = _record(gap=0.35, length=6.0)
+    smaller_gap = _record(gap=0.36)
 
     finalist = campaign.select_finalist((
         worse_imbalance, worse_residual, lower_minimum_purity,
@@ -288,6 +289,139 @@ def test_finalist_order_is_exact_and_unique() -> None:
     ))
 
     assert finalist is baseline
+
+
+def _scheduled_record(condition, case, *, round_name: str, **kwargs):
+    factors = campaign.coupler_geometry_audit(case)["factor_record"]
+    record = _record(
+        gap=factors["gap_um"],
+        length=factors["coupling_length_um"],
+        transition=factors["transition_length_um"],
+        **kwargs,
+    )
+    record["round"] = round_name
+    record["geometry_audit"] = campaign.coupler_geometry_audit(case)
+    record["fingerprint"] = campaign.screening_fingerprint(
+        case, factors, record["source_identity"], campaign.coupler_geometry_audit(case)
+    )
+    return record
+
+
+def test_screening_rejects_when_round2_has_no_passing_point_without_round1_fallback() -> None:
+    """A broad-screen pass is a basin seed, never a substitute finalist."""
+    def runner(condition, case):
+        factors = campaign.coupler_geometry_audit(case)["factor_record"]
+        if condition.startswith("round1"):
+            return _scheduled_record(
+                condition,
+                case,
+                round_name="round1",
+                bar=0.50 if factors["coupling_length_um"] <= 2.0 else 0.49,
+                cross=0.49 if factors["coupling_length_um"] <= 2.0 else 0.50,
+            )
+        record = _scheduled_record(condition, case, round_name="round2")
+        record["metrics"]["accepted"] = False
+        return record
+
+    summary = campaign.run_screening(campaign.load_parent(), runner)
+
+    assert summary["round1"]["candidate_audits"]
+    assert summary["round2"]["records"]
+    assert summary["classification"] == "not_run_screen_rejected"
+    assert summary["finalist"] is None
+
+
+def test_round2_cap_stops_before_a_twenty_sixth_infrastructure_retry() -> None:
+    """The invocation counter must be incremented before, and capped before, calls."""
+    candidates = campaign.round2_candidates(
+        campaign.load_parent(),
+        {"factors": {"gap_um": 0.4}, "interpolated_crossing_length_um": 5.2},
+    )
+    calls = []
+
+    def runner(condition, case):
+        calls.append((condition, case))
+        return {"failure_class": "infrastructure"}
+
+    summary = campaign.run_round("round2", candidates, runner, invocation_cap=25)
+
+    assert summary["classification"] == "stopped_round2_invocation_cap"
+    assert len(calls) == 25
+    assert summary["solver_invocation_count"] == 25
+    assert [entry["invocation"] for entry in summary["invocation_ledger"]] == list(range(1, 26))
+
+
+def test_infrastructure_label_with_physical_result_is_rejected_without_retry() -> None:
+    """A completed physical result cannot be reclassified as retryable infrastructure."""
+    condition, _, case = campaign.round1_candidates(campaign.load_parent())[0]
+    calls = []
+
+    def runner(current_condition, current_case):
+        calls.append(current_condition)
+        record = _scheduled_record(current_condition, current_case, round_name="round1")
+        record["failure_class"] = "infrastructure"
+        return record
+
+    summary = campaign.run_round("round1", ((condition, campaign.round1_candidates(campaign.load_parent())[0][1], case),), runner)
+
+    assert calls == [condition]
+    assert summary["invocation_ledger"][0]["failure_class"] == "contradictory_failure_classification"
+    assert summary["records"][0]["candidate_audit"]["accepted"] is False
+
+
+def test_crossing_basin_requires_exact_grid_neighbors_without_bridging_missing_lengths() -> None:
+    """A sign change across an omitted or off-grid length is not a broad-screen bracket."""
+    skipped = (
+        _record(gap=0.4, length=2.0, bar=0.50, cross=0.49),
+        _record(gap=0.4, length=6.0, bar=0.49, cross=0.50),
+    )
+    off_grid = (
+        _record(gap=0.4, length=4.0, bar=0.50, cross=0.49),
+        _record(gap=0.4, length=5.0, bar=0.49, cross=0.50),
+    )
+
+    assert campaign.select_crossing_basin(skipped) is None
+    assert campaign.select_crossing_basin(off_grid) is None
+
+
+def test_run_round_overwrites_scheduled_fields_and_rejects_stale_fingerprint() -> None:
+    """Runner output cannot rewrite a scheduled case or pass with another case identity."""
+    condition, factors, case = campaign.round1_candidates(campaign.load_parent())[0]
+
+    def runner(_condition, current_case):
+        record = _scheduled_record(condition, current_case, round_name="round1")
+        record["factors"] = {"gap_um": 0.6, "coupling_length_um": 10.0, "transition_length_um": 12.0}
+        record["resolution"] = 14
+        record["geometry_audit"] = {"accepted": False}
+        record["fingerprint"] = "stale-identity"
+        return record
+
+    summary = campaign.run_round("round1", ((condition, factors, case),), runner)
+    record = summary["records"][0]
+
+    assert record["factors"] == factors
+    assert record["resolution"] == 10
+    assert record["geometry_audit"] == campaign.coupler_geometry_audit(case)
+    assert record["candidate_audit"]["accepted"] is False
+    assert any("fingerprint" in reason for reason in record["candidate_audit"]["exclusion_reasons"])
+
+
+def test_finalist_rejects_equal_rank_and_duplicate_identity_as_ambiguous() -> None:
+    """A tied or duplicated passing finalist must fail closed rather than use input order."""
+    first = _record(gap=0.4, length=5.0)
+    second = _record(gap=0.4, length=5.0)
+    second["fingerprint"] = "a-distinct-but-equal-score"
+
+    selection = campaign.finalist_selection_audit((first, second))
+
+    assert selection["accepted"] is False
+    assert selection["classification"] == "ambiguous_finalist_rank"
+    assert campaign.select_finalist((first, second)) is None
+
+    second["fingerprint"] = first["fingerprint"]
+    duplicate = campaign.finalist_selection_audit((first, second))
+    assert duplicate["accepted"] is False
+    assert duplicate["classification"] == "ambiguous_finalist_identity"
 
 
 def test_source_digest_covers_wp08d_campaign(tmp_path, monkeypatch) -> None:

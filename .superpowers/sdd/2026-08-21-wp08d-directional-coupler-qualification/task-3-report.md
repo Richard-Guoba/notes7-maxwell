@@ -63,3 +63,47 @@ The required geometry audit runs against every generated candidate. This makes
 the focused tests intentionally slower (roughly 3 minutes for Task 3) but
 preserves the requirement that invalid geometry is rejected before scheduling
 any solver call.
+
+## Reviewer-fix addendum (round 1/5)
+
+### RED → GREEN evidence
+
+New isolated RED tests first demonstrated the absent ambiguity-selection
+interface and then exercised the reviewer findings: no Round 1 finalist
+fallback, the invocation-25 boundary, infrastructure-with-physical-result,
+exact-grid adjacency, scheduled identity mismatch, and ambiguous finalist
+identity/rank. During the first combined focused run, two test failures exposed
+an uninitialized fail-closed audit local for a bare physical-failure record and
+the need to propagate a contradictory failure classification into the record
+audit. Both regressions were fixed; their focused rerun was GREEN:
+
+```text
+2 passed in 98.20s (0:01:38)
+```
+
+### Changes verified
+
+- Round 2 alone supplies a finalist; all rejected Round 2 candidates produce
+  `not_run_screen_rejected`, never a Round 1 fallback.
+- The invocation ledger is created before every runner call, caps Round 2 at
+  25 calls including retries, retries only infrastructure failures without a
+  physical result, and rejects contradictory classifications.
+- Broad basins require explicit Round 1 stage records at exact grid points and
+  immediately neighboring grid lengths.
+- Runner-provided scheduled labels are overwritten; the returned fingerprint,
+  canonical R10 case, factors, source identity, and complete geometry audit are
+  independently checked.
+- Every executed candidate includes a serialized audit. Finalist selection
+  serializes candidate audits, score operands, and tie-break evidence and
+  rejects duplicate identities or equal final ranks.
+
+### Focused verification
+
+The prescribed focused selection was rerun after the reviewer fixes:
+
+```text
+115 passed in 466.19s (0:07:46)
+```
+
+No repository-wide pytest invocation or numerical simulation was run for this
+fix round.
