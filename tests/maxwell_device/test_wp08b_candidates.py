@@ -43,8 +43,11 @@ def test_y_has_connected_throat_mirrored_branches_and_forward_outputs() -> None:
     audit = campaign.connected_y_audit(case)
     layout = build_path_layout(case, validate_ports=True)
 
-    assert case.boundaries.cell_size_um == (38.0, 12.0)
-    assert layout.cell_size == (38.0, 12.0)
+    assert case.boundaries.cell_size_um == (40.0, 12.0)
+    assert layout.cell_size == (40.0, 12.0)
+    assert next(
+        path for path in case.geometry.paths if path.name == "upper_branch"
+    ).length_um == 12.0
     assert audit["input_throat_overlap_um"] == pytest.approx(0.5)
     assert audit["throat_exit_y_um"] == [-1.0, 1.0]
     assert audit["branch_start_centers_um"] == {
