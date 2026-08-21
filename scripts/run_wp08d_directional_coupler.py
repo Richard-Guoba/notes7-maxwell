@@ -1186,6 +1186,8 @@ def _validate_bundle(
         raise ValueError(f"WP-08D bundle parent identity mismatch: {root}")
     if result.get("solver_versions") != dict(versions):
         raise ValueError(f"WP-08D bundle solver version mismatch: {root}")
+    if manifest.get("execution") != result.get("execution"):
+        raise ValueError(f"WP-08D bundle manifest execution identity mismatch: {root}")
     fingerprint = result_fingerprint(
         case=case, resolution=case.solver.resolution, solver_versions=versions,
         source_identity=source, study_id=STUDY_ID, parent_case=parent_case,
@@ -1202,6 +1204,13 @@ def _validate_bundle(
         if not isinstance(item, Mapping):
             raise ValueError(f"WP-08D bundle manifest entry is malformed: {root}")
         path = root / str(item.get("path"))
+        try:
+            resolved_root = root.resolve(strict=True)
+            resolved_path = path.resolve(strict=True)
+        except OSError as error:
+            raise ValueError(f"WP-08D bundle manifest path is invalid: {path}") from error
+        if resolved_root not in resolved_path.parents or path.is_symlink():
+            raise ValueError(f"WP-08D bundle manifest path escapes bundle: {path}")
         if (
             not path.is_file() or path.stat().st_size != item.get("bytes")
             or hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256")
@@ -1211,6 +1220,8 @@ def _validate_bundle(
     history = Path(str(execution.get("execution_history_path"))) if execution else None
     if execution is None or not execution.get("execution_id") or history is None or not history.is_file():
         raise ValueError(f"WP-08D bundle producer execution history is missing: {root}")
+    if history.name != f"{execution['execution_id']}.json" or history.parent.name != "execution-history":
+        raise ValueError(f"WP-08D bundle producer execution history location is invalid: {root}")
     if json.loads(history.read_text(encoding="utf-8")) != dict(execution):
         raise ValueError(f"WP-08D bundle producer execution history mismatch: {root}")
     if candidate_fingerprint is not None and result.get("ranking", {}).get("candidate_fingerprint") != candidate_fingerprint:
@@ -1459,7 +1470,7 @@ def run_sensitivity(
                 for name, value in deltas.items() if value > 0.02
             )
         except ValueError as error:
-            deltas = {name: math.nan for name in SENSITIVITY_METRICS}
+            deltas = {}
             item_failures.append(str(error))
         item_failures = list(dict.fromkeys(item_failures))
         failures.extend(f"{condition}: {failure}" for failure in item_failures)
@@ -1540,6 +1551,8 @@ def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) 
     files = manifest_record.get("files")
     if not isinstance(files, list):
         raise ValueError(f"{stage} summary manifest entries are missing")
+    if "summary.json" not in {item.get("path") for item in files if isinstance(item, Mapping)}:
+        raise ValueError(f"{stage} summary.json is absent from its immutable manifest")
     for item in files:
         if not isinstance(item, Mapping):
             raise ValueError(f"{stage} summary manifest entry is malformed")
@@ -1625,12 +1638,19 @@ def _stage_execution(output: Path, stage: str, source: Mapping[str, object]) -> 
 
 def _run_round1_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
-    _, preflight = _read_stage_summary(output, "preflight", source)
+    preflight_path, preflight = _read_stage_summary(output, "preflight", source)
+    if preflight.get("classification") != "preflight_ready":
+        _publish_stage(output, "screen-round1", source, {
+            "classification": "not_run_preflight_rejected", "records": [],
+            "solver_invocation_count": 0, "exclusions": ["preflight rejected"],
+            "parent_preflight_summary": str(preflight_path),
+        })
+        return 0
     execution, versions = _stage_execution(output, "screen-round1", source)
     parent = load_parent()
     summary = run_round(parent, "round1", round1_candidates(parent), source,
         _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="screen-round1"))
-    summary.update(parent_preflight_classification=preflight.get("classification"), solver_versions=dict(versions), producer_execution=execution)
+    summary.update(parent_preflight_summary=str(preflight_path), parent_preflight_classification=preflight.get("classification"), solver_versions=dict(versions), producer_execution=execution)
     _publish_stage(output, "screen-round1", source, summary)
     return 0
 

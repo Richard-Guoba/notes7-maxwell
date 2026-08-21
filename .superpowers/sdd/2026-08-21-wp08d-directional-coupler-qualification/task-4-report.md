@@ -70,6 +70,21 @@ Focused fix-round commands/results:
 1 passed in 24.67s
 ```
 
+## Fix round 2
+
+- Stage summaries now require their own `summary.json` hash in the predecessor manifest before they can be consumed. Round 1 records a preflight ancestor and publishes `not_run_preflight_rejected` with zero solver calls when preflight rejects.
+- Bundle manifest paths are resolved beneath the bundle, symlink/path escapes are rejected, and result/manifest execution identity plus the canonical `execution-history/<execution_id>.json` location are required.
+- Rejected sensitivity comparisons serialize an empty delta object with explicit finite failure text instead of NaN placeholders.
+
+```text
+... pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_campaign.py::test_stage_summary_reader_requires_summary_hash_and_aggregation_history \
+  tests/maxwell_device/test_wp08d_campaign.py::test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse
+2 passed in 3.81s
+```
+
+The prescribed compatibility command was started with all requested focused files. The execution harness terminated the noninteractive process at its 30-second tool limit after 20 progress dots, before a final count; this is not recorded as a passing full matrix.
+
 ## Concerns
 
 - The deliberately focused test run of one existing Task 3 screening test was interrupted by the execution harness's 30-second command limit after two selected tests had passed; it is not recorded as a passing suite.

@@ -126,8 +126,10 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
     )
     root = tmp_path / fingerprint
     root.mkdir()
-    execution = {"execution_id": "evidence-1", "execution_history_path": str(tmp_path / "execution.json")}
-    (tmp_path / "execution.json").write_text(json.dumps(execution), encoding="utf-8")
+    history = tmp_path / "execution-history" / "evidence-1.json"
+    history.parent.mkdir()
+    execution = {"execution_id": "evidence-1", "execution_history_path": str(history)}
+    history.write_text(json.dumps(execution), encoding="utf-8")
     (root / "input.json").write_text(json.dumps(case.canonical_record()), encoding="utf-8")
     result = {
         "case_id": case.case_id, "resolution": case.solver.resolution,
@@ -144,7 +146,7 @@ def test_immutable_bundle_validation_rejects_stale_or_corrupt_reuse(tmp_path) ->
         {"path": path.name, "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         for path in root.iterdir()
     ]
-    (root / "manifest.json").write_text(json.dumps({"fingerprint": fingerprint, "source_identity": source, "study_id": campaign.STUDY_ID, "parent_case": None, "files": files}), encoding="utf-8")
+    (root / "manifest.json").write_text(json.dumps({"fingerprint": fingerprint, "source_identity": source, "study_id": campaign.STUDY_ID, "parent_case": None, "execution": execution, "files": files}), encoding="utf-8")
 
     validated = campaign._validate_bundle(root, case, versions, source)
     assert validated["producer_execution"] == execution
@@ -177,6 +179,21 @@ def test_raw_drift_above_fixed_boundary_rejects_without_tolerance_coercion() -> 
     )
     assert summary["eligible_for_sensitivity"] is False
     assert any("drift exceeds" in failure for failure in summary["failures"])
+
+
+def test_stage_summary_reader_requires_summary_hash_and_aggregation_history(tmp_path) -> None:
+    """A predecessor may not be selected by directory name without its own immutable evidence."""
+    source = _source_identity()
+    root = tmp_path / "screen-round1" / "execution"
+    root.mkdir(parents=True)
+    execution = {"execution_id": "execution", "execution_history_path": str(tmp_path / "history.json")}
+    (tmp_path / "history.json").write_text(json.dumps(execution), encoding="utf-8")
+    summary = {"stage": "screen-round1", "source_identity": source, "execution": execution, "summary": {"classification": "completed"}}
+    (root / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    (root / "campaign-manifest.json").write_text(json.dumps({"source_identity": source, "files": []}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="summary.json"):
+        campaign._read_stage_summary(tmp_path, "screen-round1", source)
 
 
 def test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift() -> None:
