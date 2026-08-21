@@ -190,6 +190,10 @@ class _FakeMeep:
             self.kwargs = kwargs
 
     @staticmethod
+    def Medium(**kwargs):
+        return SimpleNamespace(**kwargs)
+
+    @staticmethod
     def count_processors():
         return 1
 

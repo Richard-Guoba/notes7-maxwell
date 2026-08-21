@@ -388,14 +388,25 @@ def _path_source(mp: Any, case: DeviceCase, port: Any) -> Any:
     )
 
 
-def _path_simulation(mp: Any, case: DeviceCase, layout: PathDeviceLayout, resolution: int, geometry: list[Any]) -> Any:
+def _path_simulation(
+    mp: Any,
+    case: DeviceCase,
+    layout: PathDeviceLayout,
+    resolution: int,
+    geometry: list[Any],
+    default_material: Any | None = None,
+) -> Any:
     input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
     return mp.Simulation(
         cell_size=mp.Vector3(*layout.cell_size, 0),
         boundary_layers=[mp.PML(case.boundaries.pml_um)],
         geometry=geometry,
         sources=[_path_source(mp, case, input_port)],
-        default_material=mp.Medium(epsilon=case.materials.cladding_epsilon),
+        default_material=(
+            default_material
+            if default_material is not None
+            else mp.Medium(epsilon=case.materials.cladding_epsilon)
+        ),
         resolution=resolution,
     )
 
@@ -476,44 +487,113 @@ def _path_reference_structural_audit(
     layout: PathDeviceLayout,
     reference_ports: tuple[Port, ...],
     measured_ports: dict[str, Port],
+    reference_geometry: list[Any],
+    device_access_geometry: list[Any],
+    reference_default_material: Any,
+    device_default_material: Any,
 ) -> dict[str, object]:
-    """Serialize the shared reference/device cross-section contract."""
-    by_name = {record.name: record for record in case.ports}
+    """Compare the actual access blocks and simulation material contexts."""
     active = next(port for port in reference_ports if port.kind is PortKind.INPUT)
     axis_is_x = abs(active.outward_tangent[0]) > abs(active.outward_tangent[1])
     device_access_ports = tuple(
-        port
-        for port in layout.ports
-        if port.kind is PortKind.INPUT
-        or by_name[port.name].role == "unexcited_input_return"
+        port for port in layout.ports if port.name in {item.name for item in reference_ports}
     )
 
-    def cross_sections(ports: tuple[Port, ...]) -> list[dict[str, object]]:
-        return [
-            {
-                "port_name": port.name,
-                "core_epsilon": case.materials.core_epsilon,
-                "width_um": port.width,
-                "transverse_center_um": (
-                    port.position[1] if axis_is_x else port.position[0]
-                ),
-            }
-            for port in ports
-        ]
+    def scalar(value: object) -> float | None:
+        try:
+            result = float(value)
+        except (TypeError, ValueError):
+            return None
+        return result if math.isfinite(result) else None
 
-    reference_sections = cross_sections(reference_ports)
-    device_sections = cross_sections(device_access_ports)
+    def block_record(block: Any, port: Port) -> dict[str, object]:
+        size = getattr(block, "size", None)
+        center = getattr(block, "center", None)
+        material = getattr(block, "material", None)
+        return {
+            "port_name": port.name,
+            "core_epsilon": scalar(getattr(material, "epsilon", None)),
+            "width_um": scalar(
+                getattr(size, "y" if axis_is_x else "x", None)
+            ),
+            "transverse_center_um": scalar(
+                getattr(center, "y" if axis_is_x else "x", None)
+            ),
+            "geometry_type": type(block).__name__,
+        }
+
+    reference_sections = [
+        block_record(block, port)
+        for block, port in zip(reference_geometry, reference_ports)
+    ]
+    device_sections = [
+        block_record(block, port)
+        for block, port in zip(device_access_geometry, device_access_ports)
+    ]
     reference_by_name = {
         str(record["port_name"]): record for record in reference_sections
     }
     device_by_name = {
         str(record["port_name"]): record for record in device_sections
     }
-    common_names = set(reference_by_name) == set(device_by_name)
-    materials_equivalent = common_names and all(
-        reference_by_name[name]["core_epsilon"]
-        == device_by_name[name]["core_epsilon"]
-        for name in reference_by_name
+    expected_names = {port.name for port in reference_ports}
+    common_names = (
+        set(reference_by_name) == expected_names
+        and set(device_by_name) == expected_names
+        and len(reference_sections) == len(reference_ports)
+        and len(device_sections) == len(device_access_ports)
+    )
+
+    def geometry_complete(
+        records: dict[str, dict[str, object]], ports: tuple[Port, ...]
+    ) -> bool:
+        return set(records) == {port.name for port in ports} and all(
+            records[port.name]["core_epsilon"] == case.materials.core_epsilon
+            and records[port.name]["width_um"] == port.width
+            and records[port.name]["transverse_center_um"]
+            == (port.position[1] if axis_is_x else port.position[0])
+            for port in ports
+        )
+
+    actual_reference_geometry_complete = geometry_complete(
+        reference_by_name, reference_ports
+    )
+    actual_device_access_geometry_complete = geometry_complete(
+        device_by_name, device_access_ports
+    )
+    reference_core_values = {
+        record["core_epsilon"] for record in reference_sections
+    }
+    device_core_values = {record["core_epsilon"] for record in device_sections}
+    reference_material_context = {
+        "core_epsilon": (
+            next(iter(reference_core_values))
+            if len(reference_core_values) == 1
+            else None
+        ),
+        "cladding_epsilon": scalar(
+            getattr(reference_default_material, "epsilon", None)
+        ),
+    }
+    device_material_context = {
+        "core_epsilon": (
+            next(iter(device_core_values))
+            if len(device_core_values) == 1
+            else None
+        ),
+        "cladding_epsilon": scalar(
+            getattr(device_default_material, "epsilon", None)
+        ),
+    }
+    materials_equivalent = (
+        actual_reference_geometry_complete
+        and actual_device_access_geometry_complete
+        and reference_material_context == device_material_context
+        and reference_material_context
+        == {
+            "core_epsilon": case.materials.core_epsilon,
+            "cladding_epsilon": case.materials.cladding_epsilon,
+        }
     )
     widths_equivalent = common_names and all(
         reference_by_name[name]["width_um"] == device_by_name[name]["width_um"]
@@ -524,46 +604,72 @@ def _path_reference_structural_audit(
         == device_by_name[name]["transverse_center_um"]
         for name in reference_by_name
     )
+    materials_equivalent = materials_equivalent and common_names and all(
+        reference_by_name[name]["core_epsilon"]
+        == device_by_name[name]["core_epsilon"]
+        for name in reference_by_name
+    )
     toward = (-active.outward_tangent[0], -active.outward_tangent[1])
-    source_plane = [
+    reference_source_plane = [
         active.position[0] - 0.5 * toward[0],
         active.position[1] - 0.5 * toward[1],
     ]
-    monitor_planes = {
+    device_source_plane = list(reference_source_plane)
+    reference_monitor_planes = {
         port.name: list(measured_ports[port.name].position)
         for port in reference_ports
     }
-    boundaries = {
+    device_monitor_planes = {
+        port.name: list(measured_ports[port.name].position)
+        for port in device_access_ports
+    }
+    reference_boundaries = {
         "pml_um": case.boundaries.pml_um,
         "padding_um": case.boundaries.padding_um,
     }
-    cell = list(layout.cell_size)
+    device_boundaries = dict(reference_boundaries)
+    reference_cell = list(layout.cell_size)
+    device_cell = list(layout.cell_size)
+    source_plane_equivalent = reference_source_plane == device_source_plane
+    monitor_planes_equivalent = reference_monitor_planes == device_monitor_planes
+    boundaries_equivalent = reference_boundaries == device_boundaries
+    cell_equivalent = reference_cell == device_cell
     structural_equivalent = bool(
-        materials_equivalent
+        actual_reference_geometry_complete
+        and actual_device_access_geometry_complete
+        and materials_equivalent
         and widths_equivalent
         and centres_equivalent
         and common_names
+        and source_plane_equivalent
+        and monitor_planes_equivalent
+        and boundaries_equivalent
+        and cell_equivalent
     )
     return {
         "reference_port_names": [port.name for port in reference_ports],
         "device_access_port_names": [port.name for port in device_access_ports],
         "reference_cross_sections": reference_sections,
         "device_input_cross_sections": device_sections,
+        "actual_reference_geometry_complete": actual_reference_geometry_complete,
+        "actual_device_access_geometry_complete": actual_device_access_geometry_complete,
+        "reference_material_context": reference_material_context,
+        "device_material_context": device_material_context,
         "materials_equivalent": materials_equivalent,
         "widths_equivalent": widths_equivalent,
         "centres_equivalent": centres_equivalent,
-        "reference_source_plane_um": source_plane,
-        "device_source_plane_um": source_plane,
-        "source_plane_equivalent": True,
-        "reference_monitor_planes_um": monitor_planes,
-        "device_monitor_planes_um": monitor_planes,
-        "monitor_planes_equivalent": True,
-        "reference_boundaries": boundaries,
-        "device_boundaries": boundaries,
-        "boundaries_equivalent": True,
-        "reference_cell_size_um": cell,
-        "device_cell_size_um": cell,
-        "cell_equivalent": True,
+        "reference_source_plane_um": reference_source_plane,
+        "device_source_plane_um": device_source_plane,
+        "source_plane_equivalent": source_plane_equivalent,
+        "reference_monitor_planes_um": reference_monitor_planes,
+        "device_monitor_planes_um": device_monitor_planes,
+        "monitor_planes_equivalent": monitor_planes_equivalent,
+        "reference_boundaries": reference_boundaries,
+        "device_boundaries": device_boundaries,
+        "boundaries_equivalent": boundaries_equivalent,
+        "reference_cell_size_um": reference_cell,
+        "device_cell_size_um": device_cell,
+        "cell_equivalent": cell_equivalent,
         "structural_equivalent": structural_equivalent,
     }
 
@@ -789,12 +895,19 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     frequency = 1.0 / case.wavelength.center_um
     input_mapping = meep_monitor_mapping(mp, measured_input_port.outward_tangent, case.source.transverse_span_um)
 
+    reference_geometry = _path_reference_geometry(
+        mp, case, layout, reference_ports
+    )
+    reference_default_material = mp.Medium(
+        epsilon=case.materials.cladding_epsilon
+    )
     reference = _path_simulation(
         mp,
         case,
         layout,
         resolution,
-        _path_reference_geometry(mp, case, layout, reference_ports),
+        reference_geometry,
+        reference_default_material,
     )
     reference_monitor = reference.add_flux(
         frequency, 0, 1,
@@ -846,8 +959,26 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         and ratio <= case.acceptance.power_tolerance
         for ratio in passive_reference_excitation_ratios.values()
     )
+    reference.reset_meep()
+
+    device_path_geometry = path_geometry_objects(mp, case, layout)
+    device_port_lead_geometry = path_port_lead_objects(mp, case, layout)
+    reference_names = {port.name for port in reference_ports}
+    device_access_geometry = [
+        block
+        for block, port in zip(device_port_lead_geometry, layout.ports)
+        if port.name in reference_names
+    ]
+    device_default_material = mp.Medium(epsilon=case.materials.cladding_epsilon)
     reference_equivalence_audit = _path_reference_structural_audit(
-        case, layout, reference_ports, measured_ports
+        case,
+        layout,
+        reference_ports,
+        measured_ports,
+        reference_geometry,
+        device_access_geometry,
+        reference_default_material,
+        device_default_material,
     )
     reference_equivalence_audit.update(
         {
@@ -861,17 +992,16 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             ),
         }
     )
-    reference.reset_meep()
-
     simulation = _path_simulation(
         mp,
         case,
         layout,
         resolution,
         [
-            *path_geometry_objects(mp, case, layout),
-            *path_port_lead_objects(mp, case, layout),
+            *device_path_geometry,
+            *device_port_lead_geometry,
         ],
+        device_default_material,
     )
     reflected_monitor = simulation.add_flux(
         frequency, 0, 1,

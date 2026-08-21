@@ -178,6 +178,7 @@ def _solve_fake_four_port(
     passive_flux: float = 1.0,
     reference_passive_flux: float = 0.0,
     incomplete_right: bool = False,
+    device_access_geometry: str = "actual",
 ):
     simulations = iter(
         (
@@ -196,7 +197,23 @@ def _solve_fake_four_port(
         meep_backend, "_path_simulation", lambda *_args: next(simulations)
     )
     monkeypatch.setattr(meep_backend, "path_geometry_objects", lambda *_args: [])
-    monkeypatch.setattr(meep_backend, "path_port_lead_objects", lambda *_args: [])
+    if device_access_geometry == "missing":
+        monkeypatch.setattr(
+            meep_backend, "path_port_lead_objects", lambda *_args: []
+        )
+    elif device_access_geometry == "mismatched":
+        lead_builder = meep_backend.path_port_lead_objects
+
+        def mismatched_leads(*args):
+            leads = lead_builder(*args)
+            leads[0].size.y = 0.65
+            return leads
+
+        monkeypatch.setattr(
+            meep_backend, "path_port_lead_objects", mismatched_leads
+        )
+    elif device_access_geometry != "actual":
+        raise ValueError(f"unknown device access geometry: {device_access_geometry}")
     monkeypatch.setattr(
         meep_backend, "_run_until_decayed", lambda *_args: 0.0005
     )
@@ -220,10 +237,41 @@ def test_wp08d_reference_audit_covers_structure_and_passive_excitation(
     assert audit["boundaries_equivalent"] is True
     assert audit["cell_equivalent"] is True
     assert audit["structural_equivalent"] is True
+    assert audit["reference_material_context"] == {
+        "core_epsilon": 4.0,
+        "cladding_epsilon": 2.0736,
+    }
+    assert audit["device_material_context"] == audit[
+        "reference_material_context"
+    ]
+    assert [record["width_um"] for record in audit["reference_cross_sections"]] == [
+        0.66,
+        0.66,
+    ]
+    assert [record["width_um"] for record in audit["device_input_cross_sections"]] == [
+        0.66,
+        0.66,
+    ]
     assert audit["passive_reference_fluxes"] == {"passive_left": 0.0}
     assert audit["passive_reference_excitation_ratios"] == {"passive_left": 0.0}
     assert audit["passive_reference_excitation_accepted"] is True
     assert audit["accepted"] is True
+
+
+@pytest.mark.parametrize("device_access_geometry", ["missing", "mismatched"])
+def test_wp08d_reference_rejects_absent_or_mismatched_device_access_blocks(
+    monkeypatch, device_access_geometry
+) -> None:
+    """Port metadata cannot certify geometry that was not passed to the device."""
+    metrics = _solve_fake_four_port(
+        monkeypatch, device_access_geometry=device_access_geometry
+    ).metrics
+    audit = metrics["reference_equivalence_audit"]
+
+    assert audit["actual_device_access_geometry_complete"] is False
+    assert audit["structural_equivalent"] is False
+    assert audit["accepted"] is False
+    assert metrics["accepted"] is False
 
 
 @pytest.mark.parametrize("passive_flux", [2.1, float("nan")])
@@ -328,6 +376,21 @@ def test_single_input_reference_does_not_infer_a_second_guide(
         layout.cell_size[0] + 2.0,
         1.0,
     )
+    device_leads = meep_backend.path_port_lead_objects(fake_mp, case, layout)
+    cladding = fake_mp.Medium(epsilon=case.materials.cladding_epsilon)
+    audit = meep_backend._path_reference_structural_audit(
+        case,
+        layout,
+        ports,
+        {port.name: port for port in layout.ports},
+        blocks,
+        [device_leads[0]],
+        cladding,
+        cladding,
+    )
+    assert audit["actual_reference_geometry_complete"] is True
+    assert audit["actual_device_access_geometry_complete"] is True
+    assert audit["structural_equivalent"] is True
 
 
 def test_reference_rejects_overlapping_access_cross_sections(fake_mp) -> None:
