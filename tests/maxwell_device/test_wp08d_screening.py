@@ -121,6 +121,101 @@ def test_crossing_basin_uses_valid_signed_brackets_and_documented_order() -> Non
     assert campaign.select_crossing_basin((_record(bar=0.49, cross=0.50),)) is None
 
 
+def _imbalanced_round1_bracket() -> tuple[dict[str, object], dict[str, object]]:
+    """Return the legal 8--10 um R10 bracket whose endpoints miss only finalist balance."""
+    return (
+        _record(gap=0.4, length=8.0, bar=0.55, cross=0.44, residual=0.0),
+        _record(gap=0.4, length=10.0, bar=0.44, cross=0.55, residual=0.0),
+    )
+
+
+def test_crossing_basin_allows_adjacent_round1_endpoints_rejected_only_for_imbalance() -> None:
+    """A broad bracket may seed refinement even though neither endpoint is a finalist."""
+    left, right = _imbalanced_round1_bracket()
+
+    assert campaign.coupler_record_audit(left)["exclusion_reasons"] == [
+        "right-output imbalance exceeds 0.02"
+    ]
+    assert campaign.coupler_record_audit(right)["exclusion_reasons"] == [
+        "right-output imbalance exceeds 0.02"
+    ]
+
+    basin = campaign.select_crossing_basin((left, right))
+
+    assert basin is not None
+    assert basin["factors"] == {"gap_um": 0.4, "coupling_length_um": 8.0}
+    assert basin["interpolated_crossing_length_um"] == pytest.approx(9.0)
+
+
+@pytest.mark.parametrize(
+    "failure_category",
+    (
+        "source_identity",
+        "scheduled_identity",
+        "geometry",
+        "reference",
+        "residual",
+        "overshoot",
+        "physical_flux",
+        "right_purity",
+        "right_coverage",
+        "grid_adjacency",
+        "stage_adjacency",
+    ),
+)
+def test_crossing_basin_rejects_each_nonimbalance_gate(failure_category: str) -> None:
+    """Basin eligibility relaxes only balance, never a second broad-point requirement."""
+    left, right = _imbalanced_round1_bracket()
+    metrics = left["metrics"]
+    assert isinstance(metrics, dict)
+    if failure_category == "source_identity":
+        source = left["source_identity"]
+        assert isinstance(source, dict)
+        source["git_clean"] = False
+    elif failure_category == "scheduled_identity":
+        left["scheduled_identity_audit"] = {
+            "accepted": False,
+            "exclusion_reasons": ["test scheduled identity failure"],
+        }
+    elif failure_category == "geometry":
+        left["geometry_audit"] = {"accepted": False}
+    elif failure_category == "reference":
+        metrics["reference_equivalence_audit"] = {"accepted": False}
+    elif failure_category == "residual":
+        rejected = _record(gap=0.4, length=8.0, bar=0.55, cross=0.40, residual=0.0200001)
+        left = rejected
+    elif failure_category == "overshoot":
+        rejected = _record(gap=0.4, length=8.0, bar=0.56, cross=0.45, residual=-0.01)
+        rejected_metrics = rejected["metrics"]
+        assert isinstance(rejected_metrics, dict)
+        rejected_metrics["power_overshoot"] = 0.01
+        left = rejected
+    elif failure_category == "physical_flux":
+        ports = metrics["physical_port_fluxes"]
+        assert isinstance(ports, dict)
+        ports["passive_left"] = -0.01
+        metrics["power_balance_residual"] = 0.01
+        metrics["total_outgoing_power"] = 0.99
+    elif failure_category == "right_purity":
+        purities = metrics["output_mode_purities"]
+        assert isinstance(purities, dict)
+        purities["bar_right"] = 0.949999
+    elif failure_category == "right_coverage":
+        ledgers = metrics["output_modal_ledgers"]
+        assert isinstance(ledgers, dict)
+        bar_ledger = ledgers["bar_right"]
+        assert isinstance(bar_ledger, dict)
+        bar_ledger["coverage_consistent"] = False
+    elif failure_category == "grid_adjacency":
+        left["factors"] = {"gap_um": 0.4, "coupling_length_um": 6.0, "transition_length_um": 12.0}
+    elif failure_category == "stage_adjacency":
+        right["round"] = "round2"
+    else:
+        raise AssertionError(f"unhandled failure category: {failure_category}")
+
+    assert campaign.select_crossing_basin((left, right)) is None
+
+
 def test_round2_is_one_combined_design_and_removes_broad_duplicates() -> None:
     """Refinement must stay local instead of growing into a third search grid."""
     basin = {

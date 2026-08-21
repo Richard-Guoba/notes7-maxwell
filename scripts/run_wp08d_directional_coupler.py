@@ -694,6 +694,19 @@ def coupler_record_audit(
     }
 
 
+def basin_record_audit(
+    record: Mapping[str, object], *, expected_resolution: int = R10_RESOLUTION
+) -> dict[str, object]:
+    """Apply broad-basin eligibility while retaining every non-imbalance gate."""
+    audit = coupler_record_audit(record, expected_resolution=expected_resolution)
+    failures = [
+        reason
+        for reason in audit["exclusion_reasons"]
+        if reason != "right-output imbalance exceeds 0.02"
+    ]
+    return {**audit, "accepted": not failures, "exclusion_reasons": failures}
+
+
 def screening_fingerprint(
     case: DeviceCase,
     factors: Mapping[str, object],
@@ -781,7 +794,7 @@ def select_crossing_basin(records: Sequence[Mapping[str, object]]) -> dict[str, 
     """Choose one valid sign-changing broad-screen bracket with deterministic ties."""
     audited = []
     for record in records:
-        audit = coupler_record_audit(record)
+        audit = basin_record_audit(record)
         if audit["accepted"] is True:
             audited.append({"record": record, "audit": audit})
     by_gap: dict[float, list[dict[str, object]]] = {}
