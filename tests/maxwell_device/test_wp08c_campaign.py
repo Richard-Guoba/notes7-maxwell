@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -245,3 +248,21 @@ def test_main_routes_diagnose_to_requested_output(monkeypatch, tmp_path) -> None
 
     assert campaign.main(["diagnose", "--output", str(tmp_path)]) == 0
     assert calls == [tmp_path.resolve()]
+
+
+def test_direct_script_entrypoint_resolves_sibling_runner() -> None:
+    completed = subprocess.run(
+        [sys.executable, "scripts/run_wp08c_y_qualification.py", "--help"],
+        cwd=campaign.PROJECT_ROOT,
+        env={
+            **os.environ,
+            "PYTHONPATH": "notes/07_photon_modes_waveguides_and_loss",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "diagnose" in completed.stdout

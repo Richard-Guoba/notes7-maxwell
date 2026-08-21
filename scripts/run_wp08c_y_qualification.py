@@ -25,13 +25,24 @@ from experiments.maxwell_device.qualification import (
     validate_convergence_lineage,
     validate_sensitivity_variant,
 )
-from scripts.run_wp08b_requalification import (
-    _capture_solver_output,
-    _execution,
-    _manifest_tree,
-    _sensitivity_variants,
-    _write_json,
-)
+try:
+    from scripts.run_wp08b_requalification import (
+        _capture_solver_output,
+        _execution,
+        _manifest_tree,
+        _sensitivity_variants,
+        _write_json,
+    )
+except ModuleNotFoundError as error:
+    if error.name != "scripts":
+        raise
+    from run_wp08b_requalification import (  # type: ignore[no-redef]
+        _capture_solver_output,
+        _execution,
+        _manifest_tree,
+        _sensitivity_variants,
+        _write_json,
+    )
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
