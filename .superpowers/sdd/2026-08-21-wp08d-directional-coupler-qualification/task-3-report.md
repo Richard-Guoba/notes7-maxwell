@@ -55,7 +55,7 @@ No repository-wide pytest invocation or numerical simulation was run.
 
 ## Commit
 
-`feat: add bounded WP-08D R10 screening` (commit hash recorded after commit)
+`e4a6c57` — `feat: add bounded WP-08D R10 screening`
 
 ## Concerns
 
