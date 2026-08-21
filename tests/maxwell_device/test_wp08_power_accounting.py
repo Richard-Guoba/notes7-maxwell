@@ -260,6 +260,8 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     assert result.metrics["power_balance_residual"] == pytest.approx(0.02)
     assert result.metrics["field_decay_ratio"] == pytest.approx(0.0005)
     assert result.metrics["field_decay_accepted"] is False
+    assert result.metrics["nonnegative_reflection_accepted"] is True
+    assert result.metrics["nonnegative_output_fluxes_accepted"] is True
     assert result.power_checks["conservation"]["passed"] is True
 
 

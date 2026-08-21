@@ -701,6 +701,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "power_balance_accepted": power_accounting["power_balance_accepted"],
         "unmonitored_power_accepted": power_accounting["power_balance_accepted"],
         "transmission_accepted": power_accounting["transmission_accepted"],
+        "nonnegative_reflection_accepted": power_accounting["nonnegative_reflection_accepted"],
+        "nonnegative_output_fluxes_accepted": power_accounting["nonnegative_output_fluxes_accepted"],
         "output_fluxes": output_fluxes,
         "outgoing_left_fluxes": outgoing_left_fluxes,
         "active_input_reflected_flux_power": reflected_flux_power,
