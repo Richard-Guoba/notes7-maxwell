@@ -140,12 +140,23 @@ def test_sensitivity_variants_are_six_valid_one_factor_changes() -> None:
         "pml_high",
         "padding_low",
         "padding_high",
-        "ports_toward_0.5um",
-        "ports_away_0.5um",
+        "ports_toward_0.25um",
+        "ports_away_0.25um",
     ]
     assert len(calls) == 6
     assert all(item["lineage"]["unchanged_parent_case_id"] == case.case_id for item in result["records"])
     assert result["classification"] == "qualified"
+
+
+def test_port_sensitivity_planes_remain_separated_from_fixed_source() -> None:
+    variants = campaign._sensitivity_variants(_case())
+    port_variants = [variant for _, factor, variant in variants if factor == "port"]
+
+    assert {
+        abs(displacement)
+        for variant in port_variants
+        for displacement in variant.solver.monitor_displacements_um.values()
+    } == {0.25}
 
 
 def test_euler_is_required_fallback_only_when_s_bend_does_not_qualify() -> None:

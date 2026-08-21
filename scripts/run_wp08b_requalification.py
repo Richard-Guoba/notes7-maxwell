@@ -308,8 +308,8 @@ def _sensitivity_variants(parent: DeviceCase) -> list[tuple[str, str, DeviceCase
         ("pml_high", "pml", boundary_variant("pml", 1.25)),
         ("padding_low", "padding", boundary_variant("padding", 1.25)),
         ("padding_high", "padding", boundary_variant("padding", 1.75)),
-        ("ports_toward_0.5um", "port", port_variant(0.5)),
-        ("ports_away_0.5um", "port", port_variant(-0.5)),
+        ("ports_toward_0.25um", "port", port_variant(0.25)),
+        ("ports_away_0.25um", "port", port_variant(-0.25)),
     ]
 
 
