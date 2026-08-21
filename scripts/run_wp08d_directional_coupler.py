@@ -1159,6 +1159,7 @@ def _validate_bundle(
     *,
     parent_case: str | None = None,
     candidate_fingerprint: str | None = None,
+    expected_stage: str | None = None,
 ) -> dict[str, object]:
     """Validate an already-published result bundle without ever repairing it."""
     required = {
@@ -1226,12 +1227,28 @@ def _validate_bundle(
         raise ValueError(f"WP-08D bundle producer execution history mismatch: {root}")
     if candidate_fingerprint is not None and result.get("ranking", {}).get("candidate_fingerprint") != candidate_fingerprint:
         raise ValueError(f"WP-08D bundle candidate fingerprint mismatch: {root}")
+    if expected_stage is not None and result.get("ranking", {}).get("stage") != expected_stage:
+        raise ValueError(f"WP-08D bundle stage mismatch: {root}")
     return {
         "case_id": result.get("case_id"), "resolution": result.get("resolution"),
         "metrics": result.get("metrics"), "result_path": str(root),
         "source_identity": source, "producer_execution": dict(execution),
         "result_fingerprint": fingerprint, "bundle_verified": True,
     }
+
+
+def _load_validated_bundle(
+    result_path: str | Path, case: DeviceCase, versions: Mapping[str, str],
+    source_identity: Mapping[str, object], *, parent_case: str | None,
+    candidate_fingerprint: str | None = None, expected_stage: str | None = None,
+) -> dict[str, object]:
+    """Reopen immutable raw evidence; cached nested audit booleans are never inputs."""
+    root = Path(result_path)
+    validated = _validate_bundle(root, case, versions, source_identity,
+        parent_case=parent_case, candidate_fingerprint=candidate_fingerprint)
+    result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    return {**validated, "metrics": result["metrics"], "resolution": result["resolution"],
+        "source_identity": result["source_identity"], "result_path": str(root)}
 
 
 def _convergence_record(
@@ -1421,8 +1438,6 @@ def run_sensitivity(
     runner: Callable[[DeviceCase], Mapping[str, object]],
 ) -> dict[str, object]:
     """Run six complete OFAT checks only after one verified accepted R18 parent."""
-    if convergence.get("eligible_for_sensitivity") is not True:
-        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": list(convergence.get("failures", []))}
     levels = [
         finalist_case.model_copy(update={"solver": finalist_case.solver.model_copy(update={"resolution": resolution})})
         for resolution in (10, 14, 18)
@@ -1436,12 +1451,15 @@ def run_sensitivity(
         return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["official convergence grid records are incomplete"]}
     recomputed_failures = []
     for item in official:
-        audit = _mapping(item.get("candidate_audit")) if item else None
-        if audit is None or audit.get("accepted") is not True or item.get("bundle_verified") is not True:
-            recomputed_failures.append("official convergence record is rejected or unverified")
+        if item is None:
+            recomputed_failures.append("official convergence record is missing")
+            continue
+        raw_audit = coupler_record_audit(item, expected_resolution=int(item["resolution"]))
+        if raw_audit.get("accepted") is not True:
+            recomputed_failures.extend(str(reason) for reason in raw_audit.get("exclusion_reasons", []))
     baseline = _mapping(records[-1])
     expected_r18 = expected_lineage["runs"][-1]["run_fingerprint"]
-    if baseline is None or baseline.get("run_fingerprint") != expected_r18 or baseline.get("bundle_verified") is not True:
+    if baseline is None or baseline.get("run_fingerprint") != expected_r18:
         return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["R18 parent fingerprint or manifest is unverified"]}
     r14_metrics = _mapping(official[1].get("metrics")) if official[1] else None
     r18_metrics = _mapping(official[2].get("metrics")) if official[2] else None
@@ -1449,7 +1467,10 @@ def run_sensitivity(
     r18 = _number(r18_metrics.get("total_transmission")) if r18_metrics else None
     drift = abs(r18 - r14) if r14 is not None and r18 is not None else None
     if recomputed_failures or drift is None or drift > 0.02:
-        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": ["R14-to-R18 drift is unavailable or rejected"]}
+        reasons = list(dict.fromkeys(recomputed_failures))
+        if drift is None or drift > 0.02:
+            reasons.append("R14-to-R18 drift is unavailable or rejected")
+        return {"case_id": finalist_case.case_id, "classification": "not_run_parent_rejected", "records": [], "parent_failures": reasons}
     factors = _mapping(baseline.get("factors")) or {}
     parent = levels[-1]
     campaign_records = []
@@ -1526,7 +1547,8 @@ def _manifest_tree(root: Path, *, metadata: Mapping[str, object]) -> Path:
 
 
 def _publish_stage(
-    output: Path, stage: str, source: Mapping[str, object], summary: Mapping[str, object]
+    output: Path, stage: str, source: Mapping[str, object], summary: Mapping[str, object],
+    *, predecessor: Mapping[str, object] | None = None,
 ) -> Path:
     execution = _execution(output, stage, source)
     root = output / stage / str(execution["execution_id"])
@@ -1535,12 +1557,14 @@ def _publish_stage(
         "execution": execution, "aggregation_execution_id": execution["execution_id"],
         "classification": summary.get("classification"), "summary": dict(summary),
     }
+    if predecessor is not None:
+        record["predecessor_summary"] = dict(predecessor)
     _write_json(root / "summary.json", record)
     _manifest_tree(root, metadata={"source_identity": dict(source), "execution": execution})
     return root / "summary.json"
 
 
-def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) -> tuple[Path, dict[str, object]]:
+def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) -> tuple[Path, dict[str, object], dict[str, object]]:
     """Load one complete immutable predecessor stage, rejecting stale/corrupt history."""
     roots = sorted((output / stage).glob("*/summary.json"))
     if len(roots) != 1:
@@ -1573,10 +1597,17 @@ def _read_stage_summary(output: Path, stage: str, source: Mapping[str, object]) 
     history = Path(str(execution.get("execution_history_path")))
     if not history.is_file() or json.loads(history.read_text(encoding="utf-8")) != dict(execution):
         raise ValueError(f"{stage} aggregation execution history is invalid")
+    if manifest_record.get("execution") != dict(execution) or summary.get("aggregation_execution_id") != execution.get("execution_id"):
+        raise ValueError(f"{stage} aggregation execution binding is invalid")
     payload = _mapping(summary.get("summary"))
     if payload is None:
         raise ValueError(f"{stage} summary payload is missing")
-    return path, dict(payload)
+    return path, dict(payload), {
+        "path": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "stage": stage, "aggregation_execution_id": execution["execution_id"],
+        "history_path": str(history.resolve()),
+        "history_sha256": hashlib.sha256(history.read_bytes()).hexdigest(),
+    }
 
 
 @contextmanager
@@ -1610,7 +1641,7 @@ def _bundle_runner(
                 solved = solve_device(case, case.solver.resolution)
             destination = publish_result(case=case, result=solved, output_root=output,
                 solver_versions=versions, study_id=STUDY_ID, parent_case=parent_case,
-                ranking={"candidate_fingerprint": candidate_fingerprint} if candidate_fingerprint else {},
+        ranking={"candidate_fingerprint": candidate_fingerprint, "stage": stage},
                 solver_output_log=log.read_text(encoding="utf-8"), execution_metadata=execution,
                 source_identity=source)
         record = _validate_bundle(destination, case, versions, source, parent_case=parent_case,
@@ -1643,30 +1674,30 @@ def _stage_execution(output: Path, stage: str, source: Mapping[str, object]) -> 
 
 def _run_round1_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
-    preflight_path, preflight = _read_stage_summary(output, "preflight", source)
+    preflight_path, preflight, preflight_meta = _read_stage_summary(output, "preflight", source)
     if preflight.get("classification") != "preflight_ready":
         _publish_stage(output, "screen-round1", source, {
             "classification": "not_run_preflight_rejected", "records": [],
             "solver_invocation_count": 0, "exclusions": ["preflight rejected"],
             "parent_preflight_summary": str(preflight_path),
-        })
+        }, predecessor=preflight_meta)
         return 0
     execution, versions = _stage_execution(output, "screen-round1", source)
     parent = load_parent()
     summary = run_round(parent, "round1", round1_candidates(parent), source,
         _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="screen-round1"))
     summary.update(parent_preflight_summary=str(preflight_path), parent_preflight_classification=preflight.get("classification"), solver_versions=dict(versions), producer_execution=execution)
-    _publish_stage(output, "screen-round1", source, summary)
+    _publish_stage(output, "screen-round1", source, summary, predecessor=preflight_meta)
     return 0
 
 
 def _run_round2_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
-    round1_path, first = _read_stage_summary(output, "screen-round1", source)
+    round1_path, first, round1_meta = _read_stage_summary(output, "screen-round1", source)
     parent = load_parent()
     basin = select_crossing_basin(tuple(first.get("records", [])))
     if basin is None:
-        _publish_stage(output, "screen-round2", source, {"classification": "not_run_no_valid_broad_bracket", "records": [], "finalist": None, "finalist_selection": {"accepted": False}, "parent_round1_summary": str(round1_path), "solver_invocation_count": 0})
+        _publish_stage(output, "screen-round2", source, {"classification": "not_run_no_valid_broad_bracket", "records": [], "finalist": None, "finalist_selection": {"accepted": False}, "parent_round1_summary": str(round1_path), "solver_invocation_count": 0}, predecessor=round1_meta)
         return 0
     execution, versions = _stage_execution(output, "screen-round2", source)
     completed = {tuple(item) for item in first.get("completed_factor_keys", [])}
@@ -1674,20 +1705,24 @@ def _run_round2_stage(output: Path) -> int:
         _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="screen-round2"), invocation_cap=25)
     selection = finalist_selection_audit(tuple(second["records"]))
     second.update(classification="screening_candidate_selected" if selection["finalist"] is not None else "not_run_screen_rejected", finalist=selection["finalist"], finalist_selection=selection, crossing_basin=basin, parent_round1_summary=str(round1_path), parent_round1_execution_id=_mapping(first.get("producer_execution", {})).get("execution_id") if _mapping(first.get("producer_execution")) else None, solver_versions=dict(versions), producer_execution=execution)
-    _publish_stage(output, "screen-round2", source, second)
+    _publish_stage(output, "screen-round2", source, second, predecessor=round1_meta)
     return 0
 
 
 def _run_convergence_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
-    _, screening = _read_stage_summary(output, "screen-round2", source)
+    _, screening, screening_meta = _read_stage_summary(output, "screen-round2", source)
     finalist = _mapping(screening.get("finalist"))
     if finalist is None:
-        _publish_stage(output, "convergence", source, run_convergence(load_parent(), screening, source, lambda _: {}))
+        _publish_stage(output, "convergence", source, run_convergence(load_parent(), screening, source, lambda _: {}), predecessor=screening_meta)
         return 0
     factors = _mapping(finalist.get("factors")) or {}
     case = candidate_case(load_parent(), **{name: float(factors[name]) for name in ("gap_um", "coupling_length_um", "transition_length_um")})
     execution, versions = _stage_execution(output, "convergence", source)
+    reopened = _load_validated_bundle(finalist["result_path"], _r10_case(case), versions, source, parent_case=None)
+    finalist = {**dict(finalist), **reopened}
+    screening = {**dict(screening), "finalist": finalist,
+        "finalist_selection": {**dict(_mapping(screening.get("finalist_selection")) or {}), "finalist": finalist}}
     candidate_fingerprint = str(finalist.get("fingerprint"))
     parent_fingerprint = validate_convergence_lineage([
         case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
@@ -1696,25 +1731,38 @@ def _run_convergence_stage(output: Path) -> int:
     runner = _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="convergence", parent_case=parent_fingerprint, candidate_fingerprint=candidate_fingerprint)
     summary = run_convergence(case, screening, source, lambda level: runner(f"r{level.solver.resolution}", level))
     summary.update(solver_versions=dict(versions), producer_execution=execution)
-    _publish_stage(output, "convergence", source, summary)
+    _publish_stage(output, "convergence", source, summary, predecessor=screening_meta)
     return 0
 
 
 def _run_sensitivity_stage(output: Path) -> int:
     source = producer_identity(require_clean=True)
-    _, convergence = _read_stage_summary(output, "convergence", source)
+    _, convergence, convergence_meta = _read_stage_summary(output, "convergence", source)
     records = convergence.get("records", [])
     factors = _mapping(_mapping(records[-1]).get("factors")) if isinstance(records, Sequence) and records else None
     if factors is None:
-        _publish_stage(output, "sensitivity", source, {"classification": "not_run_parent_rejected", "records": [], "parent_failures": ["convergence has no verified R18 parent"]})
+        _publish_stage(output, "sensitivity", source, {"classification": "not_run_parent_rejected", "records": [], "parent_failures": ["convergence has no verified R18 parent"]}, predecessor=convergence_meta)
         return 0
     case = candidate_case(load_parent(), **{name: float(factors[name]) for name in ("gap_um", "coupling_length_um", "transition_length_um")})
     execution, versions = _stage_execution(output, "sensitivity", source)
+    parent_lineage = validate_convergence_lineage([
+        case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
+        for resolution in (10, 14, 18)
+    ], source)["parent_fingerprint"]
+    reopened_records = []
+    for resolution, record in zip((10, 14, 18), records):
+        reopened_records.append({**dict(_mapping(record) or {}), **_load_validated_bundle(
+            _mapping(record).get("result_path"),
+            case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})}),
+            versions, source, parent_case=parent_lineage,
+            candidate_fingerprint=str(convergence.get("screening_finalist_fingerprint")),
+        )})
+    convergence = {**dict(convergence), "records": reopened_records}
     parent = str(_mapping(records[-1]).get("run_fingerprint"))
     runner = _bundle_runner(output=output, execution=execution, versions=versions, source=source, stage="sensitivity", parent_case=parent, candidate_fingerprint=str(convergence.get("screening_finalist_fingerprint")))
     summary = run_sensitivity(case, convergence, source, lambda variant: runner("ofat", variant))
     summary.update(solver_versions=dict(versions), producer_execution=execution)
-    _publish_stage(output, "sensitivity", source, summary)
+    _publish_stage(output, "sensitivity", source, summary, predecessor=convergence_meta)
     return 0
 
 

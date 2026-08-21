@@ -203,6 +203,19 @@ def test_partial_sensitivity_vector_is_a_finite_structured_rejection() -> None:
         campaign._sensitivity_vector(record)
 
 
+def test_sensitivity_recomputes_rejection_despite_forged_eligible_flag() -> None:
+    """A caller cannot promote a bad R18 record by changing cached audit booleans."""
+    parent = campaign.candidate_case(campaign.load_parent(), gap_um=0.4, coupling_length_um=5.0, transition_length_um=14.0)
+    source = _source_identity()
+    convergence = campaign.run_convergence(parent, _screening(parent, source), source, lambda level: {"metrics": _metrics(transmission={10: .97, 14: .97, 18: math.nextafter(.99, 0.0)}[level.solver.resolution])})
+    convergence["records"][-1]["metrics"]["physical_port_fluxes"]["bar_right"] = -0.01
+    convergence["records"][-1]["candidate_audit"] = {"accepted": True}
+    convergence["eligible_for_sensitivity"] = True
+    result = campaign.run_sensitivity(parent, convergence, source, lambda _: {"metrics": _metrics(transmission=.97)})
+    assert result["classification"] == "not_run_parent_rejected"
+    assert any("negative" in reason for reason in result["parent_failures"])
+
+
 def test_convergence_freezes_the_selected_parent_and_checks_raw_r14_r18_drift() -> None:
     """Only R10/R14/R18 of one serialized finalist may establish convergence."""
     parent = campaign.load_parent()

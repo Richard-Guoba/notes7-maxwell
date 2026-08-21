@@ -94,6 +94,17 @@ The prescribed compatibility command was started with all requested focused file
 173 passed in 677.53s (0:11:17)
 ```
 
+## Fix round 4
+
+- The CLI stage chain now stores and validates predecessor aggregation metadata (canonical summary and history paths/hashes, stage, and aggregation execution ID), and stage readers bind the summary execution to its manifest/history.
+- Convergence reopens the Round 2 finalist bundle; sensitivity reopens all three convergence bundles before use. Sensitivity recomputes raw audits and drift, ignoring forged cached eligibility/audit booleans.
+- Bundle validation now supports explicit stage binding and bundle publication records the stage in immutable ranking metadata.
+
+```text
+Targeted: 3 passed in 12.95s; 2 passed in 16.31s
+Full prescribed 9-file suite: 174 passed in 684.46s (0:11:24)
+```
+
 ## Concerns
 
 - The deliberately focused test run of one existing Task 3 screening test was interrupted by the execution harness's 30-second command limit after two selected tests had passed; it is not recorded as a passing suite.
