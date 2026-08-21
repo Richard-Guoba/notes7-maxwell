@@ -482,6 +482,67 @@ def _straight_reference_geometry(
     return _path_reference_geometry(mp, case, layout, (port,))
 
 
+def _nondispersive_isotropic_epsilon(material: Any) -> float | None:
+    """Return a scalar dielectric constant only for an auditable medium.
+
+    FakeMeep stores the constructor's scalar on ``epsilon``.  Native Meep
+    instead exposes ``epsilon`` as a frequency-taking method and keeps the
+    nondispersive tensor in ``epsilon_diag`` and ``epsilon_offdiag``.
+    """
+
+    def scalar(value: object) -> float | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            result = float(value)
+        except (TypeError, ValueError):
+            return None
+        return result if math.isfinite(result) else None
+
+    def vector_components(value: object) -> tuple[float, float, float] | None:
+        try:
+            raw_components = (value.x, value.y, value.z)  # type: ignore[union-attr]
+        except AttributeError:
+            return None
+        components = tuple(scalar(component) for component in raw_components)
+        if any(component is None for component in components):
+            return None
+        return components  # type: ignore[return-value]
+
+    epsilon = getattr(material, "epsilon", None)
+    if not callable(epsilon):
+        return scalar(epsilon)
+
+    diagonal = vector_components(getattr(material, "epsilon_diag", None))
+    offdiagonal = vector_components(getattr(material, "epsilon_offdiag", None))
+    if diagonal is None or offdiagonal is None:
+        return None
+    if len(set(diagonal)) != 1 or any(component != 0.0 for component in offdiagonal):
+        return None
+
+    for name in ("E_susceptibilities", "H_susceptibilities"):
+        susceptibilities = getattr(material, name, None)
+        try:
+            if len(susceptibilities) != 0:  # type: ignore[arg-type]
+                return None
+        except TypeError:
+            return None
+    for name in (
+        "D_conductivity_diag",
+        "D_conductivity_offdiag",
+        "B_conductivity_diag",
+        "B_conductivity_offdiag",
+        "E_chi2_diag",
+        "E_chi3_diag",
+        "H_chi2_diag",
+        "H_chi3_diag",
+    ):
+        components = vector_components(getattr(material, name, None))
+        if components is None or any(component != 0.0 for component in components):
+            return None
+    return diagonal[0]
+
+
 def _path_reference_structural_audit(
     case: DeviceCase,
     layout: PathDeviceLayout,
@@ -512,7 +573,7 @@ def _path_reference_structural_audit(
         material = getattr(block, "material", None)
         return {
             "port_name": port.name,
-            "core_epsilon": scalar(getattr(material, "epsilon", None)),
+            "core_epsilon": _nondispersive_isotropic_epsilon(material),
             "width_um": scalar(
                 getattr(size, "y" if axis_is_x else "x", None)
             ),
@@ -572,7 +633,7 @@ def _path_reference_structural_audit(
             else None
         ),
         "cladding_epsilon": scalar(
-            getattr(reference_default_material, "epsilon", None)
+            _nondispersive_isotropic_epsilon(reference_default_material)
         ),
     }
     device_material_context = {
@@ -582,7 +643,7 @@ def _path_reference_structural_audit(
             else None
         ),
         "cladding_epsilon": scalar(
-            getattr(device_default_material, "epsilon", None)
+            _nondispersive_isotropic_epsilon(device_default_material)
         ),
     }
     materials_equivalent = (

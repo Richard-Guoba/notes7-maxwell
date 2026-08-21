@@ -61,6 +61,151 @@ def test_wp08d_reference_contains_both_separated_access_guides(fake_mp) -> None:
     assert [block.material.epsilon for block in blocks] == [4.0, 4.0]
 
 
+def test_wp08d_native_meep_material_audit_canonicalizes_isotropic_epsilon() -> None:
+    """Native Meep exposes epsilon as a method, not the scalar FakeMeep stores."""
+    import meep as native_mp
+
+    case = campaign.load_parent()
+    layout = build_path_layout(case)
+    reference_ports = meep_backend._path_reference_ports(case, layout)
+    reference_geometry = meep_backend._path_reference_geometry(
+        native_mp, case, layout, reference_ports
+    )
+    device_access_geometry = [
+        block
+        for block, port in zip(
+            meep_backend.path_port_lead_objects(native_mp, case, layout),
+            layout.ports,
+            strict=True,
+        )
+        if port.name in {reference_port.name for reference_port in reference_ports}
+    ]
+
+    audit = meep_backend._path_reference_structural_audit(
+        case,
+        layout,
+        reference_ports,
+        {port.name: port for port in layout.ports},
+        reference_geometry,
+        device_access_geometry,
+        native_mp.Medium(epsilon=case.materials.cladding_epsilon),
+        native_mp.Medium(epsilon=case.materials.cladding_epsilon),
+    )
+
+    expected_context = {
+        "core_epsilon": 4.0,
+        "cladding_epsilon": 2.0736,
+    }
+    assert audit["reference_material_context"] == expected_context
+    assert audit["device_material_context"] == expected_context
+    assert audit["materials_equivalent"] is True
+    assert audit["structural_equivalent"] is True
+
+
+@pytest.mark.parametrize(
+    "material_kind", ["anisotropic", "offdiagonal", "nonfinite", "dispersive"]
+)
+def test_wp08d_native_meep_material_audit_rejects_noncanonical_epsilon(
+    material_kind: str,
+) -> None:
+    """An audit must fail closed when native material tensors are not scalar dielectric."""
+    import meep as native_mp
+
+    case = campaign.load_parent()
+    layout = build_path_layout(case)
+    reference_ports = meep_backend._path_reference_ports(case, layout)
+    reference_geometry = meep_backend._path_reference_geometry(
+        native_mp, case, layout, reference_ports
+    )
+    if material_kind == "anisotropic":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, 4.1, 4.0)
+        )
+    elif material_kind == "offdiagonal":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, 4.0, 4.0),
+            epsilon_offdiag=native_mp.Vector3(0.01, 0.0, 0.0),
+        )
+    elif material_kind == "nonfinite":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, float("nan"), 4.0)
+        )
+    elif material_kind == "dispersive":
+        material = native_mp.Medium(
+            epsilon=4.0,
+            E_susceptibilities=[
+                native_mp.LorentzianSusceptibility(
+                    frequency=1.0, gamma=0.1, sigma=0.2
+                )
+            ],
+        )
+    else:
+        raise AssertionError(f"unexpected material kind: {material_kind}")
+    reference_geometry[0].material = material
+    device_access_geometry = [
+        block
+        for block, port in zip(
+            meep_backend.path_port_lead_objects(native_mp, case, layout),
+            layout.ports,
+            strict=True,
+        )
+        if port.name in {reference_port.name for reference_port in reference_ports}
+    ]
+
+    audit = meep_backend._path_reference_structural_audit(
+        case,
+        layout,
+        reference_ports,
+        {port.name: port for port in layout.ports},
+        reference_geometry,
+        device_access_geometry,
+        native_mp.Medium(epsilon=case.materials.cladding_epsilon),
+        native_mp.Medium(epsilon=case.materials.cladding_epsilon),
+    )
+
+    assert audit["reference_material_context"]["core_epsilon"] is None
+    assert audit["actual_reference_geometry_complete"] is False
+    assert audit["materials_equivalent"] is False
+    assert audit["structural_equivalent"] is False
+
+
+@pytest.mark.parametrize(
+    "material_kind", ["anisotropic", "offdiagonal", "nonfinite", "dispersive"]
+)
+def test_wp08d_native_epsilon_canonicalizer_rejects_non_scalar_media(
+    material_kind: str,
+) -> None:
+    """Accepting a native tensor or susceptibility as a scalar would mask a mismatch."""
+    import meep as native_mp
+
+    if material_kind == "anisotropic":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, 4.1, 4.0)
+        )
+    elif material_kind == "offdiagonal":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, 4.0, 4.0),
+            epsilon_offdiag=native_mp.Vector3(0.01, 0.0, 0.0),
+        )
+    elif material_kind == "nonfinite":
+        material = native_mp.Medium(
+            epsilon_diag=native_mp.Vector3(4.0, float("nan"), 4.0)
+        )
+    elif material_kind == "dispersive":
+        material = native_mp.Medium(
+            epsilon=4.0,
+            E_susceptibilities=[
+                native_mp.LorentzianSusceptibility(
+                    frequency=1.0, gamma=0.1, sigma=0.2
+                )
+            ],
+        )
+    else:
+        raise AssertionError(f"unexpected material kind: {material_kind}")
+
+    assert meep_backend._nondispersive_isotropic_epsilon(material) is None
+
+
 def _fake_coefficients(power: float, direction_index: int, *, complete: bool):
     alpha = np.zeros((1, 1, 2), dtype=complex)
     alpha[0, 0, direction_index] = math.sqrt(power)
