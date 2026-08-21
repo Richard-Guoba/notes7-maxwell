@@ -31,7 +31,7 @@ from experiments.maxwell_device.meep_backend import solve_device, solver_version
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix1")
+DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix2")
 CANDIDATE_CASES = {
     "wp08-straight-screening": PROJECT_ROOT / "cases/device/wp08-straight-screening.json",
     "wp08-circular-bend-screening": PROJECT_ROOT / "cases/device/wp08-circular-bend-screening.json",
@@ -164,20 +164,23 @@ def _capture(path: Path):
 
 def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) -> None:
     names = [item["condition"] for item in records]
-    metrics = [("total_transmission", GATES["transmission"]), ("power_balance_residual", GATES["delta"]), ("mode_purity", GATES["desired_fraction"])]
+    metrics = [("total_transmission", GATES["transmission"]), ("power_balance_residual", None), ("mode_purity", GATES["desired_fraction"]), ("field_decay_ratio", None)]
     figure, axes = plt.subplots(len(metrics), 1, figsize=(9, 8), constrained_layout=True)
     for axis, (metric, gate) in zip(axes, metrics):
         values = [item.get("metrics", {}).get(metric, float("nan")) for item in records]
-        axis.plot(names, values, "o-", label=metric); axis.axhline(gate, color="crimson", linestyle="--", label="gate")
+        axis.plot(names, values, "o-", label=metric)
+        if metric == "power_balance_residual": axis.axhline(.02, color="crimson", linestyle="--", label="+0.02"); axis.axhline(-.02, color="crimson", linestyle="--", label="-0.02")
+        elif metric == "field_decay_ratio": axis.plot(names, [item.get("configured_decay_by", float("nan")) for item in records], "--", label="configured decay")
+        else: axis.axhline(gate, color="crimson", linestyle="--", label="gate")
         axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
-    figure.savefig(output / f"sensitivity-metrics-{case_id}.png", dpi=180); plt.close(figure)
+    figure.savefig(output / f"sensitivity-metrics-{case_id}-{records[0]['execution_id']}.png", dpi=180); plt.close(figure)
     deltas = [item.get("comparison", {}).get("deltas", {}) for item in records]
     figure, axis = plt.subplots(figsize=(9, 4.5), constrained_layout=True)
     for metric in ("total_transmission", "power_balance_residual", "mode_purity", "imbalance"):
         values = [record.get(metric, float("nan")) for record in deltas]
         if any(math.isfinite(float(value)) for value in values): axis.plot(names, values, "o-", label=f"delta {metric}")
     axis.axhline(GATES["delta"], color="crimson", linestyle="--", label="0.02 delta gate"); axis.tick_params(axis="x", rotation=35); axis.legend(); axis.grid(alpha=.25)
-    figure.savefig(output / f"sensitivity-deltas-{case_id}.png", dpi=180); plt.close(figure)
+    figure.savefig(output / f"sensitivity-deltas-{case_id}-{records[0]['execution_id']}.png", dpi=180); plt.close(figure)
 
 
 def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
@@ -210,10 +213,13 @@ def _existing_payload(output: Path, case: DeviceCase) -> tuple[Path, dict[str, o
     """Reuse only a fully hash/provenance-validated exact producer bundle."""
     for result_path in sorted((output / case.case_id).glob("*/result.json")):
         root = result_path.parent
+        input_path = root / "input.json"
+        if input_path.is_file() and json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record():
+            continue
         try:
             validated = _validate_bundle(root, case, 18, solver_versions(), strict_execution=True)
-        except ValueError:
-            continue
+        except ValueError as error:
+            raise ValueError(f"corrupt same-variant evidence must not be consumed or overwritten: {root}: {error}") from error
         return root, dict(validated["result"])
     return None
 
@@ -239,16 +245,18 @@ def _prior_lineage(case_id: str, case: DeviceCase) -> dict[str, object]:
         match = None
         for result_path in candidates:
             payload = json.loads(result_path.read_text(encoding="utf-8"))
-            if int(payload.get("resolution", -1)) == resolution:
-                match = result_path.parent; break
-        if match is None: records.append({"resolution": resolution, "status": "missing"}); continue
+            input_path = result_path.parent / "input.json"
+            if not input_path.is_file() or int(payload.get("resolution", -1)) != resolution: continue
+            old = json.loads(input_path.read_text(encoding="utf-8")); expected = case.canonical_record(); old["solver"]["resolution"] = resolution; expected["solver"]["resolution"] = resolution
+            if old == expected: match = result_path.parent; break
+        if match is None: records.append({"resolution": resolution, "status": "missing_exact_lineage"}); continue
         try:
             result = json.loads((match / "result.json").read_text(encoding="utf-8")); manifest = json.loads((match / "manifest.json").read_text(encoding="utf-8"))
             records.append({"resolution": resolution, "status": "legacy_available", "path": str(match), "fingerprint": manifest.get("fingerprint", match.name), "total_transmission": result.get("metrics", {}).get("total_transmission"), "missing_dimensions": ["execution_history" if not result.get("execution") else None]})
         except Exception as error: records.append({"resolution": resolution, "status": "invalid", "error": repr(error)})
     values = {item["resolution"]: item.get("total_transmission") for item in records if item.get("total_transmission") is not None}
     drift = abs(float(values[18]) - float(values[14])) if 14 in values and 18 in values else None
-    return {"source_root": str(root), "records": records, "r14_to_r18_drift": drift, "drift_accepted": drift is not None and drift <= 0.02}
+    return {"source_root": str(root), "records": records, "r14_to_r18_drift": drift, "drift_accepted": drift is not None and drift <= 0.02 and all(item.get("status") == "legacy_available" for item in records)}
 
 
 def _campaign_manifest(output: Path, execution_id: str) -> Path:
@@ -281,7 +289,7 @@ def main() -> int:
             if arguments.condition and condition.name != arguments.condition:
                 continue
             case = rows[condition.name]; log = output / "captured-solver-output" / str(execution["execution_id"]) / f"{case_id}-{condition.name}.log"
-            item: dict[str, object] = {"condition": condition.name, "input_case_id": case.case_id, "resolution": 18, "configured_decay_by": case.solver.decay_by, "pml_um": case.boundaries.pml_um, "padding_um": case.boundaries.padding_um, "ports": [port.model_dump(mode="json") for port in case.ports]}
+            item: dict[str, object] = {"condition": condition.name, "execution_id": execution["execution_id"], "input_case_id": case.case_id, "resolution": 18, "configured_decay_by": case.solver.decay_by, "pml_um": case.boundaries.pml_um, "padding_um": case.boundaries.padding_um, "ports": [port.model_dump(mode="json") for port in case.ports]}
             try:
                 reusable = _existing_payload(output, case)
                 if reusable is None:
@@ -296,12 +304,13 @@ def main() -> int:
                 item.update(classification="failed", error=repr(error), captured_solver_log=str(log))
             records.append(item)
             geometry_audits.append(_geometry_audit(output, str(execution["execution_id"]), case, condition.name))
-        baseline = records[0]
-        comparisons = {item["condition"]: compare_variant(baseline, item) for item in records[1:] if item["classification"] != "failed" and baseline["classification"] != "failed"}
+        partial = bool(arguments.condition)
+        baseline = next((item for item in records if item["condition"] == "baseline"), None)
+        comparisons = {} if partial or baseline is None else {item["condition"]: compare_variant(baseline, item) for item in records if item["condition"] != "baseline" and item["classification"] != "failed" and baseline["classification"] != "failed"}
         for item in records[1:]: item["comparison"] = comparisons.get(item["condition"], {})
         stable = len(comparisons) == 7 and all(item["accepted"] for item in comparisons.values())
         lineage = _prior_lineage(case_id, rows["baseline"])
-        candidate_classification = "unevaluated_due_to_failures" if any(item["classification"] == "failed" for item in records) else ("sensitivity-stable rejection" if stable and baseline["classification"] == "rejected" else "sensitivity-unstable rejection")
+        candidate_classification = "partial_execution_not_a_sensitivity_conclusion" if partial else ("unevaluated_due_to_failures" if any(item["classification"] == "failed" for item in records) else ("sensitivity-stable rejection" if stable and baseline and baseline["classification"] == "rejected" else "sensitivity-unstable rejection"))
         if candidate_classification == "sensitivity-stable rejection" and not lineage["drift_accepted"]: candidate_classification = "convergence-failing rejection"
         candidates.append({"case_id": case_id, "records": records, "comparisons": comparisons, "classification": candidate_classification, "geometry_audits": geometry_audits, "prior_convergence_lineage": lineage})
         _write_plot(output, case_id, records)

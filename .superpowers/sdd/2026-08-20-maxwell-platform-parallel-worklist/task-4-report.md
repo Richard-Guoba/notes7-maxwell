@@ -146,3 +146,25 @@ not qualification-relevant stable evidence.  Exact WP-05/Windows reproduction
 paths and mounted search command transcript are in `comparison-inputs-*.json`
 and `comparison-audit-*.txt`; all non-equivalent numerical differences remain
 `null/not_applicable`.
+
+## Fix round 2 — current verdict (supersedes every original eight-failure table)
+
+**SUPERSEDED:** all tables and prose above describing the original
+`sensitivity-campaign` eight circular failures are historical evidence only.
+Current command:
+`PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix2`.
+Current IDs agree on execution `f35807edee4a129cd4b4`:
+`campaign-summary-f35807edee4a129cd4b4.json`,
+`campaign-manifest-f35807edee4a129cd4b4.json`,
+`comparison-inputs-f35807edee4a129cd4b4.json`, and
+`comparison-audit-f35807edee4a129cd4b4.txt`.
+
+Fix2 has 40/40 numerical records, all rejected. Straight, circular, and Y are
+sensitivity-unstable rejections; MMI is a stable rejection; the conventional
+coupler is a convergence-failing rejection (0.0275178493 drift).  Circular,
+Y, MMI and coupler exact legacy lineage records are serialized with their
+paths/fingerprints; the straight legacy search records `missing_exact_lineage`
+and thus fails convergence rather than inventing a match.  This does not alter
+the no-qualification conclusion.  Every fix2 geometry/metric/delta plot uses
+the execution ID; partial `--condition` runs report
+`partial_execution_not_a_sensitivity_conclusion`.
