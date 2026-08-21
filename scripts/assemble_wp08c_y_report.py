@@ -227,6 +227,26 @@ def _write_outputs(result_root: Path, report: Mapping[str, object]) -> None:
         "signed flux, coverage, labelled legacy ratios, raw result paths, and failures.",
     ]
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    files = []
+    for path in sorted(output.iterdir()):
+        if path.is_file() and path.name != "manifest.json":
+            files.append(
+                {
+                    "path": path.name,
+                    "bytes": path.stat().st_size,
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }
+            )
+    (output / "manifest.json").write_text(
+        json.dumps(
+            {"schema_version": 1, "classification": report["classification"], "files": files},
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
