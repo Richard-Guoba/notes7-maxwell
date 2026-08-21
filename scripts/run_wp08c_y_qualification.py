@@ -421,6 +421,12 @@ def metric_preflight(record: Mapping[str, object]) -> dict[str, object]:
                 reasons.append(f"{name} modal ledger {field} is false")
         if "legacy_forward_mode_over_signed_flux_ratio" not in ledger:
             reasons.append(f"{name} legacy flux-normalized diagnostic is missing")
+        try:
+            purity = float(ledger["purity"])
+        except (KeyError, TypeError, ValueError):
+            purity = float("nan")
+        if not math.isfinite(purity) or not 0.95 <= purity <= 1.0:
+            reasons.append(f"{name} corrected purity fails fixed 0.95 gate")
     if not isinstance(aggregate, Mapping):
         reasons.append("aggregate modal ledger is missing")
         aggregate = {}
@@ -429,6 +435,12 @@ def metric_preflight(record: Mapping[str, object]) -> dict[str, object]:
             reasons.append(f"aggregate modal ledger {field} is false")
     if "legacy_forward_mode_over_signed_flux_ratio" not in aggregate:
         reasons.append("aggregate legacy flux-normalized diagnostic is missing")
+    try:
+        aggregate_purity = float(aggregate["purity"])
+    except (KeyError, TypeError, ValueError):
+        aggregate_purity = float("nan")
+    if not math.isfinite(aggregate_purity) or not 0.95 <= aggregate_purity <= 1.0:
+        reasons.append("aggregate corrected purity fails fixed 0.95 gate")
     imbalance = normalized_output_imbalance(
         metrics.get("output_fluxes", {})
         if isinstance(metrics.get("output_fluxes"), Mapping)
@@ -436,6 +448,8 @@ def metric_preflight(record: Mapping[str, object]) -> dict[str, object]:
     )
     if imbalance["usable"] is not True:
         reasons.extend(str(reason) for reason in imbalance["invalidity_reasons"])
+    elif imbalance["accepted"] is not True:
+        reasons.append("imbalance exceeds fixed 0.02 gate")
     for field in ("power_balance_residual", "total_transmission"):
         try:
             value = float(metrics[field])
@@ -443,6 +457,14 @@ def metric_preflight(record: Mapping[str, object]) -> dict[str, object]:
             value = float("nan")
         if not math.isfinite(value):
             reasons.append(f"physical metric {field} is not finite")
+    try:
+        residual = float(metrics["power_balance_residual"])
+    except (KeyError, TypeError, ValueError):
+        residual = float("nan")
+    if math.isfinite(residual) and residual > 0.02:
+        reasons.append("power residual exceeds fixed 0.02 gate")
+    if metrics.get("accepted") is not True:
+        reasons.append("backend acceptance is false")
     return {
         "accepted": not reasons,
         "failures": reasons,

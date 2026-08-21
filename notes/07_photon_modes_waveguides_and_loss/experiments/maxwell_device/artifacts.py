@@ -45,6 +45,7 @@ SOLVER_SOURCE_FILES = (
     "scripts/run_wp08_sensitivity_campaign.py",
     "scripts/run_wp08b_requalification.py",
     "scripts/run_wp08c_y_qualification.py",
+    "scripts/assemble_wp08c_y_report.py",
 )
 
 

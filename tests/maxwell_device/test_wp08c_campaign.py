@@ -124,6 +124,35 @@ def test_failed_preflight_makes_no_official_solver_calls() -> None:
     assert result["classification"] == "not_run_preflight_rejected"
 
 
+@pytest.mark.parametrize(
+    ("mutation", "expected"),
+    [
+        (lambda metrics: metrics.update(power_balance_residual=0.0201), "residual"),
+        (
+            lambda metrics: metrics["output_modal_ledgers"]["upper"].update(
+                purity=0.949
+            ),
+            "upper corrected purity",
+        ),
+        (
+            lambda metrics: metrics.update(
+                output_fluxes={"upper": 52.0, "lower": 48.0}
+            ),
+            "imbalance",
+        ),
+    ],
+)
+def test_metric_preflight_rejects_any_fixed_r10_gate(mutation, expected) -> None:
+    case = campaign.load_candidate()
+    record = _record(case)
+    mutation(record["metrics"])
+
+    preflight = _preflight(case, record)
+
+    assert preflight["accepted"] is False
+    assert any(expected in failure for failure in preflight["failures"])
+
+
 def test_convergence_runs_exact_grids_on_one_parent_after_preflight() -> None:
     case = campaign.load_candidate()
     calls = []
