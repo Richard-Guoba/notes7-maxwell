@@ -375,6 +375,27 @@ def test_absolute_and_delta_plot_series_cover_all_applicable_metrics(tmp_path: P
     assert all("plot-run" in path.name and path.is_file() for path in outputs)
 
 
+def test_purity_plot_marks_accepted_band_upper_cap_and_unusable_points() -> None:
+    figure, axis = campaign.plt.subplots()
+    campaign._decorate_purity_axis(
+        axis,
+        ["baseline", "pml_low", "pml_high"],
+        [1.03, 0.98, -0.01],
+        [False, True, False],
+    )
+    labels = axis.get_legend_handles_labels()[1]
+    assert "accepted purity [0.95, 1.0]" in labels
+    assert "purity upper cap 1.0" in labels
+    assert "unusable purity (<0 or >1)" in labels
+    unusable = next(
+        collection
+        for collection in axis.collections
+        if collection.get_label() == "unusable purity (<0 or >1)"
+    )
+    assert unusable.get_offsets().tolist() == [[0.0, 1.03], [2.0, -0.01]]
+    campaign.plt.close(figure)
+
+
 def test_prior_lineage_uses_strict_validation_and_fails_closed_for_legacy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

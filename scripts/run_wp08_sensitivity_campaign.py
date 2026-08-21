@@ -237,6 +237,39 @@ def _delta_plot_series(records: list[dict[str, object]]) -> dict[str, list[float
     return {f"delta.{name}": [float(record.get(name, float("nan"))) for record in deltas] for name in names}
 
 
+def _decorate_purity_axis(
+    axis,
+    names: list[str],
+    purities: list[float],
+    usability: list[bool],
+) -> None:
+    """Show the complete purity contract and call out nonphysical values."""
+    axis.axhspan(
+        GATES["desired_fraction"],
+        1.0,
+        color="seagreen",
+        alpha=0.16,
+        label="accepted purity [0.95, 1.0]",
+    )
+    axis.axhline(1.0, color="crimson", linestyle="--", label="purity upper cap 1.0")
+    unusable = [
+        (index, value)
+        for index, (value, usable) in enumerate(zip(purities, usability))
+        if math.isfinite(value) and (not usable or value < 0.0 or value > 1.0)
+    ]
+    if unusable:
+        axis.scatter(
+            [item[0] for item in unusable],
+            [item[1] for item in unusable],
+            marker="x",
+            s=80,
+            linewidths=2,
+            color="crimson",
+            zorder=5,
+            label="unusable purity (<0 or >1)",
+        )
+
+
 def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) -> list[Path]:
     names = [item["condition"] for item in records]
     execution_id = str(records[0].get("aggregation_execution_id", records[0].get("execution_id")))
@@ -263,7 +296,12 @@ def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) ->
             axis.axhline(GATES["residual"], color="crimson", linestyle="--", label="+0.02")
             axis.axhline(-GATES["residual"], color="crimson", linestyle="--", label="-0.02")
         elif group == ("desired_mode_purity",):
-            axis.axhline(GATES["desired_fraction"], color="crimson", linestyle="--", label="purity >= 0.95")
+            purities = series["desired_mode_purity"]
+            usability = [
+                bool(item.get("metrics", {}).get("mode_purity_usable", 0.0 <= value <= 1.0))
+                for item, value in zip(records, purities)
+            ]
+            _decorate_purity_axis(axis, names, purities, usability)
         elif group == ("forward_modal_imbalance",):
             axis.axhline(GATES["imbalance"], color="crimson", linestyle="--", label="imbalance <= 0.02")
         axis.tick_params(axis="x", rotation=35)

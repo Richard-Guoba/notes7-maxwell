@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 from io import StringIO
 import json
+import math
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -20,7 +22,11 @@ STRAIGHT_ROOT = RESULT_ROOT / "straight-screening-final-modal-accounting"
 BEND_ROOT = RESULT_ROOT / "bend-screening-final-captured-logs"
 MULTIOUTPUT_ROOT = RESULT_ROOT / "multioutput-screening-fix2"
 SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign-fix4"
+HISTORICAL_SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign"
+PRELIMINARY_FAILURE_ROOT = RESULT_ROOT / "wp07-preliminary-mpi-ucx-failures"
+PRELIMINARY_FAILURE_MANIFEST = PRELIMINARY_FAILURE_ROOT / "manifest.json"
 SENSITIVITY_EXECUTION_ID = "b480b110cfc76712f142"
+HISTORICAL_TASK4_EXECUTION_ID = "d0088616201375a72b7d"
 MULTIOUTPUT_ASSEMBLY_ID = "46662b4bc68996b8dc9e"
 DEFAULT_OUTPUT = PROJECT_ROOT / "docs/qualification/wp08"
 
@@ -33,8 +39,9 @@ GRID_FIELDS = (
 )
 SENSITIVITY_RECORD_FIELDS = (
     "case_id", "condition", "classification", "resolution", "total_transmission",
-    "power_balance_residual", "mode_purity", "field_decay_ratio", "forward_modal_imbalance",
-    "forward_split_ratios", "result_path", "manifest_path", "fingerprint",
+    "power_balance_residual", "mode_purity", "mode_purity_usable", "field_decay_ratio",
+    "accepted", "qualified", "reference_geometry_equivalent", "forward_modal_imbalance",
+    "forward_split_ratios", "forward_phase_difference_rad", "result_path", "manifest_path", "fingerprint",
     "aggregation_execution_id", "producer_execution_id", "deduplicated_existing_bundle",
 )
 SENSITIVITY_CONCLUSION_FIELDS = (
@@ -43,6 +50,13 @@ SENSITIVITY_CONCLUSION_FIELDS = (
 )
 PLOT_FIELDS = ("scope", "case_id", "condition", "resolution", "plot_kind", "path")
 EVIDENCE_FIELDS = ("status", "failure_class", "path", "description", "permanent")
+HISTORICAL_FAILURE_FIELDS = (
+    "case_id", "condition", "classification", "error", "captured_solver_log",
+    "captured_solver_log_bytes", "captured_solver_log_sha256",
+)
+PRELIMINARY_FAILURE_FIELDS = (
+    "family", "classification", "exit_code", "original_path", "archived_path", "bytes", "sha256",
+)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -58,6 +72,43 @@ def _require(path: Path, label: str) -> None:
         raise FileNotFoundError(f"missing {label}: {path}")
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _validate_manifest(
+    root: Path,
+    manifest_path: Path,
+    *,
+    expected_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    manifest = _read_json(manifest_path)
+    if expected_fingerprint is not None and (
+        manifest.get("fingerprint") != expected_fingerprint or root.name != expected_fingerprint
+    ):
+        raise ValueError(f"manifest fingerprint mismatch: {manifest_path}")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"manifest entries missing: {manifest_path}")
+    names = [item.get("path") for item in entries if isinstance(item, dict)]
+    if len(names) != len(entries) or any(not isinstance(name, str) for name in names) or len(names) != len(set(names)):
+        raise ValueError(f"manifest entries malformed or duplicated: {manifest_path}")
+    resolved_root = root.resolve()
+    for item in entries:
+        artifact = (root / str(item["path"])).resolve()
+        try:
+            artifact.relative_to(resolved_root)
+        except ValueError as error:
+            raise ValueError(f"manifest path escapes root: {artifact}") from error
+        if not artifact.is_file():
+            raise ValueError(f"manifest artifact missing: {artifact}")
+        if artifact.stat().st_size != item.get("bytes"):
+            raise ValueError(f"manifest size mismatch: {artifact}")
+        if _sha256(artifact) != item.get("sha256"):
+            raise ValueError(f"manifest hash mismatch: {artifact}")
+    return manifest
+
+
 def _validate_bundle(record: dict[str, Any], case_id: str, resolution: int) -> tuple[Path, dict[str, Any]]:
     raw_path = record.get("result_path", record.get("result"))
     if not raw_path:
@@ -65,15 +116,121 @@ def _validate_bundle(record: dict[str, Any], case_id: str, resolution: int) -> t
     bundle = Path(str(raw_path))
     for name in ("input.json", "result.json", "fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "manifest.json"):
         _require(bundle / name, f"{case_id} R{resolution} bundle artifact")
+    manifest = _validate_manifest(bundle, bundle / "manifest.json", expected_fingerprint=bundle.name)
     result = _read_json(bundle / "result.json")
     if result.get("case_id") != case_id or result.get("resolution") != resolution:
         raise ValueError(f"result identity mismatch: {bundle}")
     summary_metrics = dict(record.get("metrics", {}))
     result_metrics = dict(result.get("metrics", {}))
-    for metric in ("total_transmission", "power_balance_residual", "mode_purity"):
-        if metric in summary_metrics and summary_metrics[metric] != result_metrics.get(metric):
-            raise ValueError(f"{metric} summary/result mismatch: {bundle}")
+    if summary_metrics and summary_metrics != result_metrics:
+        raise ValueError(f"summary/result metrics mismatch: {bundle}")
+    if "accepted" in record and bool(record["accepted"]) != bool(result_metrics.get("accepted")):
+        raise ValueError(f"summary/result accepted mismatch: {bundle}")
+    if "fingerprint" in record and record["fingerprint"] != bundle.name:
+        raise ValueError(f"summary/result fingerprint mismatch: {bundle}")
+    result_execution = dict(result.get("execution") or {})
+    manifest_execution = dict(manifest.get("execution") or {})
+    if manifest_execution and manifest_execution != result_execution:
+        raise ValueError(f"manifest/result execution mismatch: {bundle}")
+    if record.get("result_execution") is not None and dict(record["result_execution"]) != result_execution:
+        raise ValueError(f"summary/result execution mismatch: {bundle}")
+    producer = record.get("producer_execution_id")
+    if producer is not None and producer != result_execution.get("execution_id"):
+        raise ValueError(f"producer execution mismatch: {bundle}")
+    aggregation = record.get("aggregation_execution_id")
+    if aggregation is not None and not record.get("deduplicated_existing_bundle", False) and aggregation != producer:
+        raise ValueError(f"aggregation/producer execution mismatch: {bundle}")
+    path_fields = {
+        "producer_solver_log": bundle / "solver.log",
+        "producer_solver_log_path": bundle / "solver.log",
+        "producer_run_metadata_log": bundle / "run-metadata.log",
+        "producer_run_metadata_log_path": bundle / "run-metadata.log",
+    }
+    for field, expected in path_fields.items():
+        if field in record and Path(str(record[field])).resolve() != expected.resolve():
+            raise ValueError(f"producer path mismatch for {field}: {bundle}")
+    if "producer_execution_history" in record:
+        history = Path(str(record["producer_execution_history"]))
+        if history.resolve() != Path(str(result_execution.get("execution_history_path"))).resolve():
+            raise ValueError(f"producer execution-history mismatch: {bundle}")
+        _require(history, "producer execution history")
+        history_payload = _read_json(history)
+        if history_payload.get("execution_id") != producer:
+            raise ValueError(f"producer execution-history ID mismatch: {bundle}")
     return bundle, result
+
+
+def _phase_delta(first: float, second: float) -> float:
+    return math.atan2(math.sin(first - second), math.cos(first - second))
+
+
+def _derive_forward_metrics(result: dict[str, Any], case_id: str) -> tuple[dict[str, float], float | None, float | None]:
+    multi = dict(result.get("multiport_metrics") or {})
+    if "directional-coupler" in case_id:
+        records = {
+            str(item.get("channel", "")).split(":")[0]: item
+            for item in multi.get("mode_records", [])
+            if item.get("direction") == "away_from_device" and item.get("channel") in {"bar:1", "cross:1"}
+        }
+        if set(records) != {"bar", "cross"}:
+            return {}, None, None
+        powers = {name: float(records[name]["amplitude"]["power"]) for name in ("bar", "cross")}
+        total = sum(powers.values())
+        splits = {name: powers[name] / total for name in ("bar", "cross")}
+        phase = _phase_delta(
+            float(records["bar"]["amplitude"]["phase_rad"]),
+            float(records["cross"]["amplitude"]["phase_rad"]),
+        )
+        return splits, abs(splits["bar"] - splits["cross"]), phase
+    ratios = dict(multi.get("splitting_ratio") or {})
+    if {"upper", "lower"} <= set(ratios):
+        splits = {name: float(ratios[name]) for name in ("upper", "lower")}
+        return splits, float(multi["imbalance"]), multi.get("output_phase_difference_rad")
+    return {}, None, None
+
+
+def _validate_forward_summary(record: dict[str, Any], result: dict[str, Any], case_id: str) -> tuple[dict[str, float], float | None, float | None]:
+    splits, imbalance, phase = _derive_forward_metrics(result, case_id)
+    forward = dict(record.get("forward_coupler_metrics") or {})
+    modal = dict(record.get("modal_output_metrics") or {})
+    if forward.get("available"):
+        serialized = (
+            dict(forward["named_forward_selected_mode_split_ratio"]),
+            forward["named_forward_normalized_imbalance"],
+            forward["named_forward_bar_minus_cross_phase_rad"],
+        )
+        if not _forward_metrics_equal(serialized, (splits, imbalance, phase)):
+            raise ValueError(f"forward metrics mismatch: {case_id}")
+    elif modal and {"upper", "lower"} <= set(modal.get("splitting_ratio") or {}):
+        serialized = (
+            {name: float(modal["splitting_ratio"][name]) for name in ("upper", "lower")},
+            modal.get("imbalance"),
+            modal.get("output_phase_difference_rad"),
+        )
+        if not _forward_metrics_equal(serialized, (splits, imbalance, phase)):
+            raise ValueError(f"forward metrics mismatch: {case_id}")
+    return splits, imbalance, phase
+
+
+def _forward_metrics_equal(
+    left: tuple[dict[str, float], float | None, float | None],
+    right: tuple[dict[str, float], float | None, float | None],
+) -> bool:
+    left_splits, left_imbalance, left_phase = left
+    right_splits, right_imbalance, right_phase = right
+    if set(left_splits) != set(right_splits):
+        return False
+    values = [(left_splits[key], right_splits[key]) for key in left_splits]
+    values.extend(((left_imbalance, right_imbalance), (left_phase, right_phase)))
+    return all(
+        first is second
+        or (
+            first is not None
+            and second is not None
+            and math.isclose(float(first), float(second), rel_tol=1e-12, abs_tol=1e-12)
+        )
+        for first, second in values
+    )
 
 
 def _grid_row(
@@ -89,19 +246,7 @@ def _grid_row(
     metrics = dict(record.get("metrics") or result.get("metrics") or {})
     input_payload = _read_json(bundle / "input.json")
     acceptance = dict(input_payload.get("acceptance", {}))
-    split_ratios: dict[str, float] = {}
-    imbalance = None
-    phase = None
-    forward = dict(record.get("forward_coupler_metrics") or {})
-    modal = dict(record.get("modal_output_metrics") or {})
-    if forward.get("available"):
-        split_ratios = dict(forward["named_forward_selected_mode_split_ratio"])
-        imbalance = forward["named_forward_normalized_imbalance"]
-        phase = forward["named_forward_bar_minus_cross_phase_rad"]
-    elif modal:
-        split_ratios = dict(modal.get("splitting_ratio") or {})
-        imbalance = modal.get("imbalance")
-        phase = modal.get("output_phase_difference_rad")
+    split_ratios, imbalance, phase = _validate_forward_summary(record, result, case_id)
     return {
         "family": family,
         "case_id": case_id,
@@ -141,19 +286,94 @@ def _lineage_status(lineage: dict[str, Any]) -> str:
     return statuses[0]
 
 
-def _evidence_inventory() -> list[dict[str, Any]]:
+def _load_preliminary_failures() -> list[dict[str, Any]]:
+    manifest = _read_json(PRELIMINARY_FAILURE_MANIFEST)
+    if manifest.get("classification") != "failed_infrastructure" or manifest.get("exit_code") != 15:
+        raise ValueError(f"preliminary failure classification mismatch: {PRELIMINARY_FAILURE_MANIFEST}")
+    files = manifest.get("files")
+    if not isinstance(files, list) or len(files) != 10:
+        raise ValueError("preliminary failure archive must contain exactly ten records")
     rows: list[dict[str, Any]] = []
-    preliminary = (
-        "01-straight-reference", "02-circular-bend", "03-euler-bend", "04-sine-s-bend",
-        "05-directional-coupler", "06-symmetric-y-junction", "07-cubic-spline-path",
-        "08-polygon-defined-path", "09-asymmetric-y-junction", "10-mmi-splitter",
+    for item in files:
+        archived = Path(str(item["archived_path"]))
+        original = str(item["original_path"])
+        if archived.parent != PRELIMINARY_FAILURE_ROOT or not original.startswith("/tmp/maxwell-wp07-results/"):
+            raise ValueError(f"preliminary failure provenance mismatch: {archived}")
+        _require(archived, "archived preliminary failure log")
+        if archived.stat().st_size != item.get("bytes") or _sha256(archived) != item.get("sha256"):
+            raise ValueError(f"preliminary failure archive hash/size mismatch: {archived}")
+        rows.append(
+            {
+                "family": item["family"],
+                "classification": manifest["classification"],
+                "exit_code": manifest["exit_code"],
+                "original_path": original,
+                "archived_path": str(archived),
+                "bytes": item["bytes"],
+                "sha256": item["sha256"],
+            }
+        )
+    return sorted(rows, key=lambda row: row["family"])
+
+
+def _load_historical_task4() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    summary_path = HISTORICAL_SENSITIVITY_ROOT / f"campaign-summary-{HISTORICAL_TASK4_EXECUTION_ID}.json"
+    summary = _read_json(summary_path)
+    if summary.get("execution", {}).get("execution_id") != HISTORICAL_TASK4_EXECUTION_ID:
+        raise ValueError("historical Task 4 execution ID mismatch")
+    records = [record for candidate in summary["candidates"] for record in candidate["records"]]
+    counts = {
+        "rejected": sum(record.get("classification") == "rejected" for record in records),
+        "failed": sum(record.get("classification") == "failed" for record in records),
+    }
+    if len(records) != 40 or counts != {"rejected": 32, "failed": 8}:
+        raise ValueError(f"historical Task 4 accounting mismatch: {counts}")
+    circular = next(
+        candidate for candidate in summary["candidates"]
+        if candidate["case_id"] == "wp08-circular-bend-screening"
     )
-    for name in preliminary:
+    failures: list[dict[str, Any]] = []
+    for record in circular["records"]:
+        if record.get("classification") != "failed":
+            continue
+        log = Path(str(record["captured_solver_log"]))
+        _require(log, "historical Task 4 circular failure log")
+        failures.append(
+            {
+                "case_id": circular["case_id"],
+                "condition": record["condition"],
+                "classification": record["classification"],
+                "error": record.get("error"),
+                "captured_solver_log": str(log),
+                "captured_solver_log_bytes": log.stat().st_size,
+                "captured_solver_log_sha256": _sha256(log),
+            }
+        )
+    if len(failures) != 8:
+        raise ValueError(f"historical Task 4 circular failure count mismatch: {len(failures)}")
+    return (
+        {
+            "summary_path": str(summary_path),
+            "summary_bytes": summary_path.stat().st_size,
+            "summary_sha256": _sha256(summary_path),
+            "record_counts": counts,
+            "circular_failures": sorted(failures, key=lambda row: row["condition"]),
+        },
+        records,
+    )
+
+
+def _evidence_inventory(
+    preliminary_failures: list[dict[str, Any]],
+    historical_task4: dict[str, Any],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for failure in preliminary_failures:
         rows.append({
             "status": "failed", "failure_class": "infrastructure",
-            "path": f"/tmp/maxwell-wp07-results/{name}.solve.json",
-            "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
-            "permanent": False,
+            "path": failure["archived_path"],
+            "description": f"durable byte-for-byte archive of {failure['original_path']}; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+            "permanent": True,
         })
     rows.extend(
         [
@@ -175,9 +395,88 @@ def _evidence_inventory() -> list[dict[str, Any]]:
             {"status": "current", "failure_class": "numerical-gate", "path": str(SENSITIVITY_ROOT), "description": "authoritative fix4 execution b480b110cfc76712f142", "permanent": True},
         ]
     )
+    rows.append(
+        {
+            "status": "superseded", "failure_class": "backend-regression",
+            "path": historical_task4["summary_path"],
+            "description": "original Task 4 summary: 32 rejected records and eight circular failed records",
+            "permanent": True,
+        }
+    )
+    for failure in historical_task4["circular_failures"]:
+        rows.append(
+            {
+                "status": "failed", "failure_class": "backend-regression",
+                "path": failure["captured_solver_log"],
+                "description": f"original Task 4 circular {failure['condition']} captured failure log",
+                "permanent": True,
+            }
+        )
     for row in rows:
         _require(Path(row["path"]), "listed evidence path")
     return rows
+
+
+def _derive_outcome(
+    *,
+    grid_rows: list[dict[str, Any]],
+    rejected_cases: list[dict[str, Any]],
+    sensitivity_records: list[dict[str, Any]],
+    historical_records: list[dict[str, Any]],
+) -> dict[str, int]:
+    screening = [row for row in grid_rows if row.get("resolution") is not None]
+    return {
+        "qualified_cases": sum(bool(row.get("qualified")) for row in screening),
+        "accepted_screening_records": sum(bool(row.get("accepted")) for row in screening),
+        "rejected_screening_records": sum(not bool(row.get("accepted")) for row in screening),
+        "rejected_geometry_or_comparison_cases": len(rejected_cases),
+        "authoritative_sensitivity_records": len(sensitivity_records),
+        "authoritative_sensitivity_rejected": sum(row.get("classification") == "rejected" for row in sensitivity_records),
+        "authoritative_sensitivity_failed": sum(row.get("classification") == "failed" for row in sensitivity_records),
+        "historical_task4_rejected": sum(row.get("classification") == "rejected" for row in historical_records),
+        "historical_task4_failed": sum(row.get("classification") == "failed" for row in historical_records),
+    }
+
+
+def _sensitivity_row(case_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    resolution = int(record["resolution"])
+    bundle, result = _validate_bundle(record, case_id, resolution)
+    metrics = dict(result["metrics"])
+    splits, imbalance, phase = _derive_forward_metrics(result, case_id)
+    serialized = (
+        {name: float(value) for name, value in dict(record.get("forward_split_ratios") or {}).items()},
+        record.get("forward_modal_imbalance"),
+        phase,
+    )
+    if not _forward_metrics_equal(serialized, (splits, imbalance, phase)):
+        raise ValueError(f"sensitivity forward metrics mismatch: {case_id}:{record['condition']}")
+    classification = str(record["classification"])
+    expected_classification = "rejected" if not metrics.get("accepted", False) else "accepted"
+    if classification != expected_classification:
+        raise ValueError(f"sensitivity classification mismatch: {case_id}:{record['condition']}")
+    return {
+        "case_id": case_id,
+        "condition": record["condition"],
+        "classification": classification,
+        "resolution": resolution,
+        "total_transmission": metrics["total_transmission"],
+        "power_balance_residual": metrics["power_balance_residual"],
+        "mode_purity": metrics["mode_purity"],
+        "mode_purity_usable": metrics["mode_purity_usable"],
+        "field_decay_ratio": metrics["field_decay_ratio"],
+        "accepted": metrics["accepted"],
+        "qualified": metrics["qualified"],
+        "reference_geometry_equivalent": metrics["reference_geometry_equivalent"],
+        "forward_modal_imbalance": imbalance,
+        "forward_split_ratios": splits,
+        "forward_phase_difference_rad": phase,
+        "result_path": str(bundle),
+        "manifest_path": str(bundle / "manifest.json"),
+        "fingerprint": record["fingerprint"],
+        "aggregation_execution_id": record["aggregation_execution_id"],
+        "producer_execution_id": record["producer_execution_id"],
+        "deduplicated_existing_bundle": record["deduplicated_existing_bundle"],
+    }
 
 
 def assemble() -> dict[str, Any]:
@@ -189,11 +488,19 @@ def assemble() -> dict[str, Any]:
     bend = _read_json(bend_summary_path)
     multi = _read_json(multi_summary_path)
     sensitivity = _read_json(sensitivity_summary_path)
+    historical_task4, historical_records = _load_historical_task4()
+    preliminary_failures = _load_preliminary_failures()
 
     if sensitivity.get("execution", {}).get("execution_id") != SENSITIVITY_EXECUTION_ID:
         raise ValueError("authoritative sensitivity execution ID mismatch")
     if sensitivity.get("output_root") != str(SENSITIVITY_ROOT):
         raise ValueError("authoritative sensitivity output root mismatch")
+    campaign_manifest = _validate_manifest(
+        SENSITIVITY_ROOT,
+        Path(str(sensitivity["campaign_manifest_path"])),
+    )
+    if campaign_manifest.get("execution_id") != SENSITIVITY_EXECUTION_ID:
+        raise ValueError("authoritative sensitivity campaign manifest execution mismatch")
 
     grid_rows: list[dict[str, Any]] = []
     straight_records = sorted(straight["records"], key=lambda item: item["resolution"])
@@ -230,26 +537,7 @@ def assemble() -> dict[str, Any]:
         for record in records:
             if record["classification"] != "rejected":
                 raise ValueError(f"authoritative record is not rejected: {candidate['case_id']}:{record['condition']}")
-            bundle, result = _validate_bundle(record, candidate["case_id"], 18)
-            if bundle.name != record["fingerprint"]:
-                raise ValueError(f"fingerprint directory mismatch: {bundle}")
-            metrics = record["metrics"]
-            sensitivity_records.append(
-                {
-                    "case_id": candidate["case_id"], "condition": record["condition"],
-                    "classification": record["classification"], "resolution": 18,
-                    "total_transmission": metrics["total_transmission"],
-                    "power_balance_residual": metrics["power_balance_residual"],
-                    "mode_purity": metrics["mode_purity"], "field_decay_ratio": metrics["field_decay_ratio"],
-                    "forward_modal_imbalance": record.get("forward_modal_imbalance"),
-                    "forward_split_ratios": dict(record.get("forward_split_ratios") or {}),
-                    "result_path": str(bundle), "manifest_path": str(bundle / "manifest.json"),
-                    "fingerprint": record["fingerprint"],
-                    "aggregation_execution_id": record["aggregation_execution_id"],
-                    "producer_execution_id": record["producer_execution_id"],
-                    "deduplicated_existing_bundle": record["deduplicated_existing_bundle"],
-                }
-            )
+            sensitivity_records.append(_sensitivity_row(candidate["case_id"], record))
         baseline = next(record for record in records if record["condition"] == "baseline")
         lineage = candidate["prior_convergence_lineage"]
         sensitivity_conclusions.append(
@@ -306,6 +594,8 @@ def assemble() -> dict[str, Any]:
         "sensitivity_variant_inputs": sensitivity["variant_input_path"],
         "comparison_inputs": sensitivity["comparison_input_path"],
         "comparison_transcript": sensitivity["comparison_transcript_path"],
+        "historical_task4_summary": historical_task4["summary_path"],
+        "preliminary_failure_manifest": str(PRELIMINARY_FAILURE_MANIFEST),
     }
     for path in source_artifacts.values():
         _require(Path(path), "listed source artifact")
@@ -330,14 +620,12 @@ def assemble() -> dict[str, Any]:
     ]
     return {
         "schema_version": 1,
-        "outcome": {
-            "qualified_cases": 0, "accepted_screening_records": 0,
-            "rejected_screening_records": sum(row["resolution"] is not None and not row["accepted"] for row in grid_rows),
-            "rejected_geometry_or_comparison_cases": len(rejected_cases),
-            "authoritative_sensitivity_records": len(sensitivity_records),
-            "authoritative_sensitivity_rejected": sum(row["classification"] == "rejected" for row in sensitivity_records),
-            "authoritative_sensitivity_failed": sum(row["classification"] == "failed" for row in sensitivity_records),
-        },
+        "outcome": _derive_outcome(
+            grid_rows=grid_rows,
+            rejected_cases=rejected_cases,
+            sensitivity_records=sensitivity_records,
+            historical_records=historical_records,
+        ),
         "fixed_prospective_gates": {
             "absolute_signed_power_balance_residual_maximum": 0.02,
             "total_transmission_maximum": 1.02,
@@ -366,7 +654,9 @@ def assemble() -> dict[str, Any]:
         "sensitivity_conclusions": sensitivity_conclusions,
         "independent_comparisons": independent_comparisons,
         "plot_inventory": plots,
-        "evidence_inventory": _evidence_inventory(),
+        "historical_task4": historical_task4,
+        "preliminary_infrastructure_failures": preliminary_failures,
+        "evidence_inventory": _evidence_inventory(preliminary_failures, historical_task4),
     }
 
 
@@ -387,6 +677,8 @@ def render_tables(evidence: dict[str, Any]) -> dict[str, str]:
         "sensitivity-conclusions.csv": _csv_text(evidence["sensitivity_conclusions"], SENSITIVITY_CONCLUSION_FIELDS),
         "plot-inventory.csv": _csv_text(evidence["plot_inventory"], PLOT_FIELDS),
         "evidence-inventory.csv": _csv_text(evidence["evidence_inventory"], EVIDENCE_FIELDS),
+        "historical-task4-failures.csv": _csv_text(evidence["historical_task4"]["circular_failures"], HISTORICAL_FAILURE_FIELDS),
+        "preliminary-infrastructure-failures.csv": _csv_text(evidence["preliminary_infrastructure_failures"], PRELIMINARY_FAILURE_FIELDS),
     }
 
 
@@ -415,7 +707,7 @@ def main() -> int:
     else:
         write_tables(evidence, args.output)
     print(
-        f"qualified=0 grid_rejected={evidence['outcome']['rejected_screening_records']} "
+        f"qualified={evidence['outcome']['qualified_cases']} grid_rejected={evidence['outcome']['rejected_screening_records']} "
         f"sensitivity_rejected={evidence['outcome']['authoritative_sensitivity_rejected']} "
         f"sensitivity_failed={evidence['outcome']['authoritative_sensitivity_failed']} "
         f"plots={len(evidence['plot_inventory'])}"

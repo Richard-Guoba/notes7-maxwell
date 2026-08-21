@@ -2,73 +2,73 @@
   "authoritative_sensitivity_execution_id": "b480b110cfc76712f142",
   "evidence_inventory": [
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/01-straight-reference.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/01-straight-reference.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/01-straight-reference.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/02-circular-bend.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/02-circular-bend.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/02-circular-bend.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/03-euler-bend.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/03-euler-bend.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/03-euler-bend.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/04-sine-s-bend.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/04-sine-s-bend.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/04-sine-s-bend.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/05-directional-coupler.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/05-directional-coupler.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/05-directional-coupler.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/06-symmetric-y-junction.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/06-symmetric-y-junction.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/06-symmetric-y-junction.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/07-cubic-spline-path.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/07-cubic-spline-path.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/07-cubic-spline-path.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/08-polygon-defined-path.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/08-polygon-defined-path.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/08-polygon-defined-path.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/09-asymmetric-y-junction.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/09-asymmetric-y-junction.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/09-asymmetric-y-junction.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
-      "description": "preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
+      "description": "durable byte-for-byte archive of /tmp/maxwell-wp07-results/10-mmi-splitter.solve.json; preliminary sandbox run exited 15 in UCX/MPI before simulation or artifact publication",
       "failure_class": "infrastructure",
-      "path": "/tmp/maxwell-wp07-results/10-mmi-splitter.solve.json",
-      "permanent": false,
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/10-mmi-splitter.solve.json",
+      "permanent": true,
       "status": "failed"
     },
     {
@@ -182,6 +182,69 @@
       "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4",
       "permanent": true,
       "status": "current"
+    },
+    {
+      "description": "original Task 4 summary: 32 rejected records and eight circular failed records",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/campaign-summary-d0088616201375a72b7d.json",
+      "permanent": true,
+      "status": "superseded"
+    },
+    {
+      "description": "original Task 4 circular away_from_device_0.5um captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-away_from_device_0.5um.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular baseline captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-baseline.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular decay_stricter captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-decay_stricter.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular padding_high captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-padding_high.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular padding_low captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-padding_low.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular pml_high captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-pml_high.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular pml_low captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-pml_low.log",
+      "permanent": true,
+      "status": "failed"
+    },
+    {
+      "description": "original Task 4 circular toward_device_0.5um captured failure log",
+      "failure_class": "backend-regression",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-toward_device_0.5um.log",
+      "permanent": true,
+      "status": "failed"
     }
   ],
   "fixed_prospective_gates": {
@@ -491,7 +554,7 @@
       "current_minimum_mode_purity_policy": 0.95,
       "family": "multioutput",
       "field_decay_ratio": 0.00048385969056434806,
-      "forward_modal_imbalance": 0.7133523282447535,
+      "forward_modal_imbalance": 0.7133523282447534,
       "forward_phase_difference_rad": -1.5952978548064678,
       "forward_split_ratios": {
         "bar": 0.1433238358776233,
@@ -517,7 +580,7 @@
       "family": "multioutput",
       "field_decay_ratio": 0.0007012650054729267,
       "forward_modal_imbalance": 0.453908824068696,
-      "forward_phase_difference_rad": -0.9410545807155408,
+      "forward_phase_difference_rad": -0.941054580715541,
       "forward_split_ratios": {
         "bar": 0.273045587965652,
         "cross": 0.726954412034348
@@ -710,6 +773,89 @@
       "total_transmission": 0.7894689819174936
     }
   ],
+  "historical_task4": {
+    "circular_failures": [
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-away_from_device_0.5um.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "away_from_device_0.5um",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-baseline.log",
+        "captured_solver_log_bytes": 35,
+        "captured_solver_log_sha256": "c74bd52e8fb477f2f3a1d16f8d261cac4749744cabd73a1e9b077dcde262add4",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "baseline",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-decay_stricter.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "decay_stricter",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-padding_high.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "padding_high",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-padding_low.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "padding_low",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-pml_high.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "pml_high",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-pml_low.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "pml_low",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      },
+      {
+        "captured_solver_log": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/captured-solver-output/d0088616201375a72b7d/wp08-circular-bend-screening-toward_device_0.5um.log",
+        "captured_solver_log_bytes": 0,
+        "captured_solver_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "case_id": "wp08-circular-bend-screening",
+        "classification": "failed",
+        "condition": "toward_device_0.5um",
+        "error": "RuntimeError('path device requires at least one forward output port')"
+      }
+    ],
+    "record_counts": {
+      "failed": 8,
+      "rejected": 32
+    },
+    "summary_bytes": 173431,
+    "summary_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/campaign-summary-d0088616201375a72b7d.json",
+    "summary_sha256": "df2155e5b4baac3af869031040cf51769113c54b7fa27086eb6a9edff0721a94"
+  },
   "independent_comparisons": [
     {
       "comparison_case": "BEND-01",
@@ -780,6 +926,8 @@
     "authoritative_sensitivity_failed": 0,
     "authoritative_sensitivity_records": 40,
     "authoritative_sensitivity_rejected": 40,
+    "historical_task4_failed": 8,
+    "historical_task4_rejected": 32,
     "qualified_cases": 0,
     "rejected_geometry_or_comparison_cases": 4,
     "rejected_screening_records": 21
@@ -1586,6 +1734,98 @@
       "scope": "sensitivity_fix4"
     }
   ],
+  "preliminary_infrastructure_failures": [
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/01-straight-reference.solve.json",
+      "bytes": 1274,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "01-straight-reference",
+      "original_path": "/tmp/maxwell-wp07-results/01-straight-reference.solve.json",
+      "sha256": "9977b7762ecbe6a4729fdeaf09be254b1690e32efc4f6f93c3a8de95c5af6170"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/02-circular-bend.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "02-circular-bend",
+      "original_path": "/tmp/maxwell-wp07-results/02-circular-bend.solve.json",
+      "sha256": "ebf8f5c6a5ae3173067c512f5762a3d0c0258c218e1f269964d433255c1a405b"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/03-euler-bend.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "03-euler-bend",
+      "original_path": "/tmp/maxwell-wp07-results/03-euler-bend.solve.json",
+      "sha256": "b67141eb633fd9a4cacec06c72eb1db0eb0a1e9085150710022ff5a24747b384"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/04-sine-s-bend.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "04-sine-s-bend",
+      "original_path": "/tmp/maxwell-wp07-results/04-sine-s-bend.solve.json",
+      "sha256": "8c720d78abc72e65df9b543778255e8acac13ca22def5c3e2b3f0ab8e88bc278"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/05-directional-coupler.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "05-directional-coupler",
+      "original_path": "/tmp/maxwell-wp07-results/05-directional-coupler.solve.json",
+      "sha256": "388b23b146ef487e5b367bbe4d8162f262bda1d5eb888021ac31a3888cd36cff"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/06-symmetric-y-junction.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "06-symmetric-y-junction",
+      "original_path": "/tmp/maxwell-wp07-results/06-symmetric-y-junction.solve.json",
+      "sha256": "a1ce19dad78db22ba348eb97ae576285c49cff5678dcbc079ed11b4e0625f053"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/07-cubic-spline-path.solve.json",
+      "bytes": 1276,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "07-cubic-spline-path",
+      "original_path": "/tmp/maxwell-wp07-results/07-cubic-spline-path.solve.json",
+      "sha256": "16190d41f01aba24be33733ff9b16af008bd31403221403ab08aefc9c25cd1bc"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/08-polygon-defined-path.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "08-polygon-defined-path",
+      "original_path": "/tmp/maxwell-wp07-results/08-polygon-defined-path.solve.json",
+      "sha256": "cfcf26c5d52bfdde65e5c856d97902206616502e05048292c00fe542b0e0f89d"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/09-asymmetric-y-junction.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "09-asymmetric-y-junction",
+      "original_path": "/tmp/maxwell-wp07-results/09-asymmetric-y-junction.solve.json",
+      "sha256": "5bc4e864898d4b07a947c574ec638cfe7bb46acfda3a7e377091c04282709836"
+    },
+    {
+      "archived_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/10-mmi-splitter.solve.json",
+      "bytes": 1275,
+      "classification": "failed_infrastructure",
+      "exit_code": 15,
+      "family": "10-mmi-splitter",
+      "original_path": "/tmp/maxwell-wp07-results/10-mmi-splitter.solve.json",
+      "sha256": "72004265fdab2ed734ef3f634f3910a721cce84bafb29eb4fef17e4f4d998cab"
+    }
+  ],
   "rejected_geometry_or_comparison_cases": [
     {
       "case_id": "wp08-sine-original-geometry-rejected",
@@ -1727,6 +1967,7 @@
   ],
   "sensitivity_records": [
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1735,16 +1976,21 @@
       "field_decay_ratio": 0.00013467012216439363,
       "fingerprint": "f0532e465dfee9b67c89219b2c3e4f8467c7feb368c7ae077ac316425600afe7",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/f0532e465dfee9b67c89219b2c3e4f8467c7feb368c7ae077ac316425600afe7/manifest.json",
       "mode_purity": 1.0297218166292865,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.021790494050805704,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/f0532e465dfee9b67c89219b2c3e4f8467c7feb368c7ae077ac316425600afe7",
       "total_transmission": 0.9540654704338477
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1753,16 +1999,21 @@
       "field_decay_ratio": 0.00013322985157606358,
       "fingerprint": "13f2f392918a2fc0708058bc0d89eae5f779c8647820e4e5ba70d963f36557c9",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/13f2f392918a2fc0708058bc0d89eae5f779c8647820e4e5ba70d963f36557c9/manifest.json",
       "mode_purity": 1.0297118877442932,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.021674953401821337,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/13f2f392918a2fc0708058bc0d89eae5f779c8647820e4e5ba70d963f36557c9",
       "total_transmission": 0.9541631932735464
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1771,16 +2022,21 @@
       "field_decay_ratio": 0.0001343831241048194,
       "fingerprint": "75b4cf373257cb6395507e58d14354a4ec0911deab0c408bb1ec9f527c1ee2d4",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/75b4cf373257cb6395507e58d14354a4ec0911deab0c408bb1ec9f527c1ee2d4/manifest.json",
       "mode_purity": 1.0297191931138034,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.021766273471535955,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/75b4cf373257cb6395507e58d14354a4ec0911deab0c408bb1ec9f527c1ee2d4",
       "total_transmission": 0.9540857919099536
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1789,16 +2045,21 @@
       "field_decay_ratio": 0.0007282952276282093,
       "fingerprint": "ca334bf5f79cae5357844abcde5cc79f64baf942797d9492e7e62c2fcffe9f7a",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/ca334bf5f79cae5357844abcde5cc79f64baf942797d9492e7e62c2fcffe9f7a/manifest.json",
       "mode_purity": 1.0299441150543245,
+      "mode_purity_usable": false,
       "power_balance_residual": -0.013302116757328548,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/ca334bf5f79cae5357844abcde5cc79f64baf942797d9492e7e62c2fcffe9f7a",
       "total_transmission": 0.984150987825713
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1807,16 +2068,21 @@
       "field_decay_ratio": 0.00031787354950155785,
       "fingerprint": "7538bf1d002a922284157dac6175df36cf906424d40564b4767b9fcd60a3b38a",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/7538bf1d002a922284157dac6175df36cf906424d40564b4767b9fcd60a3b38a/manifest.json",
       "mode_purity": 1.0349429836010853,
+      "mode_purity_usable": false,
       "power_balance_residual": -0.0013615326509486157,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/7538bf1d002a922284157dac6175df36cf906424d40564b4767b9fcd60a3b38a",
       "total_transmission": 0.9732779808471775
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1825,16 +2091,21 @@
       "field_decay_ratio": 9.148050269221324e-05,
       "fingerprint": "e701a65f8cc34bd90390bd56f2c3d18b169047686309987a36df5fb1af7bf22a",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/e701a65f8cc34bd90390bd56f2c3d18b169047686309987a36df5fb1af7bf22a/manifest.json",
       "mode_purity": 1.030246639220172,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.047272459343997715,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/e701a65f8cc34bd90390bd56f2c3d18b169047686309987a36df5fb1af7bf22a",
       "total_transmission": 0.9263528739475498
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1843,16 +2114,21 @@
       "field_decay_ratio": 0.0001000448840822773,
       "fingerprint": "90e51adbc0c8dd95ba3d0d994e6543e3dcb1b65c3e8e32617ed26e8be101daa3",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/90e51adbc0c8dd95ba3d0d994e6543e3dcb1b65c3e8e32617ed26e8be101daa3/manifest.json",
       "mode_purity": 1.0260156404265075,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.015029954481066872,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/90e51adbc0c8dd95ba3d0d994e6543e3dcb1b65c3e8e32617ed26e8be101daa3",
       "total_transmission": 0.9600657311407452
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-straight-screening",
       "classification": "rejected",
@@ -1861,16 +2137,21 @@
       "field_decay_ratio": 0.000493526978425296,
       "fingerprint": "30acd132a5f1efb7ccfe396a4a28a83ac83b57995d324b7faa2f752eda6d8de9",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/30acd132a5f1efb7ccfe396a4a28a83ac83b57995d324b7faa2f752eda6d8de9/manifest.json",
       "mode_purity": 1.0324584626288982,
+      "mode_purity_usable": false,
       "power_balance_residual": 0.007736780074350047,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-straight-screening/30acd132a5f1efb7ccfe396a4a28a83ac83b57995d324b7faa2f752eda6d8de9",
       "total_transmission": 0.9697880444049207
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1879,16 +2160,21 @@
       "field_decay_ratio": 0.0003389318718407155,
       "fingerprint": "1964a1f23a433d16252b9fb56782d395927dc2ae44d357689b1358f7a75df52b",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/1964a1f23a433d16252b9fb56782d395927dc2ae44d357689b1358f7a75df52b/manifest.json",
       "mode_purity": 0.8770976044675386,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.12639535261728674,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/1964a1f23a433d16252b9fb56782d395927dc2ae44d357689b1358f7a75df52b",
       "total_transmission": 0.8686332312605962
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1897,16 +2183,21 @@
       "field_decay_ratio": 0.0003390405569613526,
       "fingerprint": "b7ff9c9273a908e0dce1f9e3f5747cf4bf8d2488eca422e8a494051300a171f1",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/b7ff9c9273a908e0dce1f9e3f5747cf4bf8d2488eca422e8a494051300a171f1/manifest.json",
       "mode_purity": 0.8770922284026323,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.12637067435256963,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/b7ff9c9273a908e0dce1f9e3f5747cf4bf8d2488eca422e8a494051300a171f1",
       "total_transmission": 0.8686344229159959
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1915,16 +2206,21 @@
       "field_decay_ratio": 0.00033896504729571595,
       "fingerprint": "6988452dcd83aecdef2ed87ac4b89a2e4bd918a4318fb12e920f535d8f7c3482",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/6988452dcd83aecdef2ed87ac4b89a2e4bd918a4318fb12e920f535d8f7c3482/manifest.json",
       "mode_purity": 0.8770936067163608,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.12638447593102986,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/6988452dcd83aecdef2ed87ac4b89a2e4bd918a4318fb12e920f535d8f7c3482",
       "total_transmission": 0.8686345611778532
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1933,16 +2229,21 @@
       "field_decay_ratio": 0.0003112401458967656,
       "fingerprint": "ed296e1859ccde3e6c274f0d1c63a7ea385127eb5f1885c75e9b14877e7cab01",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/ed296e1859ccde3e6c274f0d1c63a7ea385127eb5f1885c75e9b14877e7cab01/manifest.json",
       "mode_purity": 0.8700013419166944,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.1468430445416051,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/ed296e1859ccde3e6c274f0d1c63a7ea385127eb5f1885c75e9b14877e7cab01",
       "total_transmission": 0.8451845957863036
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1951,16 +2252,21 @@
       "field_decay_ratio": 0.00043726850174526403,
       "fingerprint": "f12514fb6b8f6f3bd44d0ef4997e94a30ad1a87cb45d0585d627bd7e32f98611",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/f12514fb6b8f6f3bd44d0ef4997e94a30ad1a87cb45d0585d627bd7e32f98611/manifest.json",
       "mode_purity": 0.8746454765155672,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.15387459524260225,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/f12514fb6b8f6f3bd44d0ef4997e94a30ad1a87cb45d0585d627bd7e32f98611",
       "total_transmission": 0.8415643628037395
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1969,16 +2275,21 @@
       "field_decay_ratio": 4.5387851121852803e-05,
       "fingerprint": "185e1dd6eac239ce43e269ee86573377405f027401f03667d24ed3c2c49c4b0d",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/185e1dd6eac239ce43e269ee86573377405f027401f03667d24ed3c2c49c4b0d/manifest.json",
       "mode_purity": 0.8775639580502109,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.11777458468637927,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/185e1dd6eac239ce43e269ee86573377405f027401f03667d24ed3c2c49c4b0d",
       "total_transmission": 0.8693786626952951
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -1987,16 +2298,21 @@
       "field_decay_ratio": 0.0004702165571953971,
       "fingerprint": "f8a4aa5ae76d9e1dfb2eadee094639554f3562979b7814b396f43d21cb5243ef",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/f8a4aa5ae76d9e1dfb2eadee094639554f3562979b7814b396f43d21cb5243ef/manifest.json",
       "mode_purity": 0.8723294516876443,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.13533485293321687,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/f8a4aa5ae76d9e1dfb2eadee094639554f3562979b7814b396f43d21cb5243ef",
       "total_transmission": 0.8576005626954732
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-circular-bend-screening",
       "classification": "rejected",
@@ -2005,16 +2321,21 @@
       "field_decay_ratio": 0.0008199505454986987,
       "fingerprint": "2e355f87877f12d843ffdde5ce5d5a54577428342e7d87cb07e0acaa627fdceb",
       "forward_modal_imbalance": null,
+      "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/2e355f87877f12d843ffdde5ce5d5a54577428342e7d87cb07e0acaa627fdceb/manifest.json",
       "mode_purity": 0.879088486944733,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.15743601447068906,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-circular-bend-screening/2e355f87877f12d843ffdde5ce5d5a54577428342e7d87cb07e0acaa627fdceb",
       "total_transmission": 0.842333661456004
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2023,19 +2344,24 @@
       "field_decay_ratio": 0.00040193850077893586,
       "fingerprint": "c1fece2d011ce836fc10fe86a0091cef29fccd8e0fe9db2fe11fafc49596c03d",
       "forward_modal_imbalance": 0.2640211255696278,
+      "forward_phase_difference_rad": -0.9340499910376039,
       "forward_split_ratios": {
         "bar": 0.3679894372151861,
         "cross": 0.6320105627848139
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/c1fece2d011ce836fc10fe86a0091cef29fccd8e0fe9db2fe11fafc49596c03d/manifest.json",
       "mode_purity": 0.4623413724159585,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8071844810379741,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/c1fece2d011ce836fc10fe86a0091cef29fccd8e0fe9db2fe11fafc49596c03d",
       "total_transmission": 0.19260611579591796
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2044,19 +2370,24 @@
       "field_decay_ratio": 0.00040161857307554634,
       "fingerprint": "6f732572ab6eb93637ab7e8c8b05a4a58a7a87bba817f9ba992db597c93c2e45",
       "forward_modal_imbalance": 0.2640274982556315,
+      "forward_phase_difference_rad": -0.933981767169338,
       "forward_split_ratios": {
         "bar": 0.36798625087218423,
         "cross": 0.6320137491278157
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/6f732572ab6eb93637ab7e8c8b05a4a58a7a87bba817f9ba992db597c93c2e45/manifest.json",
       "mode_purity": 0.4623237928116381,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8071574325089879,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/6f732572ab6eb93637ab7e8c8b05a4a58a7a87bba817f9ba992db597c93c2e45",
       "total_transmission": 0.19263259757838155
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2065,19 +2396,24 @@
       "field_decay_ratio": 0.0004014420145974678,
       "fingerprint": "414858fab6973e82857e6a5882fdc3798c2f5a7467baa1d310344b277319b07d",
       "forward_modal_imbalance": 0.26403053237739876,
+      "forward_phase_difference_rad": -0.9340248581992714,
       "forward_split_ratios": {
         "bar": 0.36798473381130065,
         "cross": 0.6320152661886994
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/414858fab6973e82857e6a5882fdc3798c2f5a7467baa1d310344b277319b07d/manifest.json",
       "mode_purity": 0.46235356436719394,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8071853811442969,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/414858fab6973e82857e6a5882fdc3798c2f5a7467baa1d310344b277319b07d",
       "total_transmission": 0.19260536893688576
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2086,19 +2422,24 @@
       "field_decay_ratio": 0.0009083377845467089,
       "fingerprint": "d12945edc29b63d69c07c7e980636f03312d84e57ea199b6b3a8f64904ec9323",
       "forward_modal_imbalance": 0.26431316044402464,
+      "forward_phase_difference_rad": -0.9316448975344356,
       "forward_split_ratios": {
         "bar": 0.3678434197779876,
         "cross": 0.6321565802220123
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/d12945edc29b63d69c07c7e980636f03312d84e57ea199b6b3a8f64904ec9323/manifest.json",
       "mode_purity": 0.45907456431760874,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8001115626904656,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/d12945edc29b63d69c07c7e980636f03312d84e57ea199b6b3a8f64904ec9323",
       "total_transmission": 0.19961430321707796
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2107,19 +2448,24 @@
       "field_decay_ratio": 0.0008965286759315268,
       "fingerprint": "fecdde4b24e9adcd27525192fb254b80b3c8ab5b5da08b65298ca55e0b709b2e",
       "forward_modal_imbalance": 0.26561510735640526,
+      "forward_phase_difference_rad": -0.9309276341815081,
       "forward_split_ratios": {
         "bar": 0.36719244632179737,
         "cross": 0.6328075536782026
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/fecdde4b24e9adcd27525192fb254b80b3c8ab5b5da08b65298ca55e0b709b2e/manifest.json",
       "mode_purity": 0.45809189581064,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8036681172111196,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/fecdde4b24e9adcd27525192fb254b80b3c8ab5b5da08b65298ca55e0b709b2e",
       "total_transmission": 0.1961523777093701
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2128,19 +2474,24 @@
       "field_decay_ratio": 4.6238559992016964e-05,
       "fingerprint": "d46cd19a67dac0b1939dbec44aff7167ec804c319b8c495cb7a73d75d98f9c48",
       "forward_modal_imbalance": 0.2640814127419945,
+      "forward_phase_difference_rad": -0.9350293204053386,
       "forward_split_ratios": {
         "bar": 0.3679592936290027,
         "cross": 0.6320407063709972
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/d46cd19a67dac0b1939dbec44aff7167ec804c319b8c495cb7a73d75d98f9c48/manifest.json",
       "mode_purity": 0.4621109956957364,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.8069954692906794,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/d46cd19a67dac0b1939dbec44aff7167ec804c319b8c495cb7a73d75d98f9c48",
       "total_transmission": 0.19279833999203919
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2149,19 +2500,24 @@
       "field_decay_ratio": 0.0007562307071976485,
       "fingerprint": "19f3632a5159f86fee06bf181eb2c2afeb1b60e3d5989d8d865beaee4686c8a0",
       "forward_modal_imbalance": 0.26872502170222196,
+      "forward_phase_difference_rad": -0.941670172659322,
       "forward_split_ratios": {
         "bar": 0.365637489148889,
         "cross": 0.634362510851111
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/19f3632a5159f86fee06bf181eb2c2afeb1b60e3d5989d8d865beaee4686c8a0/manifest.json",
       "mode_purity": 0.4482996901734871,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.7949477735671429,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/19f3632a5159f86fee06bf181eb2c2afeb1b60e3d5989d8d865beaee4686c8a0",
       "total_transmission": 0.20482676859583196
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-directional-coupler-conventional-v2-candidate",
       "classification": "rejected",
@@ -2170,19 +2526,24 @@
       "field_decay_ratio": 0.0006668531285373199,
       "fingerprint": "cbb71683e9b4cfcb4a095683425bdea4cacdc0ec82aa3fdc3b96397746356143",
       "forward_modal_imbalance": 0.2541981542326209,
+      "forward_phase_difference_rad": -0.9381470186771552,
       "forward_split_ratios": {
         "bar": 0.37290092288368953,
         "cross": 0.6270990771163104
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/cbb71683e9b4cfcb4a095683425bdea4cacdc0ec82aa3fdc3b96397746356143/manifest.json",
       "mode_purity": 0.46491267979982304,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.81312267551553,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": false,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-directional-coupler-conventional-v2-candidate/cbb71683e9b4cfcb4a095683425bdea4cacdc0ec82aa3fdc3b96397746356143",
       "total_transmission": 0.18667928115512702
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2190,20 +2551,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.000917036218926089,
       "fingerprint": "2857872fad82d3bfc14b4b2cc2ccb4cf6b9f5ce2433b2679d74c1c7c401f2263",
-      "forward_modal_imbalance": 0.025144563306565504,
+      "forward_modal_imbalance": 0.02514456330656552,
+      "forward_phase_difference_rad": -0.012250985981738793,
       "forward_split_ratios": {
         "lower": 0.5125722816532827,
         "upper": 0.4874277183467172
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/2857872fad82d3bfc14b4b2cc2ccb4cf6b9f5ce2433b2679d74c1c7c401f2263/manifest.json",
       "mode_purity": 0.8910642369165285,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.07223888466875204,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/2857872fad82d3bfc14b4b2cc2ccb4cf6b9f5ce2433b2679d74c1c7c401f2263",
       "total_transmission": 0.9275487777249368
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2212,19 +2578,24 @@
       "field_decay_ratio": 0.0009163861670176406,
       "fingerprint": "8f2bbcb196204604c0669846957da1e241e612d0851d9323f3d7df7d7fec235c",
       "forward_modal_imbalance": 0.025145618759183253,
+      "forward_phase_difference_rad": -0.012251307965378988,
       "forward_split_ratios": {
         "lower": 0.5125728093795916,
         "upper": 0.48742719062040835
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/8f2bbcb196204604c0669846957da1e241e612d0851d9323f3d7df7d7fec235c/manifest.json",
       "mode_purity": 0.8910577469677045,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.07230875063522625,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/8f2bbcb196204604c0669846957da1e241e612d0851d9323f3d7df7d7fec235c",
       "total_transmission": 0.9274786207500569
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2232,20 +2603,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0009169090238521318,
       "fingerprint": "39144de41c4f9850f51a5392187554f989a4c10f68af18519dbae65950d8bf53",
-      "forward_modal_imbalance": 0.025144794677599946,
+      "forward_modal_imbalance": 0.025144794677600016,
+      "forward_phase_difference_rad": -0.01225105817013672,
       "forward_split_ratios": {
         "lower": 0.5125723973388,
         "upper": 0.48742760266120005
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/39144de41c4f9850f51a5392187554f989a4c10f68af18519dbae65950d8bf53/manifest.json",
       "mode_purity": 0.8910625961273528,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.07225446216791608,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/39144de41c4f9850f51a5392187554f989a4c10f68af18519dbae65950d8bf53",
       "total_transmission": 0.9275331775638757
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2253,20 +2629,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0005632010199632058,
       "fingerprint": "b5df362afebf5997dfab285daedff4d02ee7322814387a7a4b041369b0b31cf7",
-      "forward_modal_imbalance": 0.02561814961887182,
+      "forward_modal_imbalance": 0.025618149618871853,
+      "forward_phase_difference_rad": -0.012429494959556031,
       "forward_split_ratios": {
         "lower": 0.5128090748094359,
         "upper": 0.4871909251905641
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/b5df362afebf5997dfab285daedff4d02ee7322814387a7a4b041369b0b31cf7/manifest.json",
       "mode_purity": 0.8999015445696743,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.09864959390524707,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/b5df362afebf5997dfab285daedff4d02ee7322814387a7a4b041369b0b31cf7",
       "total_transmission": 0.9012119141312002
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2274,20 +2655,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0006790871427175851,
       "fingerprint": "33e74d32ff87c75e6ab8a1dba7a7092c0d345fed4e7a8e6f1456f72914d08ed5",
-      "forward_modal_imbalance": 0.025640369375862948,
+      "forward_modal_imbalance": 0.025640369375862896,
+      "forward_phase_difference_rad": -0.012293793792964358,
       "forward_split_ratios": {
         "lower": 0.5128201846879314,
         "upper": 0.4871798153120685
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/33e74d32ff87c75e6ab8a1dba7a7092c0d345fed4e7a8e6f1456f72914d08ed5/manifest.json",
       "mode_purity": 0.9004479296770097,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.10221589050651803,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/33e74d32ff87c75e6ab8a1dba7a7092c0d345fed4e7a8e6f1456f72914d08ed5",
       "total_transmission": 0.89774793323967
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2295,20 +2681,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 6.569696726499828e-05,
       "fingerprint": "94f5a9e4a9e55552efd44fd7977abebc6055a588bba18aa8a95cc247c6bcc250",
-      "forward_modal_imbalance": 0.025048398863730004,
+      "forward_modal_imbalance": 0.025048398863730018,
+      "forward_phase_difference_rad": -0.012193662094875268,
       "forward_split_ratios": {
         "lower": 0.512524199431865,
         "upper": 0.487475800568135
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/94f5a9e4a9e55552efd44fd7977abebc6055a588bba18aa8a95cc247c6bcc250/manifest.json",
       "mode_purity": 0.8916563237662162,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.07105544210491285,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/94f5a9e4a9e55552efd44fd7977abebc6055a588bba18aa8a95cc247c6bcc250",
       "total_transmission": 0.9276462608388407
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2316,20 +2707,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.000835166702185564,
       "fingerprint": "092657528c5889f7bcb912be314b22a9368dfce672547ab3932bbebd6b6b8483",
-      "forward_modal_imbalance": 0.02507272995274562,
+      "forward_modal_imbalance": 0.02507272995274564,
+      "forward_phase_difference_rad": -0.01215759323507326,
       "forward_split_ratios": {
         "lower": 0.5125363649763728,
         "upper": 0.48746363502362716
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/092657528c5889f7bcb912be314b22a9368dfce672547ab3932bbebd6b6b8483/manifest.json",
       "mode_purity": 0.8934154503254504,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.08143951115799868,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/092657528c5889f7bcb912be314b22a9368dfce672547ab3932bbebd6b6b8483",
       "total_transmission": 0.9182046241436221
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-symmetric-y-candidate",
       "classification": "rejected",
@@ -2337,20 +2733,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0003194028835533384,
       "fingerprint": "28e96c1bd7974e4774f37d62732d4cc811e7d1482b1b401d4e1e8c5d0e5f6c5f",
-      "forward_modal_imbalance": 0.025122510503642836,
+      "forward_modal_imbalance": 0.02512251050364286,
+      "forward_phase_difference_rad": -0.012301791174655463,
       "forward_split_ratios": {
         "lower": 0.5125612552518214,
         "upper": 0.48743874474817855
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/28e96c1bd7974e4774f37d62732d4cc811e7d1482b1b401d4e1e8c5d0e5f6c5f/manifest.json",
       "mode_purity": 0.8926574597101067,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.08692731365868024,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-symmetric-y-candidate/28e96c1bd7974e4774f37d62732d4cc811e7d1482b1b401d4e1e8c5d0e5f6c5f",
       "total_transmission": 0.9127218624911251
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2358,20 +2759,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0006733997535036576,
       "fingerprint": "7669b58cd35bd478489e7c882e8a5bac85b525938f3308d3949726a9fa2c55ab",
-      "forward_modal_imbalance": 4.87056228681837e-10,
+      "forward_modal_imbalance": 4.870562713431923e-10,
+      "forward_phase_difference_rad": -7.222733522382896e-10,
       "forward_split_ratios": {
         "lower": 0.49999999975647186,
         "upper": 0.5000000002435281
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/7669b58cd35bd478489e7c882e8a5bac85b525938f3308d3949726a9fa2c55ab/manifest.json",
       "mode_purity": 0.5419967997632024,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.20888466975865458,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/7669b58cd35bd478489e7c882e8a5bac85b525938f3308d3949726a9fa2c55ab",
       "total_transmission": 0.7894689819174936
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2379,20 +2785,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0006738337248410346,
       "fingerprint": "d1f494765d1a232223ab664eedeb8a54124612701aba13b3810842bfd977fdc6",
-      "forward_modal_imbalance": 2.244465074907609e-08,
+      "forward_modal_imbalance": 2.2444650729474023e-08,
+      "forward_phase_difference_rad": 1.4585484375828628e-08,
       "forward_split_ratios": {
         "lower": 0.5000000112223254,
         "upper": 0.49999998877767465
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/d1f494765d1a232223ab664eedeb8a54124612701aba13b3810842bfd977fdc6/manifest.json",
       "mode_purity": 0.541994531003984,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.20880850465732503,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/d1f494765d1a232223ab664eedeb8a54124612701aba13b3810842bfd977fdc6",
       "total_transmission": 0.7895444149122821
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2400,20 +2811,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.000673644366778881,
       "fingerprint": "1960b4c143951dad2674e37d5c6b95ae9c6082f2a68f2c8e86ea42634b6f2f18",
-      "forward_modal_imbalance": 1.9060217348876307e-08,
+      "forward_modal_imbalance": 1.9060217300931016e-08,
+      "forward_phase_difference_rad": -1.421611006691137e-08,
       "forward_split_ratios": {
         "lower": 0.5000000095301087,
         "upper": 0.49999999046989135
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/1960b4c143951dad2674e37d5c6b95ae9c6082f2a68f2c8e86ea42634b6f2f18/manifest.json",
       "mode_purity": 0.541994242088968,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.208865303245379,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/1960b4c143951dad2674e37d5c6b95ae9c6082f2a68f2c8e86ea42634b6f2f18",
       "total_transmission": 0.7894886549654311
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2421,20 +2837,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0008423462866841327,
       "fingerprint": "a524f09e7cdc422fbca7afe9d90eaf568fff82b9dae8686b312abd5d98194a75",
-      "forward_modal_imbalance": 2.1834153984823246e-08,
+      "forward_modal_imbalance": 2.1834153978327836e-08,
+      "forward_phase_difference_rad": 2.8721100164830204e-08,
       "forward_split_ratios": {
         "lower": 0.49999998908292304,
         "upper": 0.500000010917077
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/a524f09e7cdc422fbca7afe9d90eaf568fff82b9dae8686b312abd5d98194a75/manifest.json",
       "mode_purity": 0.5554136406567863,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.1946039873620295,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/a524f09e7cdc422fbca7afe9d90eaf568fff82b9dae8686b312abd5d98194a75",
       "total_transmission": 0.7991431426114672
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2442,20 +2863,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0006648781828799335,
       "fingerprint": "572d81dfbd747a1bc37ec58124eba8f135664b3a64f858d314bddcc1f3b8a2d4",
-      "forward_modal_imbalance": 5.2685483975523084e-08,
+      "forward_modal_imbalance": 5.268548394263068e-08,
+      "forward_phase_difference_rad": -4.0550412361284316e-08,
       "forward_split_ratios": {
         "lower": 0.500000026342742,
         "upper": 0.499999973657258
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/572d81dfbd747a1bc37ec58124eba8f135664b3a64f858d314bddcc1f3b8a2d4/manifest.json",
       "mode_purity": 0.5593572225750504,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.20061604044941003,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/572d81dfbd747a1bc37ec58124eba8f135664b3a64f858d314bddcc1f3b8a2d4",
       "total_transmission": 0.7959836901068505
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2463,20 +2889,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 7.05364599660481e-05,
       "fingerprint": "16e9400eaf77108c31425681fffe9cad5346c4e0eb03a901023b1a3bf5b68dd7",
-      "forward_modal_imbalance": 5.30389232533679e-10,
+      "forward_modal_imbalance": 5.303891926986984e-10,
+      "forward_phase_difference_rad": -7.255414047335762e-10,
       "forward_split_ratios": {
         "lower": 0.4999999997348054,
         "upper": 0.5000000002651946
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/16e9400eaf77108c31425681fffe9cad5346c4e0eb03a901023b1a3bf5b68dd7/manifest.json",
       "mode_purity": 0.5267052918492785,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.21357811968651938,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/16e9400eaf77108c31425681fffe9cad5346c4e0eb03a901023b1a3bf5b68dd7",
       "total_transmission": 0.7857369706048625
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2484,20 +2915,25 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0005072093983549278,
       "fingerprint": "a0db69047e58fa10bee974be20fe7d697255e5d780d95bdb8f76b4d6c7cec910",
-      "forward_modal_imbalance": 7.3691108770646e-11,
+      "forward_modal_imbalance": 7.369114862760303e-11,
+      "forward_phase_difference_rad": -8.584102317854558e-10,
       "forward_split_ratios": {
         "lower": 0.4999999999631544,
         "upper": 0.5000000000368455
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/a0db69047e58fa10bee974be20fe7d697255e5d780d95bdb8f76b4d6c7cec910/manifest.json",
       "mode_purity": 0.5372937936528689,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.1896110335058299,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/a0db69047e58fa10bee974be20fe7d697255e5d780d95bdb8f76b4d6c7cec910",
       "total_transmission": 0.8088042312356897
     },
     {
+      "accepted": false,
       "aggregation_execution_id": "b480b110cfc76712f142",
       "case_id": "wp08-mmi-1x2-candidate",
       "classification": "rejected",
@@ -2505,15 +2941,19 @@
       "deduplicated_existing_bundle": false,
       "field_decay_ratio": 0.0002635969178960909,
       "fingerprint": "e1dfa19b2b61a6e67e9277a43f753191d183e479fc79e14488b70bead8425411",
-      "forward_modal_imbalance": 7.882079433585432e-10,
+      "forward_modal_imbalance": 7.882079943309442e-10,
+      "forward_phase_difference_rad": -3.3963321044439e-10,
       "forward_split_ratios": {
         "lower": 0.49999999960589603,
         "upper": 0.500000000394104
       },
       "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/e1dfa19b2b61a6e67e9277a43f753191d183e479fc79e14488b70bead8425411/manifest.json",
       "mode_purity": 0.5363551665492452,
+      "mode_purity_usable": true,
       "power_balance_residual": 0.20266115829650086,
       "producer_execution_id": "b480b110cfc76712f142",
+      "qualified": false,
+      "reference_geometry_equivalent": true,
       "resolution": 18,
       "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/wp08-mmi-1x2-candidate/e1dfa19b2b61a6e67e9277a43f753191d183e479fc79e14488b70bead8425411",
       "total_transmission": 0.7950394567140379
@@ -2529,7 +2969,9 @@
     "bend_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-captured-logs/run-summary.json",
     "comparison_inputs": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/comparison-inputs-b480b110cfc76712f142.json",
     "comparison_transcript": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/comparison-audit-b480b110cfc76712f142.txt",
+    "historical_task4_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/campaign-summary-d0088616201375a72b7d.json",
     "multioutput_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2/run-summary-46662b4bc68996b8dc9e.json",
+    "preliminary_failure_manifest": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures/manifest.json",
     "sensitivity_csv": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/campaign-summary-b480b110cfc76712f142.csv",
     "sensitivity_manifest": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/campaign-manifest-b480b110cfc76712f142.json",
     "sensitivity_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4/campaign-summary-b480b110cfc76712f142.json",

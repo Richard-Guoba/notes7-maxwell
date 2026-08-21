@@ -23,6 +23,8 @@ The tracked machine tables are:
 - [`sensitivity-records.csv`](qualification/wp08/sensitivity-records.csv), all 40 fix4 conditions;
 - [`sensitivity-conclusions.csv`](qualification/wp08/sensitivity-conclusions.csv), the five final family conclusions and maximum deltas;
 - [`evidence-inventory.csv`](qualification/wp08/evidence-inventory.csv), current, failed, diagnostic, and superseded roots;
+- [`historical-task4-failures.csv`](qualification/wp08/historical-task4-failures.csv), the exact eight original circular failed conditions/logs with hashes;
+- [`preliminary-infrastructure-failures.csv`](qualification/wp08/preliminary-infrastructure-failures.csv), the ten permanent byte-for-byte MPI/UCX failure archives with original `/tmp` provenance and hashes;
 - [`plot-inventory.csv`](qualification/wp08/plot-inventory.csv), 100 exact verified plot paths.
 
 ## Classification accounting
@@ -104,12 +106,21 @@ The sine’s L=6 um, amplitude=0.2 um endpoints meet horizontal leads with
 all fail residual, while circular/Euler fail purity throughout and smooth S
 fails purity at R18.
 
+Meep emitted `grid volume is not an integer number of pixels; cell size will
+be rounded to nearest pixel` for every Euler resolution. The resulting cells
+were 16.6×13.3 um at R10, 16.6429×13.2857 um at R14, and
+16.6111×13.2778 um at R18. Consequently the small Euler drift does not isolate
+resolution alone: domain extent/cell alignment changed with resolution. A
+future convergence campaign must snap a common physical domain to compatible
+cell boundaries (or explicitly sweep alignment) before claiming grid-only
+convergence.
+
 ### Multi-output candidates
 
 | Case / R | T | r | d | p | forward split | imbalance | phase rad | Drift | Classification |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| coupler R10 | 0.12721826988870222 | 0.8702095072242759 | 0.00048385969056434806 | 0.5115801681182106 | bar/cross 0.1433238358776233/0.8566761641223767 | 0.7133523282447535 | -1.5952978548064678 | 0.02751784928279155 | rejected |
-| coupler R14 | 0.1650882665131264 | 0.8346823422310504 | 0.0007012650054729267 | 0.44705915890044184 | 0.273045587965652/0.726954412034348 | 0.453908824068696 | -0.9410545807155408 | 0.02751784928279155 | rejected |
+| coupler R10 | 0.12721826988870222 | 0.8702095072242759 | 0.00048385969056434806 | 0.5115801681182106 | bar/cross 0.1433238358776233/0.8566761641223767 | 0.7133523282447534 | -1.5952978548064678 | 0.02751784928279155 | rejected |
+| coupler R14 | 0.1650882665131264 | 0.8346823422310504 | 0.0007012650054729267 | 0.44705915890044184 | 0.273045587965652/0.726954412034348 | 0.453908824068696 | -0.941054580715541 | 0.02751784928279155 | rejected |
 | coupler R18 | 0.19260611579591796 | 0.8071844810379741 | 0.00040193850077893586 | 0.4623413724159585 | 0.3679894372151861/0.6320105627848139 | 0.2640211255696278 | -0.9340499910376039 | 0.02751784928279155 | rejected |
 | symmetric Y R10 | 0.9390745700638614 | 0.061269884123453376 | 0.0004486319719792313 | 0.844216626778718 | upper/lower 0.46573715257064663/0.5342628474293533 | 0.06852569485870667 | -0.0301102401200799 | 0.009837980103799882 | rejected |
 | symmetric Y R14 | 0.9373867578287367 | 0.06252093650309135 | 0.00038098893121046835 | 0.8768234873653427 | 0.48101668035401984/0.5189833196459801 | 0.03796663929196022 | -0.01760661112267181 | 0.009837980103799882 | rejected |
@@ -150,6 +161,12 @@ Straight instability is driven by stricter decay and padding changes; circular
 exceeds the delta gate and cannot claim legacy convergence; Y exceeds the delta
 gate under padding. Coupler and MMI deltas are within 0.02, but these are stable
 rejections. Coupler independently fails convergence.
+
+Each fix4 absolute-metrics plot now renders desired-mode purity with an
+accepted `[0.95,1.0]` band, a visible upper cap at `1.0`, and red `x` markers
+for superunit/unusable points. Thus a purity above one cannot visually resemble
+a passing high-purity result. The five changed plots and unchanged five delta
+plots are covered by the rebuilt 416-file fix4 campaign manifest.
 
 ## Independent comparison rulings
 
@@ -193,10 +210,15 @@ All exact paths and status/failure classes are in
 audit items are:
 
 - Preliminary UCX/MPI infrastructure failures: the ten exact files
-  `/tmp/maxwell-wp07-results/01-straight-reference.solve.json` through
-  `/tmp/maxwell-wp07-results/10-mmi-splitter.solve.json` as individually
-  enumerated in the CSV. Each exited 15 before simulation because UCX could not
-  bind a sandbox Unix socket and MPI failed in `MPIDI_UCX_init_world`.
+  originally at `/tmp/maxwell-wp07-results/01-straight-reference.solve.json`
+  through `/tmp/maxwell-wp07-results/10-mmi-splitter.solve.json`. Exact bytes
+  are now durably archived under
+  `/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/wp07-preliminary-mpi-ucx-failures`;
+  its manifest and the tracked preliminary-failures CSV preserve each original
+  path, permanent path, byte count, and SHA-256. The originals remain visible
+  and were not hidden or rewritten. Each exited 15 before simulation because
+  UCX could not bind a sandbox Unix socket and MPI failed in
+  `MPIDI_UCX_init_world`.
 - Straight history:
   `/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/straight-normalization-initial`,
   `straight-normalization-attempt-2`, `straight-normalization-corrected`,
@@ -211,6 +233,12 @@ audit items are:
   strict `multioutput-screening-fix2`.
 - Original Task 4 eight-failure root:
   `/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign`;
+  the exact summary is
+  `campaign-summary-d0088616201375a72b7d.json`, which machine-counts 32
+  rejected and 8 failed records. The eight circular conditions—`baseline`,
+  `pml_low`, `pml_high`, `padding_low`, `padding_high`, `decay_stricter`,
+  `toward_device_0.5um`, and `away_from_device_0.5um`—and their exact captured
+  log paths/bytes/SHA-256 values are in `historical-task4-failures.csv`;
   corrected but superseded assemblies are `sensitivity-campaign-fix1`,
   `sensitivity-campaign-fix2`, and `sensitivity-campaign-fix3`. Fix4 alone is
   authoritative.
@@ -223,6 +251,9 @@ audit items are:
   two-guide coupler, and no complete four-input/four-output S matrix was run.
 - Exact legacy straight lineage is absent; circular legacy lineage is present
   but unverified under the strict producer schema.
+- Euler R10/R14/R18 domains were rounded to different cell-aligned extents, so
+  its apparently small drift includes unresolved domain/cell-alignment
+  sensitivity and is not a pure resolution result.
 - Residual/purity gaps remain across every candidate; Y also misses imbalance,
   and the coupler misses drift/reference equivalence.
 - No WP-05 case is physically equivalent to these finite devices, so no
@@ -316,6 +347,24 @@ PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE=1 \
 MPLCONFIGDIR=/tmp/wp08-fix4-mpl \
   .environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py \
   --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-fix4
+```
+
+The two multi-output commands above retain the exact historical worktree
+invocation. From any checkout root of this commit, their repo-root-relative
+replay equivalents are:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 \
+MPLCONFIGDIR=/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/mplconfig-task3-fix2 \
+PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  .environments/maxwell-device/bin/python scripts/run_wp08_multioutput_screening.py \
+  --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2
+
+PYTHONDONTWRITEBYTECODE=1 \
+MPLCONFIGDIR=/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/mplconfig-task3-fix2 \
+PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  .environments/maxwell-device/bin/python scripts/run_wp08_multioutput_screening.py \
+  --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix2 --reuse-existing
 ```
 
 The final fix4 command exited 0 and reported `Elapsed run time = 285.8993 s`.
