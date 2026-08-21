@@ -17,6 +17,7 @@ from .case import DeviceCase
 from .geometry import DeviceLayout, PathDeviceLayout, build_layout, build_path_layout
 from .metrics import evaluate_power_metrics
 from .meep_adapter import serialize_mode_records, serialize_multiport_metrics
+from .modal_ledger import aggregate_modal_ledgers, evaluate_output_modal_ledger
 from .multiport import Channel, ModeAmplitudeFlux, analyze_multiport
 from .ports import Port, PortKind, TravelDirection
 from .types import BendResult
@@ -414,6 +415,102 @@ def _mode_amplitude(coefficients: Any, band_offset: int, direction_index: int) -
     return complex(coefficients.alpha[band_offset, 0, direction_index])
 
 
+def _complex_record(value: complex) -> dict[str, float]:
+    return {"real": float(value.real), "imag": float(value.imag)}
+
+
+def _vector3_record(value: object) -> list[float] | None:
+    try:
+        components = [float(value.x), float(value.y), float(value.z)]
+    except (AttributeError, TypeError, ValueError):
+        try:
+            components = [float(component) for component in value]  # type: ignore[union-attr]
+        except (TypeError, ValueError):
+            return None
+    if len(components) != 3 or not all(math.isfinite(component) for component in components):
+        return None
+    return components
+
+
+def _output_mode_search_records(
+    coefficients: Any,
+    bands: tuple[int, ...],
+    *,
+    outgoing_index: int,
+    incoming_index: int,
+) -> tuple[dict[str, object], ...]:
+    """Serialize every configured search result without hiding missing metadata."""
+    alpha = np.asarray(getattr(coefficients, "alpha", np.empty((0, 0, 0))))
+    velocities = np.asarray(getattr(coefficients, "vgrp", ())).reshape(-1)
+    kpoints = list(getattr(coefficients, "kpoints", ()))
+    dominant_kpoints = list(getattr(coefficients, "kdom", ()))
+    records: list[dict[str, object]] = []
+    for offset, band_index in enumerate(bands):
+        has_alpha = (
+            alpha.ndim == 3
+            and offset < alpha.shape[0]
+            and alpha.shape[1] >= 1
+            and alpha.shape[2] >= 2
+        )
+        forward_amplitude = (
+            complex(alpha[offset, 0, outgoing_index]) if has_alpha else None
+        )
+        backward_amplitude = (
+            complex(alpha[offset, 0, incoming_index]) if has_alpha else None
+        )
+        velocity = float(velocities[offset]) if offset < len(velocities) else None
+        kpoint = _vector3_record(kpoints[offset]) if offset < len(kpoints) else None
+        dominant_kpoint = (
+            _vector3_record(dominant_kpoints[offset])
+            if offset < len(dominant_kpoints)
+            else None
+        )
+        metadata_complete = (
+            velocity is not None
+            and math.isfinite(velocity)
+            and kpoint is not None
+            and dominant_kpoint is not None
+        )
+        if not has_alpha or not metadata_complete:
+            classification = "unclassified"
+        elif velocity == 0.0:
+            classification = "evanescent"
+        else:
+            classification = "propagating"
+        records.append(
+            {
+                "band_index": band_index,
+                "classification": classification,
+                "forward_amplitude": (
+                    _complex_record(forward_amplitude)
+                    if forward_amplitude is not None
+                    else None
+                ),
+                "backward_amplitude": (
+                    _complex_record(backward_amplitude)
+                    if backward_amplitude is not None
+                    else None
+                ),
+                "forward_power": (
+                    float(abs(forward_amplitude) ** 2)
+                    if forward_amplitude is not None
+                    else None
+                ),
+                "backward_power": (
+                    float(abs(backward_amplitude) ** 2)
+                    if backward_amplitude is not None
+                    else None
+                ),
+                "group_velocity": velocity,
+                "kpoint": kpoint,
+                "dominant_kpoint": dominant_kpoint,
+                "outgoing_direction_index": outgoing_index,
+                "incoming_direction_index": incoming_index,
+            }
+        )
+    return tuple(records)
+
+
 def evaluate_path_power_accounting(
     *,
     incident_power: float,
@@ -430,7 +527,7 @@ def evaluate_path_power_accounting(
     tolerance = float(power_tolerance)
     minimum_purity = float(minimum_mode_purity)
     outputs = {name: float(power) for name, power in output_fluxes.items()}
-    values = (incident, reflected, desired, tolerance, minimum_purity, *outputs.values())
+    values = (incident, reflected, tolerance, minimum_purity, *outputs.values())
     if not all(math.isfinite(value) for value in values):
         raise ValueError("path power-accounting values must be finite")
     if incident <= 0.0:
@@ -606,6 +703,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     outgoing_left_fluxes: dict[str, float] = {}
     incoming_output_mode_powers: dict[str, float] = {}
     selected_output_mode_powers: dict[str, float] = {}
+    output_mode_search_records: dict[str, tuple[dict[str, object], ...]] = {}
     for port, measured_port, mapping, monitor in output_monitors:
         coefficients = simulation.get_eigenmode_coefficients(
             monitor,
@@ -620,45 +718,60 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             output_fluxes[port.name] = outward_flux
         else:
             outgoing_left_fluxes[port.name] = outward_flux
-        for offset, mode_index in enumerate(port.mode_band.indices):
-            amplitude = _mode_amplitude(coefficients, offset, outgoing_index)
-            power = abs(amplitude) ** 2
+        search_records = _output_mode_search_records(
+            coefficients,
+            port.mode_band.indices,
+            outgoing_index=outgoing_index,
+            incoming_index=incoming_index,
+        )
+        output_mode_search_records[port.name] = search_records
+        for search_record in search_records:
+            if search_record["classification"] != "propagating":
+                continue
+            mode_index = int(search_record["band_index"])
+            forward_record = dict(search_record["forward_amplitude"])
+            amplitude = complex(forward_record["real"], forward_record["imag"])
+            power = float(search_record["forward_power"])
+            backward_power = float(search_record["backward_power"])
             records.append(ModeAmplitudeFlux(Channel(port.name, mode_index), frequency, TravelDirection.AWAY_FROM_DEVICE, amplitude, power, power))
             if port in through_output_ports and mode_index == case.source.mode_band:
-                selected_output_mode_powers[f"{port.name}:{mode_index}"] = float(power)
-            incoming_output_mode_powers[f"{port.name}:{mode_index}"] = float(
-                abs(_mode_amplitude(coefficients, offset, incoming_index)) ** 2
-            )
+                selected_output_mode_powers[f"{port.name}:{mode_index}"] = power
+            incoming_output_mode_powers[f"{port.name}:{mode_index}"] = backward_power
 
     # A splitter's desired-mode content is the selected mode over every
     # configured output port.  Taking the largest arm measures split fraction,
     # not purity, and rejects an otherwise pure balanced splitter.
-    desired_mode_power = sum(selected_output_mode_powers.values())
-    selected_by_output = {
-        port.name: sum(
-            power
-            for channel, power in selected_output_mode_powers.items()
-            if channel.startswith(f"{port.name}:")
+    output_modal_ledgers = {
+        port.name: evaluate_output_modal_ledger(
+            port_name=port.name,
+            desired_band=case.source.mode_band,
+            configured_bands=port.mode_band.indices,
+            signed_monitor_flux=output_fluxes[port.name],
+            band_records=output_mode_search_records[port.name],
+            minimum_purity=case.acceptance.minimum_mode_purity,
         )
         for port in through_output_ports
     }
-    output_mode_purities: dict[str, float | None] = {}
-    output_mode_purity_usable: dict[str, bool] = {}
-    output_mode_purity_accepted: dict[str, bool] = {}
-    for port in through_output_ports:
-        flux = output_fluxes[port.name]
-        purity = selected_by_output[port.name] / flux if flux > 0.0 else None
-        usable = (
-            purity is not None
-            and math.isfinite(purity)
-            and 0.0 <= purity <= 1.0
-        )
-        output_mode_purities[port.name] = purity
-        output_mode_purity_usable[port.name] = usable
-        output_mode_purity_accepted[port.name] = (
-            usable and purity is not None
-            and purity >= case.acceptance.minimum_mode_purity
-        )
+    aggregate_modal_ledger = aggregate_modal_ledgers(
+        output_modal_ledgers,
+        minimum_purity=case.acceptance.minimum_mode_purity,
+    )
+    desired_mode_power = float(aggregate_modal_ledger["desired_forward_modal_power"])
+    selected_by_output = {
+        name: ledger["desired_forward_modal_power"]
+        for name, ledger in output_modal_ledgers.items()
+    }
+    output_mode_purities = {
+        name: ledger["purity"] for name, ledger in output_modal_ledgers.items()
+    }
+    output_mode_purity_usable = {
+        name: bool(ledger["purity_usable"])
+        for name, ledger in output_modal_ledgers.items()
+    }
+    output_mode_purity_accepted = {
+        name: bool(ledger["purity_accepted"])
+        for name, ledger in output_modal_ledgers.items()
+    }
     all_output_mode_purities_accepted = (
         bool(output_mode_purity_accepted)
         and all(output_mode_purity_accepted.values())
@@ -673,6 +786,12 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         power_tolerance=case.acceptance.power_tolerance,
         minimum_mode_purity=case.acceptance.minimum_mode_purity,
     )
+    physical_power_accepted = bool(
+        power_accounting["power_balance_accepted"]
+        and power_accounting["transmission_accepted"]
+        and power_accounting["nonnegative_reflection_accepted"]
+        and power_accounting["nonnegative_output_fluxes_accepted"]
+    )
 
     metrics = analyze_multiport(
         layout.ports,
@@ -684,16 +803,17 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     multiport_record["mode_records"] = serialize_mode_records(records)
     multiport_record["incoming_output_mode_powers"] = incoming_output_mode_powers
     report = {
-        "accepted": power_accounting["accepted"] and all_output_mode_purities_accepted and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
+        "accepted": physical_power_accepted and bool(aggregate_modal_ledger["purity_accepted"]) and all_output_mode_purities_accepted and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
         "qualified": False,
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
         "modal_total_transmission": metrics.total_transmission,
         "reflectance": returned_power / incident_flux_power,
-        "mode_purity": power_accounting["mode_purity"],
+        "mode_purity": aggregate_modal_ledger["purity"],
         "minimum_mode_purity": power_accounting["minimum_mode_purity"],
-        "mode_purity_usable": power_accounting["mode_purity_usable"],
-        "mode_purity_accepted": power_accounting["mode_purity_accepted"],
+        "mode_purity_usable": aggregate_modal_ledger["purity_usable"],
+        "mode_purity_accepted": aggregate_modal_ledger["purity_accepted"],
+        "legacy_forward_mode_over_signed_flux_ratio": power_accounting["mode_purity"],
         "insertion_loss_db": metrics.excess_loss_db,
         "unmonitored_power": power_accounting["unmonitored_power"],
         "power_overshoot": power_accounting["power_overshoot"],
@@ -718,6 +838,10 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "output_mode_purity_usable": output_mode_purity_usable,
         "output_mode_purity_accepted": output_mode_purity_accepted,
         "all_output_mode_purities_accepted": all_output_mode_purities_accepted,
+        "output_modal_ledgers": output_modal_ledgers,
+        "aggregate_modal_ledger": aggregate_modal_ledger,
+        "modal_search_complete": bool(aggregate_modal_ledger["search_complete"]),
+        "modal_coverage_consistent": bool(aggregate_modal_ledger["coverage_consistent"]),
         "incoming_output_mode_powers": incoming_output_mode_powers,
         "incident_flux_power": incident_flux_power,
         "reflected_flux_power": reflected_flux_power,
@@ -760,8 +884,10 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
                 "message": "monitor-flux power balance",
             },
             "modal_conservation": multiport_record["power_balance"],
-            "mode_purity_usable": power_accounting["mode_purity_usable"],
-            "mode_purity_accepted": power_accounting["mode_purity_accepted"],
+            "mode_purity_usable": aggregate_modal_ledger["purity_usable"],
+            "mode_purity_accepted": aggregate_modal_ledger["purity_accepted"],
+            "modal_search_complete": aggregate_modal_ledger["search_complete"],
+            "modal_coverage_consistent": aggregate_modal_ledger["coverage_consistent"],
             "output_mode_purity_accepted": output_mode_purity_accepted,
             "all_output_mode_purities_accepted": all_output_mode_purities_accepted,
             "nonnegative_reflection_accepted": power_accounting["nonnegative_reflection_accepted"],
