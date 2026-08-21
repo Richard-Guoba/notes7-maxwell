@@ -634,6 +634,35 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     # configured output port.  Taking the largest arm measures split fraction,
     # not purity, and rejects an otherwise pure balanced splitter.
     desired_mode_power = sum(selected_output_mode_powers.values())
+    selected_by_output = {
+        port.name: sum(
+            power
+            for channel, power in selected_output_mode_powers.items()
+            if channel.startswith(f"{port.name}:")
+        )
+        for port in through_output_ports
+    }
+    output_mode_purities: dict[str, float | None] = {}
+    output_mode_purity_usable: dict[str, bool] = {}
+    output_mode_purity_accepted: dict[str, bool] = {}
+    for port in through_output_ports:
+        flux = output_fluxes[port.name]
+        purity = selected_by_output[port.name] / flux if flux > 0.0 else None
+        usable = (
+            purity is not None
+            and math.isfinite(purity)
+            and 0.0 <= purity <= 1.0
+        )
+        output_mode_purities[port.name] = purity
+        output_mode_purity_usable[port.name] = usable
+        output_mode_purity_accepted[port.name] = (
+            usable and purity is not None
+            and purity >= case.acceptance.minimum_mode_purity
+        )
+    all_output_mode_purities_accepted = (
+        bool(output_mode_purity_accepted)
+        and all(output_mode_purity_accepted.values())
+    )
     outgoing_left_power = sum(outgoing_left_fluxes.values())
     returned_power = reflected_flux_power + outgoing_left_power
     power_accounting = evaluate_path_power_accounting(
@@ -655,7 +684,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     multiport_record["mode_records"] = serialize_mode_records(records)
     multiport_record["incoming_output_mode_powers"] = incoming_output_mode_powers
     report = {
-        "accepted": power_accounting["accepted"] and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
+        "accepted": power_accounting["accepted"] and all_output_mode_purities_accepted and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
         "qualified": False,
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
@@ -682,6 +711,11 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "port_roles_verified": port_roles_verified,
         "reference_geometry_equivalent": not left_output_ports,
         "selected_output_mode_powers": selected_output_mode_powers,
+        "selected_mode_powers_by_output": selected_by_output,
+        "output_mode_purities": output_mode_purities,
+        "output_mode_purity_usable": output_mode_purity_usable,
+        "output_mode_purity_accepted": output_mode_purity_accepted,
+        "all_output_mode_purities_accepted": all_output_mode_purities_accepted,
         "incoming_output_mode_powers": incoming_output_mode_powers,
         "incident_flux_power": incident_flux_power,
         "reflected_flux_power": reflected_flux_power,
@@ -726,6 +760,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             "modal_conservation": multiport_record["power_balance"],
             "mode_purity_usable": power_accounting["mode_purity_usable"],
             "mode_purity_accepted": power_accounting["mode_purity_accepted"],
+            "output_mode_purity_accepted": output_mode_purity_accepted,
+            "all_output_mode_purities_accepted": all_output_mode_purities_accepted,
             "nonnegative_reflection_accepted": power_accounting["nonnegative_reflection_accepted"],
             "nonnegative_output_fluxes_accepted": power_accounting["nonnegative_output_fluxes_accepted"],
             "unmonitored_power_within_tolerance": power_accounting["power_balance_accepted"],

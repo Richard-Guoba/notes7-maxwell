@@ -263,10 +263,10 @@ def test_solve_path_device_serializes_monitor_flux_as_authoritative_power(
     assert result.power_checks["conservation"]["passed"] is True
 
 
-def test_solve_path_device_sums_selected_mode_power_across_output_ports(
+def test_solve_path_device_gates_purity_separately_at_each_output(
     path_case_record, monkeypatch
 ) -> None:
-    """Splitter purity is the selected mode across every output, not the largest arm."""
+    """Aggregate splitter purity must not hide one impure output arm."""
 
     class MultiOutputSimulation(_FakeSimulation):
         def add_flux(self, *_args):
@@ -282,11 +282,14 @@ def test_solve_path_device_sums_selected_mode_power_across_output_ports(
             if monitor.name == "reference":
                 alpha[0, 0, 0] = 10.0
             elif monitor.name == "upper":
-                alpha[0, 0, 0] = np.sqrt(48.0)
-            elif monitor.name == "lower":
                 alpha[0, 0, 0] = np.sqrt(49.0)
+            elif monitor.name == "lower":
+                alpha[0, 0, 0] = np.sqrt(40.0)
             return SimpleNamespace(alpha=alpha)
 
+    path_case_record["ports"][0]["role"] = "active_input"
+    path_case_record["ports"][1]["name"] = "upper"
+    path_case_record["ports"][1]["role"] = "forward_output"
     path_case_record["geometry"]["paths"].append({
         "kind": "straight", "name": "lower_core", "start": [-5.0, 1.2],
         "end": [5.0, 1.2], "width_um": 1.0, "samples": 9,
@@ -295,8 +298,9 @@ def test_solve_path_device_sums_selected_mode_power_across_output_ports(
         "name": "lower", "kind": "output", "position_um": [2.5, 1.2],
         "tangent": [1.0, 0.0], "width_um": 1.0,
         "direction": "away_from_device", "mode_band": {"first": 1, "last": 1},
-        "path_name": "lower_core", "sample_index": 6,
+        "role": "forward_output", "path_name": "lower_core", "sample_index": 6,
     })
+    path_case_record["acceptance"]["minimum_mode_purity"] = 0.95
     simulations = iter((MultiOutputSimulation("reference"), MultiOutputSimulation("device")))
     monkeypatch.setitem(sys.modules, "meep", _FakeMeep)
     monkeypatch.setattr(meep_backend, "_path_simulation", lambda *_args: next(simulations))
@@ -307,8 +311,22 @@ def test_solve_path_device_sums_selected_mode_power_across_output_ports(
 
     result = meep_backend.solve_path_device(DeviceCase.model_validate(path_case_record), 8)
 
-    assert result.desired_mode_power == pytest.approx(97.0)
-    assert result.metrics["mode_purity"] == pytest.approx(0.97)
+    assert result.desired_mode_power == pytest.approx(89.0)
+    assert result.metrics["mode_purity"] == pytest.approx(0.89)
+    assert result.metrics["output_mode_purities"] == {
+        "upper": pytest.approx(0.98),
+        "lower": pytest.approx(0.80),
+    }
+    assert result.metrics["output_mode_purity_usable"] == {
+        "upper": True,
+        "lower": True,
+    }
+    assert result.metrics["output_mode_purity_accepted"] == {
+        "upper": True,
+        "lower": False,
+    }
+    assert result.metrics["all_output_mode_purities_accepted"] is False
+    assert result.metrics["accepted"] is False
 
 
 def test_solve_path_device_excludes_passive_left_return_from_forward_transmission(
