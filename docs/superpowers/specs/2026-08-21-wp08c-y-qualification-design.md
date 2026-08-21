@@ -12,8 +12,10 @@ the already-qualified smooth S-bend, or any WP-08/WP-08B evidence.
 All new permanent numerical evidence is append-only below
 `/home/guoba/projects/summer-research/maxwell-results/wp08c-y-qualification`.
 Directional couplers, MMIs, three-dimensional work, and changes to the
-qualified S-bend are outside scope unless the symmetric Y-junction is first
-proven unsuitable by the complete investigation specified here.
+qualified S-bend are outside WP-08C under every outcome. If the complete
+investigation proves the symmetric Y-junction unsuitable, WP-08C will only
+document that failure and recommend whether a separately authorized follow-on
+study is warranted; it will not begin that study.
 
 ## Fixed acceptance policy
 
@@ -26,7 +28,10 @@ tolerance changes:
 - every sensitivity metric and split-ratio change `<= 0.02`;
 - desired-mode purity at each output `>= 0.95`;
 - aggregate desired-mode purity `>= 0.95`;
-- normalized forward-output imbalance `<= 0.02`;
+- normalized forward-output imbalance `<= 0.02`, calculated exactly as
+  `abs(F_upper - F_lower) / (F_upper + F_lower)`, where `F_upper` and
+  `F_lower` are the positive outward signed physical monitor fluxes; a
+  non-finite or non-positive denominator is rejected;
 - the existing field-decay, transmission-overshoot, source-identity, geometry,
   and backend-acceptance requirements inherited from WP-08B.
 
@@ -202,6 +207,7 @@ and audit the requirements against permanent evidence.
 
 Recommend the symmetric Y-junction for WP-09 only if the final sensitivity
 classification is qualified. If convergence or sensitivity fails, recommend
-no WP-09 beamsplitter and document whether the evidence proves the Y-junction
-unsuitable enough to permit a later, separately authorized MMI or
-directional-coupler investigation.
+no WP-09 beamsplitter, document whether the evidence proves the Y-junction
+unsuitable, and state whether a separately authorized MMI or
+directional-coupler study is warranted. WP-08C never begins that follow-on
+work.
