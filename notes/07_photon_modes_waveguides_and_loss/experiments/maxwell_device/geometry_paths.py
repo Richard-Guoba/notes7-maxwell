@@ -268,7 +268,7 @@ def s_bend_centerline(
     samples: int = 101,
     minimum_radius: float | None = None,
 ) -> Centerline:
-    """Sample a cubic smooth-step S-bend in a rotated local frame.
+    """Sample a curvature-continuous quintic S-bend in a rotated local frame.
 
     The endpoint is ``start + rotate((length, offset), angle)`` and both port
     tangents follow the local positive x axis.
@@ -282,7 +282,10 @@ def s_bend_centerline(
         raise ValueError("length must be positive")
     points = []
     for t in _linspace(count):
-        smooth = 3.0 * t * t - 2.0 * t * t * t
+        # Quintic smoothstep is C2 at both endpoints, so joining the bend to
+        # straight leads does not introduce the cubic profile's curvature
+        # discontinuity and associated mode conversion.
+        smooth = 10.0 * t**3 - 15.0 * t**4 + 6.0 * t**5
         rotated = _rotate((run * t, displacement * smooth), heading)
         points.append((origin[0] + rotated[0], origin[1] + rotated[1]))
     tangent = _rotate((1.0, 0.0), heading)

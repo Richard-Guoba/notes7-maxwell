@@ -72,6 +72,19 @@ def test_all_seven_factories_have_deterministic_endpoint_and_tangent_contracts()
     assert s_bend.start_tangent == s_bend.end_tangent == (1.0, 0.0)
     assert s_bend.points[2] == (3.0, 3.0)
 
+
+def test_s_bend_is_curvature_continuous_with_straight_leads():
+    geometry = _geometry_paths()
+    centerline = geometry.s_bend_centerline(
+        (0, 0), length=12, offset=2, samples=257, minimum_radius=12
+    )
+
+    # A smooth bend joined to a straight lead has zero endpoint curvature.
+    # With this sampling, the first transverse increment is sub-micro-scale
+    # for the C2 quintic profile; the former C1 cubic jumps to R=12 um and is
+    # two orders of magnitude larger here.
+    assert centerline.points[1][1] < 2e-6
+
     euler = geometry.euler_centerline(
         (1, -1),
         length=2,
