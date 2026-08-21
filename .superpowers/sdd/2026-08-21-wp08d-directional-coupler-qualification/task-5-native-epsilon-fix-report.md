@@ -118,3 +118,86 @@ The audit deliberately represents only nondispersive scalar dielectric media.
 If a future campaign needs anisotropic, lossy, nonlinear, magnetic, or
 frequency-dispersive materials, its reference-equivalence contract needs a
 separate tensor/frequency-aware comparison rather than relaxing this helper.
+
+## Recovery round 1/5: magnetic and hostile-material fail-closed audit
+
+Recovery started from clean head
+`4d0554d3edf309a0cc174d12fa409ed286ffd3fd`.
+
+Implementation commit: `1ffd5a93d21e1a7e64958e06845743b041045556`
+(`fix: reject magnetic Meep media in audit`).
+
+The native-only branch now requires `mu_diag` to be finite and exactly
+`(1.0, 1.0, 1.0)` and `mu_offdiag` to be exactly zero before it can serialize
+a dielectric epsilon.  Numeric FakeMeep materials continue to use their
+existing scalar `.epsilon` branch.  The helper now catches ordinary exceptions
+from hostile material attributes, collection `len`, and numeric conversion and
+returns `None`, preserving the audit's fail-closed behavior.
+
+### RED evidence
+
+Before this recovery implementation, run with the pinned native interpreter:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08d-native-meep-mpl \
+  PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  PYTHONDONTWRITEBYTECODE=1 \
+  /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
+  -m pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_four_port.py \
+  -k 'nonunit_magnetic_or_lossy or fails_closed'
+```
+
+Result: `5 failed, 2 passed, 22 deselected in 1.18s`.
+
+The real native `mp.Medium(epsilon=4.0, mu=2.0)` and a native medium with
+nonzero `mu_offdiag` each incorrectly returned `4.0`.  The hostile attribute,
+raising-`len`, and overflowing-`float` cases propagated `RuntimeError` or
+`OverflowError` instead of returning `None`.  Native conductivity and
+nonlinear media already rejected; the regressions retain that behavior.
+
+### GREEN evidence
+
+Native positive and rejection checks:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08d-native-meep-mpl \
+  PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  PYTHONDONTWRITEBYTECODE=1 \
+  /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
+  -m pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_four_port.py \
+  -k 'native_meep or canonicalizer or fails_closed'
+```
+
+Result: `16 passed, 13 deselected in 5.90s`.
+
+FakeMeep, one-guide/WP-08D four-port compatibility:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08d-native-meep-mpl \
+  PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  PYTHONDONTWRITEBYTECODE=1 \
+  /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
+  -m pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp06_meep_geometry_adapter.py \
+  tests/maxwell_device/test_wp08d_four_port.py
+```
+
+Result: `38 passed in 18.12s`.
+
+WP-08B identity:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08d-native-meep-mpl \
+  PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  PYTHONDONTWRITEBYTECODE=1 \
+  /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
+  -m pytest -q -p no:cacheprovider \
+  tests/maxwell_device/test_wp08b_identity.py
+```
+
+Result: `16 passed in 0.33s`.
+
+No geometry, gates, schedules, orchestration, result files, or simulations
+were changed or run in this recovery round.
