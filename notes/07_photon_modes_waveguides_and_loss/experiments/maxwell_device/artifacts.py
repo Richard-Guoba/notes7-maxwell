@@ -33,6 +33,7 @@ SOLVER_SOURCE_FILES = (
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/meep_backend.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/meep_adapter.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/metrics.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/modal_ledger.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/multiport.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/ports.py",
     "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/qualification.py",
@@ -43,6 +44,7 @@ SOLVER_SOURCE_FILES = (
     "scripts/run_wp08_multioutput_screening.py",
     "scripts/run_wp08_sensitivity_campaign.py",
     "scripts/run_wp08b_requalification.py",
+    "scripts/run_wp08c_y_qualification.py",
 )
 
 

@@ -87,6 +87,16 @@ def test_source_identity_covers_centerline_geometry_implementation():
     ) in artifacts_module.SOLVER_SOURCE_FILES
 
 
+def test_source_identity_covers_wp08c_modal_ledger_and_campaign():
+    _, _, artifacts_module = _modules()
+
+    assert (
+        "notes/07_photon_modes_waveguides_and_loss/experiments/"
+        "maxwell_device/modal_ledger.py"
+    ) in artifacts_module.SOLVER_SOURCE_FILES
+    assert "scripts/run_wp08c_y_qualification.py" in artifacts_module.SOLVER_SOURCE_FILES
+
+
 def test_clean_producer_check_includes_untracked_files(tmp_path: Path, monkeypatch):
     _, _, artifacts_module = _modules()
     for relative in artifacts_module.SOLVER_SOURCE_FILES:

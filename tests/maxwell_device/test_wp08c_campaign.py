@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import pytest
+
+from experiments.maxwell_device.artifacts import _fingerprint
+from scripts import run_wp08c_y_qualification as campaign
+
+
+_SOURCE_FILES = {"solver.py": "c" * 64}
+SOURCE_IDENTITY = {
+    "producer_schema_version": 2,
+    "git_commit": "a" * 40,
+    "git_clean": True,
+    "solver_source_files": _SOURCE_FILES,
+    "solver_source_digest": _fingerprint(_SOURCE_FILES),
+}
+
+
+def _ledger(port: str, desired: float = 49.0, forward: float = 50.0) -> dict[str, object]:
+    purity = desired / forward
+    return {
+        "port_name": port,
+        "configured_bands": [1],
+        "band_classifications": {"1": "propagating"},
+        "desired_forward_modal_power": desired,
+        "forward_modal_total": forward,
+        "backward_modal_total": 0.1,
+        "modal_net_flux": forward - 0.1,
+        "signed_monitor_flux": 50.0,
+        "modal_coverage_fraction": (forward - 0.1) / 50.0,
+        "unrepresented_signed_monitor_flux": 0.1,
+        "purity": purity,
+        "legacy_forward_mode_over_signed_flux_ratio": desired / 50.0,
+        "search_complete": True,
+        "coverage_consistent": True,
+        "purity_usable": True,
+        "purity_accepted": purity >= 0.95,
+        "invalidity_reasons": [],
+    }
+
+
+def _record(case, transmission: float = 0.98) -> dict[str, object]:
+    upper = _ledger("upper")
+    lower = _ledger("lower")
+    aggregate = {
+        "configured_bands": [1],
+        "desired_forward_modal_power": 98.0,
+        "forward_modal_total": 100.0,
+        "backward_modal_total": 0.2,
+        "modal_net_flux": 99.8,
+        "signed_monitor_flux": 100.0,
+        "modal_coverage_fraction": 0.998,
+        "unrepresented_signed_monitor_flux": 0.2,
+        "purity": 0.98,
+        "legacy_forward_mode_over_signed_flux_ratio": 0.98,
+        "search_complete": True,
+        "coverage_consistent": True,
+        "purity_usable": True,
+        "purity_accepted": True,
+        "invalidity_reasons": [],
+    }
+    return {
+        "case_id": case.case_id,
+        "resolution": case.solver.resolution,
+        "metrics": {
+            "accepted": True,
+            "power_balance_residual": 0.01,
+            "power_balance_accepted": True,
+            "total_transmission": transmission,
+            "field_decay_ratio": 0.0005,
+            "field_decay_accepted": True,
+            "power_overshoot": 0.0,
+            "nonnegative_reflection_accepted": True,
+            "nonnegative_output_fluxes_accepted": True,
+            "output_fluxes": {"upper": 50.0, "lower": 50.0},
+            "output_modal_ledgers": {"upper": upper, "lower": lower},
+            "aggregate_modal_ledger": aggregate,
+            "mode_purity": 0.98,
+            "mode_purity_usable": True,
+            "mode_purity_accepted": True,
+            "output_mode_purities": {"upper": 0.98, "lower": 0.98},
+            "output_mode_purity_usable": {"upper": True, "lower": True},
+            "output_mode_purity_accepted": {"upper": True, "lower": True},
+            "all_output_mode_purities_accepted": True,
+            "modal_search_complete": True,
+            "modal_coverage_consistent": True,
+            "legacy_forward_mode_over_signed_flux_ratio": 0.98,
+        },
+        "result_path": f"/results/{case.case_id}/r{case.solver.resolution}",
+    }
+
+
+def _preflight(case, record: Mapping[str, object] | None = None) -> dict[str, object]:
+    return campaign.build_preflight(case, SOURCE_IDENTITY, record or _record(case))
+
+
+def test_preflight_accepts_complete_metric_and_geometry_evidence() -> None:
+    case = campaign.load_candidate()
+    preflight = _preflight(case)
+
+    assert preflight["accepted"] is True
+    assert preflight["geometry_audit"]["accepted"] is True
+    assert preflight["metric_audit"]["accepted"] is True
+    assert preflight["source_identity"] == SOURCE_IDENTITY
+
+
+def test_failed_preflight_makes_no_official_solver_calls() -> None:
+    case = campaign.load_candidate()
+    record = _record(case)
+    record["metrics"]["aggregate_modal_ledger"]["search_complete"] = False
+    preflight = _preflight(case, record)
+    calls = []
+
+    result = campaign.run_convergence(
+        case, SOURCE_IDENTITY, preflight, lambda level: calls.append(level)
+    )
+
+    assert calls == []
+    assert result["classification"] == "not_run_preflight_rejected"
+
+
+def test_convergence_runs_exact_grids_on_one_parent_after_preflight() -> None:
+    case = campaign.load_candidate()
+    calls = []
+
+    def runner(level):
+        calls.append(level)
+        return _record(level, {10: 0.97, 14: 0.98, 18: 0.99}[level.solver.resolution])
+
+    summary = campaign.run_convergence(
+        case, SOURCE_IDENTITY, _preflight(case), runner
+    )
+
+    assert [level.solver.resolution for level in calls] == [10, 14, 18]
+    assert len({level.boundaries.cell_size_um for level in calls}) == 1
+    assert summary["r14_to_r18_transmission_drift"] == pytest.approx(0.01)
+    assert summary["eligible_for_sensitivity"] is True
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("power_balance_residual",), 0.021),
+        (("aggregate_modal_ledger", "purity"), 0.94),
+        (("output_modal_ledgers", "lower", "purity"), 0.94),
+        (("aggregate_modal_ledger", "search_complete"), False),
+        (("aggregate_modal_ledger", "coverage_consistent"), False),
+    ],
+)
+def test_any_fixed_grid_failure_prevents_sensitivity(path, value) -> None:
+    case = campaign.load_candidate()
+
+    def runner(level):
+        record = _record(level)
+        target = record["metrics"]
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+        return record
+
+    convergence = campaign.run_convergence(
+        case, SOURCE_IDENTITY, _preflight(case), runner
+    )
+    calls = []
+    sensitivity = campaign.run_sensitivity(
+        case,
+        convergence,
+        SOURCE_IDENTITY,
+        lambda variant: calls.append(variant),
+    )
+
+    assert calls == []
+    assert convergence["eligible_for_sensitivity"] is False
+    assert sensitivity["classification"] == "not_run_parent_rejected"
