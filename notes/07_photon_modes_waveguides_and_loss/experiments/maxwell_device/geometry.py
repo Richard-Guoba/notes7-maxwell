@@ -126,6 +126,7 @@ class PathDeviceLayout:
     polygon_vertices: tuple[tuple[tuple[float, float], ...], ...]
     ports: tuple[Port, ...]
     cell_size: tuple[float, float]
+    natural_cell_size: tuple[float, float]
     coordinate_shift: tuple[float, float]
     field_center: tuple[float, float]
     field_size: tuple[float, float]
@@ -147,6 +148,7 @@ class PathDeviceLayout:
                 for port in self.ports
             ],
             "cell_size": list(self.cell_size),
+            "natural_cell_size": list(self.natural_cell_size),
             "coordinate_shift": list(self.coordinate_shift),
             "field_center": list(self.field_center),
             "field_size": list(self.field_size),
@@ -241,9 +243,30 @@ def build_path_layout(case: "DeviceCase", *, validate_ports: bool = False) -> Pa
         Port(port.name, port.kind, (port.position[0] + shift[0], port.position[1] + shift[1]), port.tangent, port.width, port.mode_band, port.direction)
         for port in ports
     )
-    cell = (x_max - x_min, y_max - y_min)
+    natural_cell = (x_max - x_min, y_max - y_min)
+    explicit_cell = case.boundaries.cell_size_um
+    if explicit_cell is not None:
+        if any(
+            explicit_cell[axis] + tolerance < natural_cell[axis]
+            for axis in (0, 1)
+        ):
+            raise ValueError(
+                "explicit cell does not contain geometry with requested PML and padding"
+            )
+        cell = explicit_cell
+    else:
+        cell = natural_cell
     field = (cell[0] - 2 * case.boundaries.pml_um, cell[1] - 2 * case.boundaries.pml_um)
-    return PathDeviceLayout(canonical, shifted_vertices, shifted_ports, cell, shift, (0.0, 0.0), field)
+    return PathDeviceLayout(
+        canonical,
+        shifted_vertices,
+        shifted_ports,
+        cell,
+        natural_cell,
+        shift,
+        (0.0, 0.0),
+        field,
+    )
 
 
 def geometry_summary(case: DeviceCase) -> dict[str, object]:

@@ -18,7 +18,7 @@ from .geometry import DeviceLayout, PathDeviceLayout, build_layout, build_path_l
 from .metrics import evaluate_power_metrics
 from .meep_adapter import serialize_mode_records, serialize_multiport_metrics
 from .multiport import Channel, ModeAmplitudeFlux, analyze_multiport
-from .ports import PortKind, TravelDirection
+from .ports import Port, PortKind, TravelDirection
 from .types import BendResult
 
 
@@ -43,6 +43,31 @@ def solver_versions() -> dict[str, str]:
 
 def _vector(mp: Any, point: tuple[float, float], z: float = 0.0) -> Any:
     return mp.Vector3(point[0], point[1], z)
+
+
+def monitor_port(port: Port, displacement_um: float) -> Port:
+    """Move only a monitor plane along its unchanged uniform port lead.
+
+    Positive displacement is toward the finite device for both input and
+    output ports.  The physical port used by sources, geometry, and lead
+    extensions remains unchanged.
+    """
+    displacement = float(displacement_um)
+    if not math.isfinite(displacement):
+        raise ValueError("monitor displacement must be finite")
+    sign = 1.0 if port.kind is PortKind.INPUT else -1.0
+    return Port(
+        port.name,
+        port.kind,
+        (
+            port.position[0] + sign * displacement * port.tangent[0],
+            port.position[1] + sign * displacement * port.tangent[1],
+        ),
+        port.tangent,
+        port.width,
+        port.mode_band,
+        port.direction,
+    )
 
 
 def path_geometry_objects(
@@ -488,16 +513,23 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     layout = build_path_layout(case)
     input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
     output_ports = tuple(port for port in layout.ports if port.kind is PortKind.OUTPUT)
+    measured_ports = {
+        port.name: monitor_port(
+            port, case.solver.monitor_displacements_um.get(port.name, 0.0)
+        )
+        for port in layout.ports
+    }
+    measured_input_port = measured_ports[input_port.name]
     through_output_ports, left_output_ports, port_roles_verified = _resolve_path_outputs(case, layout.ports)
     if not through_output_ports:
         raise RuntimeError("path device requires at least one forward output port")
     frequency = 1.0 / case.wavelength.center_um
-    input_mapping = meep_monitor_mapping(mp, input_port.outward_tangent, case.source.transverse_span_um)
+    input_mapping = meep_monitor_mapping(mp, measured_input_port.outward_tangent, case.source.transverse_span_um)
 
     reference = _path_simulation(mp, case, layout, resolution, _straight_reference_geometry(mp, case, layout, input_port))
     reference_monitor = reference.add_flux(
         frequency, 0, 1,
-        mp.FluxRegion(center=_vector(mp, input_port.position), size=input_mapping.size),
+        mp.FluxRegion(center=_vector(mp, measured_input_port.position), size=input_mapping.size),
     )
     decay_point = through_output_ports[0].position
     _run_until_decayed(mp, reference, case, decay_point)
@@ -529,17 +561,18 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     )
     reflected_monitor = simulation.add_flux(
         frequency, 0, 1,
-        mp.FluxRegion(center=_vector(mp, input_port.position), size=input_mapping.size),
+        mp.FluxRegion(center=_vector(mp, measured_input_port.position), size=input_mapping.size),
     )
     simulation.load_minus_flux_data(reflected_monitor, reference_flux)
-    output_monitors: list[tuple[Any, Any, Any]] = []
+    output_monitors: list[tuple[Any, Any, Any, Any]] = []
     for port in output_ports:
-        mapping = meep_monitor_mapping(mp, port.outward_tangent, max(case.source.transverse_span_um, port.width))
+        measured_port = measured_ports[port.name]
+        mapping = meep_monitor_mapping(mp, measured_port.outward_tangent, max(case.source.transverse_span_um, measured_port.width))
         monitor = simulation.add_flux(
             frequency, 0, 1,
-            mp.FluxRegion(center=_vector(mp, port.position), size=mapping.size),
+            mp.FluxRegion(center=_vector(mp, measured_port.position), size=mapping.size),
         )
-        output_monitors.append((port, mapping, monitor))
+        output_monitors.append((port, measured_port, mapping, monitor))
     field_volume = mp.Volume(center=_vector(mp, layout.field_center), size=mp.Vector3(*layout.field_size, 0))
     dft_fields = simulation.add_dft_fields([mp.Ez], frequency, 0, 1, where=field_volume)
     field_decay_ratio = _run_until_decayed(mp, simulation, case, decay_point)
@@ -573,7 +606,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     outgoing_left_fluxes: dict[str, float] = {}
     incoming_output_mode_powers: dict[str, float] = {}
     selected_output_mode_powers: dict[str, float] = {}
-    for port, mapping, monitor in output_monitors:
+    for port, measured_port, mapping, monitor in output_monitors:
         coefficients = simulation.get_eigenmode_coefficients(
             monitor,
             list(port.mode_band.indices),

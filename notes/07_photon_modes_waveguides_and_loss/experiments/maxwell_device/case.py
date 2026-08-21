@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -200,6 +201,18 @@ class Source(_FrozenModel):
 class Boundaries(_FrozenModel):
     pml_um: float = Field(gt=0)
     padding_um: float = Field(gt=0)
+    cell_size_um: tuple[float, float] | None = None
+
+    @field_validator("cell_size_um")
+    @classmethod
+    def _positive_cell_size(
+        cls, value: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        if value is not None and any(
+            not math.isfinite(component) or component <= 0.0 for component in value
+        ):
+            raise ValueError("cell dimensions must be finite and positive")
+        return value
 
 
 class Solver(_FrozenModel):
@@ -209,6 +222,7 @@ class Solver(_FrozenModel):
     convergence_resolutions: list[int] = Field(min_length=2)
     decay_check_time: float = Field(gt=0)
     decay_by: float = Field(gt=0, lt=1)
+    monitor_displacements_um: dict[str, float] = Field(default_factory=dict)
 
     @field_validator("convergence_resolutions")
     @classmethod
@@ -217,6 +231,15 @@ class Solver(_FrozenModel):
             raise ValueError("convergence resolutions must be at least 5")
         if any(right <= left for left, right in zip(values, values[1:])):
             raise ValueError("convergence resolutions must be strictly increasing")
+        return values
+
+    @field_validator("monitor_displacements_um")
+    @classmethod
+    def _finite_monitor_displacements(cls, values: dict[str, float]) -> dict[str, float]:
+        if any(not name or not name.strip() for name in values):
+            raise ValueError("monitor displacement names must not be empty")
+        if any(not math.isfinite(float(value)) for value in values.values()):
+            raise ValueError("monitor displacements must be finite")
         return values
 
 
@@ -277,6 +300,38 @@ class DeviceCase(_FrozenModel):
             from .geometry import build_path_layout
 
             build_path_layout(self, validate_ports=True)
+            by_port = {port.name: port for port in self.ports}
+            by_path = {path.name: path for path in self.geometry.paths}
+            tolerance = self.geometry.geometric_tolerance_um
+            for name, displacement in self.solver.monitor_displacements_um.items():
+                port = by_port.get(name)
+                if port is None:
+                    raise ValueError(f"unknown monitor port: {name}")
+                path = by_path.get(str(port.path_name))
+                if path is None or path.kind != "straight":
+                    raise ValueError(
+                        f"monitor {name} must remain on the same uniform straight lead"
+                    )
+                direction_sign = 1.0 if port.kind == "input" else -1.0
+                target = (
+                    port.position_um[0]
+                    + direction_sign * float(displacement) * port.tangent[0],
+                    port.position_um[1]
+                    + direction_sign * float(displacement) * port.tangent[1],
+                )
+                segment = (path.end[0] - path.start[0], path.end[1] - path.start[1])
+                length_squared = segment[0] ** 2 + segment[1] ** 2
+                relative = (target[0] - path.start[0], target[1] - path.start[1])
+                cross = abs(relative[0] * segment[1] - relative[1] * segment[0])
+                projection = relative[0] * segment[0] + relative[1] * segment[1]
+                if (
+                    cross > tolerance * math.sqrt(length_squared)
+                    or projection < -tolerance
+                    or projection > length_squared + tolerance
+                ):
+                    raise ValueError(
+                        f"monitor {name} must remain on the same uniform straight lead"
+                    )
         return self
 
     def canonical_record(self) -> dict[str, object]:
