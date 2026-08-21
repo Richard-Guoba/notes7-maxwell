@@ -22,6 +22,9 @@ The prospective gates remain unchanged:
 - R14-to-R18 total-transmission drift `<= 0.02`;
 - observed field-decay ratio `<= 0.001`;
 - desired-mode purity must be usable, lie in `[0, 1]`, and be `>= 0.95`;
+- each symmetric Y-junction output must separately have usable desired-mode
+  purity in `[0, 1]` and be `>= 0.95`; aggregate Y-junction purity is reported
+  in addition and cannot substitute for either per-output gate;
 - symmetric Y-junction normalized output imbalance `<= 0.02`;
 - every absolute sensitivity metric and split-ratio delta `<= 0.02`.
 
@@ -45,11 +48,14 @@ campaign before solving if any additional field differs.
 Sensitivity records use one-factor-at-a-time variants of the accepted R18
 parent baseline. PML sensitivity may change PML thickness and consequent total
 cell size. Padding sensitivity may change padding and consequent total cell
-size. Port sensitivity may change monitor positions. Each variant records the
-unchanged parent fingerprint, condition name, changed parameter, parent value,
-variant value, and an exact structural diff. The structural diff must contain
-only the allowed parameter and its documented dependent cell-size changes;
-all other physical and source fields remain equal.
+size. Port sensitivity may move only the monitor/eigenmode plane along the
+same uniform lead. Geometry, source, materials, lead dimensions, lead
+cross-section, and all other physical parameters remain unchanged. Each
+variant records the unchanged parent fingerprint, condition name, changed
+parameter, parent value, variant value, and an exact structural diff. The
+structural diff must contain only the allowed parameter and its documented
+dependent cell-size changes; all other physical and source fields remain
+equal.
 
 ## Staged campaign
 
@@ -66,9 +72,12 @@ precede any backend correction discovered during this work.
 Use the fixed smooth S-bend with length `12 um`, offset `2 um`, and declared
 minimum radius `12 um`. Audit centerline continuity, fixed cell dimensions,
 input/output port positions and outward directions, forward-mode definitions,
-and modal decomposition. Improve output purity through physically justified
-geometry sampling, lead, port, source, or mode-definition corrections without
-changing gates or the requested physical bend dimensions.
+and modal decomposition. Calculate the actual minimum radius from the sampled
+centerline and require `Rmin >= 12 um` within a documented numerical tolerance;
+the audit must serialize the tolerance, sampled curvature extrema, and the
+resulting radius. Improve output purity through physically justified geometry
+sampling, lead, port, source, or mode-definition corrections without changing
+gates or the requested physical bend dimensions.
 
 After preflight, run R10/R14/R18. Only if the candidate passes all screening
 and convergence requirements, run one-factor-at-a-time PML, padding, and port
@@ -80,8 +89,9 @@ Construct a connected input throat that overlaps or joins both smooth mirrored
 branches without a material gap. Audit throat connectivity, mirror symmetry,
 branch smoothness, both output outward directions, mode definitions, and fixed
 cell dimensions. Measure signed power residual, total transmission, aggregate
-desired-mode purity across both outputs, individual output powers, normalized
-imbalance, and output phase.
+desired-mode purity across both outputs, desired-mode purity separately at
+each output, individual output powers, normalized imbalance, and output phase.
+Each output must independently pass the fixed `0.95` purity floor.
 
 After preflight, run R10/R14/R18. Only if geometry, lineage, power accounting,
 purity, imbalance, and convergence pass, run one-factor-at-a-time PML, padding,
@@ -90,12 +100,15 @@ and port position sensitivities from the R18 baseline.
 ### 4. Linear-curvature Euler bend
 
 Implement the recommended linear-curvature Euler centerline only after the
-S-bend and Y-junction stages. Use one fixed, explicitly aligned physical cell
-whose dimensions are exactly representable at R10, R14, and R18. Audit endpoint
-positions, endpoint tangents, curvature law, port directions, and mode
-definitions. Apply the same screening, convergence, and conditional
-sensitivity process. The Euler bend is supplemental and cannot delay reporting
-an already qualified S-bend and Y-junction.
+S-bend and Y-junction stages. Its terminal radius is exactly `5 um`, terminal
+curvature is exactly `0.2 / um`, and centerline length is exactly `5*pi um`.
+Use one fixed, explicitly aligned physical cell whose dimensions are exactly
+representable at R10, R14, and R18. Audit endpoint positions, endpoint
+tangents, the linear curvature law from zero to `0.2 / um`, port directions,
+and mode definitions. Apply the same screening, convergence, and conditional
+sensitivity process. If the S-bend fails qualification, this Euler candidate
+is the required fallback bend and must complete its qualification campaign;
+if the S-bend qualifies, Euler remains lower priority.
 
 ## Evidence and reporting
 
