@@ -114,6 +114,23 @@ def diagnostic_variants(
     branch_record["boundaries"]["cell_size_um"][0] += 8.0
     longer_branches = _case_from_record(branch_record)
 
+    separation_record = baseline.model_dump(mode="json")
+    for path in separation_record["geometry"]["paths"]:
+        if path["name"] == "upper_branch":
+            path["offset_um"] = 2.0
+        elif path["name"] == "lower_branch":
+            path["offset_um"] = -2.0
+        elif path["name"] == "upper_lead":
+            path["start"][1] = path["end"][1] = 2.25
+        elif path["name"] == "lower_lead":
+            path["start"][1] = path["end"][1] = -2.25
+    for port in separation_record["ports"]:
+        if port["name"] == "upper":
+            port["position_um"][1] = 2.25
+        elif port["name"] == "lower":
+            port["position_um"][1] = -2.25
+    reduced_separation = _case_from_record(separation_record)
+
     return (
         ("baseline", "baseline", baseline),
         ("monitors_toward_split_0.5um", "monitor_distance", monitor_variant(0.5)),
@@ -122,6 +139,11 @@ def diagnostic_variants(
         ("pml_distance_farther_1um", "pml_distance", farther_pml),
         ("padding_high", "padding", padding_high),
         ("branches_longer_4um", "branch_adiabaticity", longer_branches),
+        (
+            "branch_separation_reduced_1.5um",
+            "branch_separation",
+            reduced_separation,
+        ),
     )
 
 
@@ -169,6 +191,17 @@ def validate_diagnostic_variant(
             "ports[2].position_um[0]",
             "boundaries.cell_size_um[0]",
         },
+        "branch_separation": {
+            "solver.resolution",
+            "geometry.paths[1].offset_um",
+            "geometry.paths[2].offset_um",
+            "geometry.paths[3].start[1]",
+            "geometry.paths[3].end[1]",
+            "geometry.paths[4].start[1]",
+            "geometry.paths[4].end[1]",
+            "ports[1].position_um[1]",
+            "ports[2].position_um[1]",
+        },
     }
     if factor not in allowed_by_factor:
         raise ValueError(f"unsupported diagnostic factor: {factor}")
@@ -179,6 +212,14 @@ def validate_diagnostic_variant(
             "canonical_geometry.paths[4].",
         ),
         "branch_adiabaticity": (
+            "canonical_geometry.paths[1].",
+            "canonical_geometry.paths[2].",
+            "canonical_geometry.paths[3].",
+            "canonical_geometry.paths[4].",
+            "canonical_geometry.ports[1].",
+            "canonical_geometry.ports[2].",
+        ),
+        "branch_separation": (
             "canonical_geometry.paths[1].",
             "canonical_geometry.paths[2].",
             "canonical_geometry.paths[3].",

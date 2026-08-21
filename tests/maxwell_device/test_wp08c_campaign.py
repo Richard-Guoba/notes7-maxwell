@@ -191,6 +191,7 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
         ("pml_distance_farther_1um", "pml_distance"),
         ("padding_high", "padding"),
         ("branches_longer_4um", "branch_adiabaticity"),
+        ("branch_separation_reduced_1.5um", "branch_separation"),
     ]
     for condition, factor, variant in variants:
         validation = campaign.validate_diagnostic_variant(case, variant, factor)
@@ -200,8 +201,9 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
         assert variant.source == case.source
         assert variant.materials == case.materials
         if factor != "branch_adiabaticity":
-            assert variant.geometry.paths[1] == case.geometry.paths[1]
-            assert variant.geometry.paths[2] == case.geometry.paths[2]
+            if factor != "branch_separation":
+                assert variant.geometry.paths[1] == case.geometry.paths[1]
+                assert variant.geometry.paths[2] == case.geometry.paths[2]
         else:
             baseline_audit = campaign.y_geometry_monitor_audit(case)
             variant_audit = campaign.y_geometry_monitor_audit(variant)
@@ -212,6 +214,11 @@ def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
                 "lead_end_to_pml_inner_distance_um",
             ):
                 assert variant_audit[field] == baseline_audit[field]
+        if factor == "branch_separation":
+            assert variant.geometry.paths[1].offset_um == 2.0
+            assert variant.geometry.paths[2].offset_um == -2.0
+            assert variant.ports[1].position_um[1] == 2.25
+            assert variant.ports[2].position_um[1] == -2.25
 
 
 def test_diagnostic_variant_rejects_an_unapproved_gate_change() -> None:
@@ -244,6 +251,7 @@ def test_run_diagnostics_builds_metric_preflight_from_baseline() -> None:
         ("pml_distance_farther_1um", 10),
         ("padding_high", 10),
         ("branches_longer_4um", 10),
+        ("branch_separation_reduced_1.5um", 10),
     ]
     assert summary["preflight"]["accepted"] is True
     assert summary["records"][0]["condition"] == "baseline"
