@@ -122,6 +122,31 @@ def test_y_per_output_purity_and_imbalance_stop_sensitivity() -> None:
     assert any("imbalance" in failure for failure in screening["failures"])
 
 
+@pytest.mark.parametrize("missing", ["purities", "usability", "imbalance"])
+def test_y_missing_output_evidence_fails_closed(missing: str) -> None:
+    case = _case("wp08b-symmetric-y")
+
+    def runner(level):
+        record = _record(level, 0.98)
+        record["metrics"].update(
+            output_mode_purities={"upper": 0.97, "lower": 0.97},
+            output_mode_purity_usable={"upper": True, "lower": True},
+        )
+        record["imbalance"] = 0.0
+        if missing == "purities":
+            record["metrics"].pop("output_mode_purities")
+        elif missing == "usability":
+            record["metrics"].pop("output_mode_purity_usable")
+        else:
+            record.pop("imbalance")
+        return record
+
+    summary = campaign.run_screening(case, SOURCE_IDENTITY, runner)
+
+    assert summary["eligible_for_sensitivity"] is False
+    assert any("Y output evidence" in failure for failure in summary["failures"])
+
+
 def test_sensitivity_variants_are_six_valid_one_factor_changes() -> None:
     case = _case()
     screening = campaign.run_screening(
@@ -146,6 +171,45 @@ def test_sensitivity_variants_are_six_valid_one_factor_changes() -> None:
     assert len(calls) == 6
     assert all(item["lineage"]["unchanged_parent_case_id"] == case.case_id for item in result["records"])
     assert result["classification"] == "qualified"
+
+
+def test_sensitivity_requires_backend_acceptance() -> None:
+    case = _case()
+    screening = campaign.run_screening(
+        case, SOURCE_IDENTITY, lambda level: _record(level, 0.98)
+    )
+
+    def runner(variant):
+        record = _record(variant, 0.98)
+        record["metrics"]["accepted"] = False
+        return record
+
+    result = campaign.run_sensitivity(case, screening, SOURCE_IDENTITY, runner)
+
+    assert result["classification"] == "rejected_sensitivity"
+    assert all(
+        "backend acceptance is false" in failure for failure in result["failures"]
+    )
+
+
+def test_stale_qualified_sensitivity_does_not_match_newer_screen(tmp_path: Path) -> None:
+    old_screen = tmp_path / "screen-old" / "summary.json"
+    new_screen = tmp_path / "screen-new" / "summary.json"
+    sensitivity_path = tmp_path / "sensitivity" / "summary.json"
+    screening = {
+        "execution": {"execution_id": "new"},
+        "source_identity": SOURCE_IDENTITY,
+    }
+    sensitivity = {
+        "classification": "qualified",
+        "parent_screening_summary": str(old_screen),
+        "parent_screening_execution_id": "old",
+        "parent_screening_source_identity": SOURCE_IDENTITY,
+    }
+
+    assert campaign._sensitivity_matches_screening(
+        new_screen, screening, sensitivity_path, sensitivity
+    ) is False
 
 
 def test_port_sensitivity_planes_remain_separated_from_fixed_source() -> None:

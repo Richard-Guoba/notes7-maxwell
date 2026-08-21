@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -84,3 +85,25 @@ def test_source_identity_covers_centerline_geometry_implementation():
         "notes/07_photon_modes_waveguides_and_loss/experiments/"
         "maxwell_device/geometry_paths.py"
     ) in artifacts_module.SOLVER_SOURCE_FILES
+
+
+def test_clean_producer_check_includes_untracked_files(tmp_path: Path, monkeypatch):
+    _, _, artifacts_module = _modules()
+    for relative in artifacts_module.SOLVER_SOURCE_FILES:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("source\n", encoding="utf-8")
+    calls = []
+
+    def fake_run(args, **_kwargs):
+        calls.append(args)
+        stdout = "a" * 40 if "rev-parse" in args else ""
+        return type("Result", (), {"stdout": stdout})()
+
+    monkeypatch.setattr(artifacts_module, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(artifacts_module.subprocess, "run", fake_run)
+
+    artifacts_module.producer_identity(require_clean=True)
+
+    status_call = next(args for args in calls if "status" in args)
+    assert "--untracked-files=no" not in status_call

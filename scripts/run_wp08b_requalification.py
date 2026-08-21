@@ -30,6 +30,7 @@ from experiments.maxwell_device.geometry import _centerline, build_path_layout
 from experiments.maxwell_device.geometry_paths import _curvature_samples
 from experiments.maxwell_device.meep_backend import solve_device, solver_versions
 from experiments.maxwell_device.qualification import (
+    convergence_parent_record,
     qualification_failures,
     validate_convergence_lineage,
     validate_sensitivity_variant,
@@ -61,7 +62,28 @@ def sampled_curvature_audit(case: DeviceCase) -> dict[str, object]:
     minimum_radius = min(radius for _, radius in samples)
     maximum_curvature = max(1.0 / radius for _, radius in samples)
     declared = float(path.minimum_radius_um)
-    accepted = minimum_radius + RADIUS_TOLERANCE_UM >= declared
+    line = _centerline(path)
+    input_line = _centerline(_path(case, "input_lead"))
+    output_line = _centerline(_path(case, "output_lead"))
+    continuity_error = max(
+        math.dist(input_line.end_point, line.start_point),
+        math.dist(line.end_point, output_line.start_point),
+    )
+    ports_accepted = {
+        port.name: (port.role, port.direction, port.mode_band.first, port.mode_band.last)
+        for port in case.ports
+    } == {
+        "in": ("active_input", "toward_device", 1, 1),
+        "out": ("forward_output", "away_from_device", 1, 1),
+    }
+    accepted = (
+        minimum_radius + RADIUS_TOLERANCE_UM >= declared
+        and continuity_error <= case.geometry.geometric_tolerance_um
+        and line.start_tangent == (1.0, 0.0)
+        and line.end_tangent == (1.0, 0.0)
+        and case.boundaries.cell_size_um == (30.0, 8.0)
+        and ports_accepted
+    )
     return {
         "case_id": case.case_id,
         "path_name": path.name,
@@ -71,6 +93,9 @@ def sampled_curvature_audit(case: DeviceCase) -> dict[str, object]:
         "sampled_minimum_radius_um": minimum_radius,
         "declared_minimum_radius_um": declared,
         "radius_tolerance_um": RADIUS_TOLERANCE_UM,
+        "lead_curve_continuity_error_um": continuity_error,
+        "port_roles_directions_modes_accepted": ports_accepted,
+        "fixed_cell_accepted": case.boundaries.cell_size_um == (30.0, 8.0),
         "accepted": accepted,
     }
 
@@ -119,11 +144,32 @@ def connected_y_audit(case: DeviceCase) -> dict[str, object]:
         if port.name in {"upper", "lower"}
     }
     tolerance = case.geometry.geometric_tolerance_um
+    upper_lead = _centerline(_path(case, "upper_lead"))
+    lower_lead = _centerline(_path(case, "lower_lead"))
+    output_continuity_error = max(
+        math.dist(upper_line.end_point, upper_lead.start_point),
+        math.dist(lower_line.end_point, lower_lead.start_point),
+    )
+    output_tangents_accepted = (
+        upper_line.end_tangent == upper_lead.start_tangent == (1.0, 0.0)
+        and lower_line.end_tangent == lower_lead.start_tangent == (1.0, 0.0)
+    )
+    ports_accepted = {
+        port.name: (port.role, port.direction, port.mode_band.first, port.mode_band.last)
+        for port in case.ports
+    } == {
+        "in": ("active_input", "toward_device", 1, 1),
+        "upper": ("forward_output", "away_from_device", 1, 1),
+        "lower": ("forward_output", "away_from_device", 1, 1),
+    }
     connected = (
         input_overlap > 0.0
         and boundary_error <= tolerance
         and mirror_error <= tolerance
         and output_normals == {"upper": [1.0, 0.0], "lower": [1.0, 0.0]}
+        and output_continuity_error <= tolerance
+        and output_tangents_accepted
+        and ports_accepted
     )
     return {
         "case_id": case.case_id,
@@ -137,6 +183,9 @@ def connected_y_audit(case: DeviceCase) -> dict[str, object]:
         "throat_branch_boundary_error_um": boundary_error,
         "maximum_branch_mirror_error_um": mirror_error,
         "output_outward_tangents": output_normals,
+        "branch_output_lead_continuity_error_um": output_continuity_error,
+        "branch_output_tangents_accepted": output_tangents_accepted,
+        "port_roles_directions_modes_accepted": ports_accepted,
         "geometric_tolerance_um": tolerance,
         "connected": connected,
     }
@@ -152,6 +201,19 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         path.start_curvature_per_um + path.end_curvature_per_um
     ) / 2.0
     terminal_radius = 1.0 / abs(path.end_curvature_per_um)
+    input_line = _centerline(_path(case, "input_lead"))
+    output_line = _centerline(_path(case, "output_lead"))
+    continuity_error = max(
+        math.dist(input_line.end_point, line.start_point),
+        math.dist(line.end_point, output_line.start_point),
+    )
+    ports_accepted = {
+        port.name: (port.role, port.direction, port.mode_band.first, port.mode_band.last)
+        for port in case.ports
+    } == {
+        "in": ("active_input", "toward_device", 1, 1),
+        "out": ("forward_output", "away_from_device", 1, 1),
+    }
     cell = tuple(float(value) for value in case.boundaries.cell_size_um or ())
     products: dict[str, list[int]] = {}
     aligned = True
@@ -167,6 +229,10 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         and abs(integrated_angle - 0.5 * math.pi) <= 1e-12
         and minimum_sampled_radius + RADIUS_TOLERANCE_UM >= 5.0
         and aligned
+        and cell == (26.5, 21.0)
+        and continuity_error <= case.geometry.geometric_tolerance_um
+        and math.dist(line.end_tangent, output_line.start_tangent) <= 1e-12
+        and ports_accepted
     )
     return {
         "case_id": case.case_id,
@@ -181,6 +247,9 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         "cell_size_um": list(cell),
         "cell_grid_products": products,
         "cell_aligned_at_all_resolutions": aligned,
+        "lead_curve_continuity_error_um": continuity_error,
+        "terminal_output_tangent_error": math.dist(line.end_tangent, output_line.start_tangent),
+        "port_roles_directions_modes_accepted": ports_accepted,
         "accepted": accepted,
     }
 
@@ -200,12 +269,12 @@ def _geometry_audit(case: DeviceCase) -> dict[str, object]:
 
 
 def _record_failures(
-    record: Mapping[str, object], *, drift: float | None = None
+    record: Mapping[str, object], *, case: DeviceCase, drift: float | None = None
 ) -> tuple[str, ...]:
     metrics = dict(record.get("metrics", {}))
     purities = metrics.get("output_mode_purities")
     usability = metrics.get("output_mode_purity_usable")
-    return qualification_failures(
+    failures = list(qualification_failures(
         metrics,
         per_output_purities=(dict(purities) if isinstance(purities, Mapping) else None),
         per_output_usability=(dict(usability) if isinstance(usability, Mapping) else None),
@@ -215,7 +284,20 @@ def _record_failures(
             else None
         ),
         drift=drift,
-    )
+    ))
+    expected_outputs = {
+        port.name for port in case.ports if port.role == "forward_output"
+    }
+    if (
+        not isinstance(purities, Mapping)
+        or not isinstance(usability, Mapping)
+        or set(purities) != expected_outputs
+        or set(usability) != expected_outputs
+    ):
+        failures.append("Y output evidence is missing or does not match configured outputs" if case.case_id == "wp08b-symmetric-y" else "output purity evidence is missing or incomplete")
+    if case.case_id == "wp08b-symmetric-y" and record.get("imbalance") is None:
+        failures.append("Y output evidence is missing a finite imbalance")
+    return tuple(failures)
 
 
 def run_screening(
@@ -252,7 +334,7 @@ def run_screening(
     drift = abs(transmissions[-1] - transmissions[-2])
     failures: list[str] = []
     for index, record in enumerate(records):
-        for failure in _record_failures(record, drift=drift if index == 2 else None):
+        for failure in _record_failures(record, case=case, drift=drift if index == 2 else None):
             tagged = f"R{record['resolution']}: {failure}"
             if tagged not in failures:
                 failures.append(tagged)
@@ -349,6 +431,22 @@ def run_sensitivity(
             "records": [],
             "parent_failures": list(screening.get("failures", [])),
         }
+    expected_lineage = validate_convergence_lineage(
+        [
+            case.model_copy(
+                update={"solver": case.solver.model_copy(update={"resolution": resolution})}
+            )
+            for resolution in (10, 14, 18)
+        ],
+        source_identity,
+    )
+    if screening.get("convergence_identity") != expected_lineage:
+        return {
+            "case_id": case.case_id,
+            "classification": "not_run_parent_identity_mismatch",
+            "records": [],
+            "parent_failures": ["screening lineage does not match current case and source"],
+        }
     parent = case.model_copy(
         update={"solver": case.solver.model_copy(update={"resolution": 18})}
     )
@@ -360,7 +458,9 @@ def run_sensitivity(
             parent, variant, factor, source_identity
         )
         result = runner(variant)
-        absolute_failures = list(_record_failures(result))
+        absolute_failures = list(_record_failures(result, case=variant))
+        if dict(result.get("metrics", {})).get("accepted") is not True:
+            absolute_failures.append("backend acceptance is false")
         deltas = _sensitivity_deltas(baseline, result)
         delta_failures = [
             f"sensitivity delta {name} exceeds 0.02"
@@ -381,7 +481,8 @@ def run_sensitivity(
     return {
         "schema_version": 1,
         "case_id": case.case_id,
-        "parent_fingerprint": screening["convergence_identity"]["parent_fingerprint"],
+        "physical_parent_fingerprint": screening["convergence_identity"]["parent_fingerprint"],
+        "r18_parent_run_fingerprint": screening["convergence_identity"]["runs"][-1]["run_fingerprint"],
         "records": records,
         "failures": campaign_failures,
         "classification": "qualified" if not campaign_failures else "rejected_sensitivity",
@@ -462,6 +563,26 @@ def _manifest_tree(root: Path, *, metadata: Mapping[str, object]) -> Path:
         {"schema_version": 1, **dict(metadata), "files": files},
     )
     return manifest_path
+
+
+def _verify_hashed_manifest(root: Path, manifest_name: str) -> int:
+    """Verify every file named by one immutable result/campaign manifest."""
+    manifest_path = root / manifest_name
+    if not manifest_path.is_file():
+        raise ValueError(f"manifest is missing: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise ValueError(f"manifest entries are missing: {manifest_path}")
+    for item in files:
+        path = root / str(item.get("path"))
+        if (
+            not path.is_file()
+            or path.stat().st_size != item.get("bytes")
+            or hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256")
+        ):
+            raise ValueError(f"manifest hash mismatch: {path}")
+    return len(files)
 
 
 def _validate_bundle(
@@ -691,6 +812,25 @@ def _latest_summary(output: Path, stage: str, case_id: str) -> tuple[Path, dict[
     return path, record
 
 
+def _sensitivity_matches_screening(
+    screen_path: Path,
+    screening: Mapping[str, object],
+    sensitivity_path: Path,
+    sensitivity: Mapping[str, object],
+) -> bool:
+    """Accept sensitivity only when it names the exact selected screen."""
+    del sensitivity_path
+    screen_execution = dict(screening.get("execution", {}))
+    return (
+        sensitivity.get("classification") == "qualified"
+        and sensitivity.get("parent_screening_summary") == str(screen_path)
+        and sensitivity.get("parent_screening_execution_id")
+        == screen_execution.get("execution_id")
+        and sensitivity.get("parent_screening_source_identity")
+        == screening.get("source_identity")
+    )
+
+
 def _run_preflight(output: Path) -> int:
     source = producer_identity(require_clean=True)
     execution = _execution(output, "preflight", source)
@@ -754,6 +894,10 @@ def _run_sensitivity(output: Path, case_id: str) -> int:
     versions = solver_versions()
     case = load_case(CANDIDATE_CASES[case_id])
     screen_path, screening = _latest_summary(output, "screening", case_id)
+    if screening.get("source_identity") != source:
+        raise ValueError("latest screening source identity does not match current producer")
+    if dict(screening.get("convergence_identity", {})).get("parent_record") != convergence_parent_record(case):
+        raise ValueError("latest screening physical parent does not match current case")
     parent_fingerprint = str(dict(screening["convergence_identity"])["parent_fingerprint"])
     runner = _bundle_runner(
         output=output,
@@ -768,6 +912,8 @@ def _run_sensitivity(output: Path, case_id: str) -> int:
         source_identity=source,
         solver_versions=versions,
         parent_screening_summary=str(screen_path),
+        parent_screening_execution_id=dict(screening["execution"])["execution_id"],
+        parent_screening_source_identity=screening["source_identity"],
     )
     root = output / "sensitivity" / case_id / str(execution["execution_id"])
     if summary["records"]:
@@ -784,19 +930,40 @@ def _run_assemble(output: Path) -> int:
     source = producer_identity(require_clean=True)
     execution = _execution(output, "assemble", source)
     cases = []
+    verified_roots = 0
+    verified_files = 0
     for case_id in CANDIDATE_CASES:
         try:
             screen_path, screening = _latest_summary(output, "screening", case_id)
         except FileNotFoundError:
             cases.append({"case_id": case_id, "classification": "not_run"})
             continue
+        verified_files += _verify_hashed_manifest(screen_path.parent, "campaign-manifest.json")
+        verified_roots += 1
+        for record in screening.get("records", []):
+            verified_files += _verify_hashed_manifest(Path(str(record["result_path"])), "manifest.json")
+            verified_roots += 1
         try:
             sensitivity_path, sensitivity = _latest_summary(output, "sensitivity", case_id)
         except FileNotFoundError:
             sensitivity_path, sensitivity = None, None
+        sensitivity_matches = (
+            sensitivity_path is not None
+            and sensitivity is not None
+            and _sensitivity_matches_screening(
+                screen_path, screening, sensitivity_path, sensitivity
+            )
+        )
+        if sensitivity_matches:
+            verified_files += _verify_hashed_manifest(sensitivity_path.parent, "campaign-manifest.json")
+            verified_roots += 1
+            for record in sensitivity.get("records", []):
+                result = dict(record["result"])
+                verified_files += _verify_hashed_manifest(Path(str(result["result_path"])), "manifest.json")
+                verified_roots += 1
         classification = (
             "qualified"
-            if sensitivity is not None and sensitivity.get("classification") == "qualified"
+            if sensitivity_matches
             else str(screening["classification"])
         )
         cases.append(
@@ -804,12 +971,12 @@ def _run_assemble(output: Path) -> int:
                 "case_id": case_id,
                 "classification": classification,
                 "screening_summary": str(screen_path),
-                "sensitivity_summary": str(sensitivity_path) if sensitivity_path else None,
+                "sensitivity_summary": str(sensitivity_path) if sensitivity_matches else None,
                 "screening_failures": screening.get("failures", []),
-                "sensitivity_failures": sensitivity.get("failures", []) if sensitivity else [],
+                "sensitivity_failures": sensitivity.get("failures", []) if sensitivity_matches else [],
                 "field_plots": [record.get("field_plot_path") for record in screening.get("records", [])],
                 "convergence_plot": screening.get("convergence_plot_path"),
-                "sensitivity_plot": sensitivity.get("sensitivity_plot_path") if sensitivity else None,
+                "sensitivity_plot": sensitivity.get("sensitivity_plot_path") if sensitivity_matches else None,
                 "source_identity": screening["source_identity"],
             }
         )
@@ -832,6 +999,11 @@ def _run_assemble(output: Path) -> int:
         "qualified_bends": qualified_bends,
         "qualified_splitters": qualified_splitters,
         "success": bool(qualified_bends and qualified_splitters),
+        "manifest_verification": {
+            "roots_checked": verified_roots,
+            "files_checked": verified_files,
+            "failures": 0,
+        },
         "wp09_candidates": {
             "bend": qualified_bends[0] if qualified_bends else None,
             "beamsplitter": qualified_splitters[0] if qualified_splitters else None,

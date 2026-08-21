@@ -48,7 +48,7 @@ SOLVER_SOURCE_FILES = (
 
 def producer_identity(*, require_clean: bool = False) -> dict[str, object]:
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, check=True, text=True, capture_output=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=PROJECT_ROOT, check=True, text=True, capture_output=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, check=True, text=True, capture_output=True).stdout.strip()
     if require_clean and dirty:
         raise RuntimeError("producer evidence requires a clean git commit")
     sources = {name: hashlib.sha256((PROJECT_ROOT / name).read_bytes()).hexdigest() for name in SOLVER_SOURCE_FILES}
