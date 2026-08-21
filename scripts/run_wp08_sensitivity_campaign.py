@@ -445,8 +445,8 @@ def _existing_payload(
 ) -> tuple[Path, dict[str, object]] | None:
     """Reuse only the fully validated bundle at the exact expected fingerprint."""
     expected_versions = dict(versions) if versions is not None else solver_versions()
-    candidates = sorted((output / case.case_id).glob("*")) if (output / case.case_id).is_dir() else []
-    for expected in candidates:
+    expected = output / case.case_id / _bundle_fingerprint(case, 18, expected_versions)
+    if expected.exists():
         try:
             validated = _validate_bundle(expected, case, 18, expected_versions)
         except BundleValidationError as error:

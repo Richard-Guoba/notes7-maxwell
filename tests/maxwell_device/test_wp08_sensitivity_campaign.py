@@ -185,6 +185,7 @@ def test_strict_bundle_validator_rejects_each_corruption_dimension(
 ) -> None:
     case = _baseline_case()
     root = _write_valid_bundle(tmp_path, case)
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: SOURCE)
     if mutation == "input":
         _write_json(root / "input.json", {"case_id": "different"})
     elif mutation == "fingerprint":
@@ -246,6 +247,7 @@ def test_corrupt_expected_bundle_stops_before_solve_publish_or_result_reload(
 ) -> None:
     case = _baseline_case()
     root = _write_valid_bundle(tmp_path, case)
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: SOURCE)
     (root / "fields.npz").write_bytes(b"corrupt")
     calls: list[str] = []
     monkeypatch.setattr(campaign, "solve_device", lambda *_: calls.append("solve"))
@@ -268,6 +270,7 @@ def test_deduplicated_record_keeps_producer_identity_separate_from_aggregation(
 ) -> None:
     case = _baseline_case()
     root = _write_valid_bundle(tmp_path, case, execution_id="original-producer")
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: SOURCE)
     monkeypatch.setattr(campaign, "solve_device", lambda *_: pytest.fail("deduplication must not solve"))
     record = campaign._run_record(
         output=tmp_path,
