@@ -17,7 +17,7 @@ superseded,backend-regression,/home/guoba/projects/summer-research/maxwell-resul
 superseded,backend-regression,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/straight-screening-final-modal-accounting,inner-PML lead termination was not equivalent to full-cell reference,True
 current,screening-only,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/straight-screening-final-full-cell-v3,full-cell-lead straight R10/R14/R18 accepted screening; not qualified,True
 superseded,provenance,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening,pre-captured-log bend root,True
-current,geometry-and-numerical-gate,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3,retained bends plus original sine geometry rejection,True
+current,geometry-and-numerical-gate,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4,retained bends plus original sine geometry rejection,True
 superseded,geometry-and-backend-regression,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening,three-port coupler and largest-arm purity accounting,True
 superseded,provenance,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-fix1,conventional coupler root before strict producer/forward-output validation,True
 current,numerical-gate-and-normalization,/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/multioutput-screening-final-full-cell-v3,strict-provenance multi-output R10/R14/R18 screening,True

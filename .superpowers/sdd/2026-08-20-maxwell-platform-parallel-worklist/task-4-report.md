@@ -23,7 +23,7 @@ still a sensitivity-unstable rejection.
 | 1x2 MMI | R | R | R | R | R | R | R | R | convergence-failing rejection |
 
 The companion authoritative roots are
-`straight-screening-final-full-cell-v3`, `bend-screening-final-full-cell-v3`,
+`straight-screening-final-full-cell-v3`, `bend-screening-final-full-cell-v4`,
 and `multioutput-screening-final-full-cell-v3` (multioutput execution
 `2da5425339ea3624b7c0`). The device/reference lead-equivalence claim in earlier
 rounds was false: path leads stopped at the inner PML while the reference
@@ -329,6 +329,13 @@ multioutput execution ID is `2da5425339ea3624b7c0`. The straight root has no
 separate aggregation ID; every result pins producer commit `85120c2` and the
 same solver-source digest.
 
+The final bend geometry-audit root was produced separately from clean commit
+`d01caf908dc61fe079db1ea9f1db55107242e7c6`, solver-source digest
+`6e4f878857c1589c18b0b901bb4612c448bfd38a3583b1e0348e67c9e6052a55`,
+after aligning plotted centerlines to the same shifted coordinate system as
+the actual added lead blocks. It completed with the expected screening exit
+`1`, `Elapsed run time = 30.3964 s`, and zero failed records.
+
 Literal focused plus configured-artifact verification command:
 
 ```bash
@@ -340,7 +347,7 @@ Literal output:
 ```text
 ........................................................................ [ 87%]
 ..........                                                               [100%]
-82 passed in 10.67s
+82 passed in 10.80s
 ```
 
 Assembler command and output:

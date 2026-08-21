@@ -130,7 +130,7 @@
     {
       "description": "retained bends plus original sine geometry rejection",
       "failure_class": "geometry-and-numerical-gate",
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4",
       "permanent": true,
       "status": "current"
     },
@@ -380,7 +380,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/6bfbae902a79c5b362d975ba829c1dc21bd6d36195cb8985799582325be26d77/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/c7184b911b1dcd57c80133ee92c2447662a03279fec75e167e5285ec47250f35/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.8823386234519254,
       "mode_purity_usable": true,
@@ -389,7 +389,7 @@
       "r14_to_r18_transmission_drift": 0.009040776386238791,
       "reference_geometry_equivalent": true,
       "resolution": 10,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/6bfbae902a79c5b362d975ba829c1dc21bd6d36195cb8985799582325be26d77",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/c7184b911b1dcd57c80133ee92c2447662a03279fec75e167e5285ec47250f35",
       "total_transmission": 0.9041095260614532
     },
     {
@@ -402,7 +402,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/8b2623af8752f6d8485ca4cb7431341f32747869f6d2612e37e8440f4de02cfb/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/1151193a8d5924d092e5f8e10566b09c6144da171b392e37ad8e2ec417d605ee/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.8605994096933541,
       "mode_purity_usable": true,
@@ -411,7 +411,7 @@
       "r14_to_r18_transmission_drift": 0.009040776386238791,
       "reference_geometry_equivalent": true,
       "resolution": 14,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/8b2623af8752f6d8485ca4cb7431341f32747869f6d2612e37e8440f4de02cfb",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/1151193a8d5924d092e5f8e10566b09c6144da171b392e37ad8e2ec417d605ee",
       "total_transmission": 0.8897859690830408
     },
     {
@@ -424,7 +424,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/32afd1c504d401f59f2a59cb4c4f2dd1fa23b710a4821145bf672f0604f87741/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/5560b91195038c9e05335a518296d1c7e31d0625508acff9f52ae801f501287c/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.8457266582435166,
       "mode_purity_usable": true,
@@ -433,7 +433,7 @@
       "r14_to_r18_transmission_drift": 0.009040776386238791,
       "reference_geometry_equivalent": true,
       "resolution": 18,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/32afd1c504d401f59f2a59cb4c4f2dd1fa23b710a4821145bf672f0604f87741",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/5560b91195038c9e05335a518296d1c7e31d0625508acff9f52ae801f501287c",
       "total_transmission": 0.880745192696802
     },
     {
@@ -446,7 +446,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/277e9c56466e907b81443500e439722b2e64be4accd0975ec27b2fd64af0aaa9/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b79d6c6ed365113fa83b82d9529207f5b59d344fdaa99e52651baa211d1e7656/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.7046903293194348,
       "mode_purity_usable": true,
@@ -455,7 +455,7 @@
       "r14_to_r18_transmission_drift": 0.0013835615699414605,
       "reference_geometry_equivalent": true,
       "resolution": 10,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/277e9c56466e907b81443500e439722b2e64be4accd0975ec27b2fd64af0aaa9",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b79d6c6ed365113fa83b82d9529207f5b59d344fdaa99e52651baa211d1e7656",
       "total_transmission": 0.5567628582148865
     },
     {
@@ -468,7 +468,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/c897333e55d186b0b02cf799beec45eb4fb7dce7032658559691198b5a1723fd/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/6add92c1e3861e44e6cf7bdd86f95ff4432c108d96aa457b16a78158910961ad/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.6917173827668475,
       "mode_purity_usable": true,
@@ -477,7 +477,7 @@
       "r14_to_r18_transmission_drift": 0.0013835615699414605,
       "reference_geometry_equivalent": true,
       "resolution": 14,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/c897333e55d186b0b02cf799beec45eb4fb7dce7032658559691198b5a1723fd",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/6add92c1e3861e44e6cf7bdd86f95ff4432c108d96aa457b16a78158910961ad",
       "total_transmission": 0.5492003838838416
     },
     {
@@ -490,7 +490,7 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/81d7839700831cf819237e3bdca21587bd35451f61b68f618f26285ae328f48c/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b5058284bda65ba78ae5d25e42b1a5abadf2bc937b490b3a6a31133157bc906c/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
       "mode_purity": 0.7002091864919301,
       "mode_purity_usable": true,
@@ -499,7 +499,7 @@
       "r14_to_r18_transmission_drift": 0.0013835615699414605,
       "reference_geometry_equivalent": true,
       "resolution": 18,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/81d7839700831cf819237e3bdca21587bd35451f61b68f618f26285ae328f48c",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b5058284bda65ba78ae5d25e42b1a5abadf2bc937b490b3a6a31133157bc906c",
       "total_transmission": 0.5505839454537831
     },
     {
@@ -508,21 +508,21 @@
       "classification": "rejected_screening_evidence",
       "current_minimum_mode_purity_policy": 0.95,
       "family": "bend",
-      "field_decay_ratio": 0.0008255268456246619,
+      "field_decay_ratio": 0.0008255268456241584,
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/98b3b30529a899338293f248c586f97c9bba5853cd7913506003d87a2b37ea8e/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/b5a64df79e200ba8f03b70f72e98c77bfd45c75e58a576a4577d50400e967382/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
-      "mode_purity": 0.946580476321436,
+      "mode_purity": 0.9465804763335732,
       "mode_purity_usable": true,
-      "power_balance_residual": 0.007486532770540466,
+      "power_balance_residual": 0.007486535578913339,
       "qualified": false,
-      "r14_to_r18_transmission_drift": 0.0010085459819666465,
+      "r14_to_r18_transmission_drift": 0.001008545981994069,
       "reference_geometry_equivalent": true,
       "resolution": 10,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/98b3b30529a899338293f248c586f97c9bba5853cd7913506003d87a2b37ea8e",
-      "total_transmission": 0.9904994886752579
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/b5a64df79e200ba8f03b70f72e98c77bfd45c75e58a576a4577d50400e967382",
+      "total_transmission": 0.9904994858944633
     },
     {
       "accepted": false,
@@ -530,21 +530,21 @@
       "classification": "rejected_screening_evidence",
       "current_minimum_mode_purity_policy": 0.95,
       "family": "bend",
-      "field_decay_ratio": 0.0005621080071452825,
+      "field_decay_ratio": 0.000562108007145158,
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/eb564b9d3496f843f2dce5b7e97b4cb08ce3b04628a45698253770cfc2dd3da5/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/41da87fd81f1d88bad734322aabee91a2dcff57fad59d981443f71c256d51084/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
-      "mode_purity": 0.9239895674305194,
+      "mode_purity": 0.9239895674299389,
       "mode_purity_usable": true,
-      "power_balance_residual": 0.005643893076084139,
+      "power_balance_residual": 0.005643893076111734,
       "qualified": false,
-      "r14_to_r18_transmission_drift": 0.0010085459819666465,
+      "r14_to_r18_transmission_drift": 0.001008545981994069,
       "reference_geometry_equivalent": true,
       "resolution": 14,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/eb564b9d3496f843f2dce5b7e97b4cb08ce3b04628a45698253770cfc2dd3da5",
-      "total_transmission": 0.994339606764142
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/41da87fd81f1d88bad734322aabee91a2dcff57fad59d981443f71c256d51084",
+      "total_transmission": 0.9943396067641146
     },
     {
       "accepted": false,
@@ -556,16 +556,16 @@
       "forward_modal_imbalance": null,
       "forward_phase_difference_rad": null,
       "forward_split_ratios": {},
-      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/72ea70d6d0fddac3daa2016f69048b86af43719533d6c0869d53820205959f86/manifest.json",
+      "manifest_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/93f534e1835fa71b57de1e50210026a411d28b78120fb587595ccfb640a97439/manifest.json",
       "minimum_mode_purity_in_artifact": 0.95,
-      "mode_purity": 0.9154611412673571,
+      "mode_purity": 0.9154611412669373,
       "mode_purity_usable": true,
       "power_balance_residual": 0.004629043535782542,
       "qualified": false,
-      "r14_to_r18_transmission_drift": 0.0010085459819666465,
+      "r14_to_r18_transmission_drift": 0.001008545981994069,
       "reference_geometry_equivalent": true,
       "resolution": 18,
-      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/72ea70d6d0fddac3daa2016f69048b86af43719533d6c0869d53820205959f86",
+      "result_path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/93f534e1835fa71b57de1e50210026a411d28b78120fb587595ccfb640a97439",
       "total_transmission": 0.9953481527461087
     },
     {
@@ -1005,7 +1005,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/6bfbae902a79c5b362d975ba829c1dc21bd6d36195cb8985799582325be26d77/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/c7184b911b1dcd57c80133ee92c2447662a03279fec75e167e5285ec47250f35/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1013,7 +1013,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/6bfbae902a79c5b362d975ba829c1dc21bd6d36195cb8985799582325be26d77/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/c7184b911b1dcd57c80133ee92c2447662a03279fec75e167e5285ec47250f35/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1021,7 +1021,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/8b2623af8752f6d8485ca4cb7431341f32747869f6d2612e37e8440f4de02cfb/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/1151193a8d5924d092e5f8e10566b09c6144da171b392e37ad8e2ec417d605ee/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1029,7 +1029,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/8b2623af8752f6d8485ca4cb7431341f32747869f6d2612e37e8440f4de02cfb/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/1151193a8d5924d092e5f8e10566b09c6144da171b392e37ad8e2ec417d605ee/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1037,7 +1037,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/32afd1c504d401f59f2a59cb4c4f2dd1fa23b710a4821145bf672f0604f87741/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/5560b91195038c9e05335a518296d1c7e31d0625508acff9f52ae801f501287c/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1045,7 +1045,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/32afd1c504d401f59f2a59cb4c4f2dd1fa23b710a4821145bf672f0604f87741/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/5560b91195038c9e05335a518296d1c7e31d0625508acff9f52ae801f501287c/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1053,7 +1053,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/277e9c56466e907b81443500e439722b2e64be4accd0975ec27b2fd64af0aaa9/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b79d6c6ed365113fa83b82d9529207f5b59d344fdaa99e52651baa211d1e7656/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1061,7 +1061,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/277e9c56466e907b81443500e439722b2e64be4accd0975ec27b2fd64af0aaa9/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b79d6c6ed365113fa83b82d9529207f5b59d344fdaa99e52651baa211d1e7656/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1069,7 +1069,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/c897333e55d186b0b02cf799beec45eb4fb7dce7032658559691198b5a1723fd/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/6add92c1e3861e44e6cf7bdd86f95ff4432c108d96aa457b16a78158910961ad/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1077,7 +1077,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/c897333e55d186b0b02cf799beec45eb4fb7dce7032658559691198b5a1723fd/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/6add92c1e3861e44e6cf7bdd86f95ff4432c108d96aa457b16a78158910961ad/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1085,7 +1085,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/81d7839700831cf819237e3bdca21587bd35451f61b68f618f26285ae328f48c/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b5058284bda65ba78ae5d25e42b1a5abadf2bc937b490b3a6a31133157bc906c/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1093,7 +1093,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/81d7839700831cf819237e3bdca21587bd35451f61b68f618f26285ae328f48c/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/b5058284bda65ba78ae5d25e42b1a5abadf2bc937b490b3a6a31133157bc906c/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1101,7 +1101,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/98b3b30529a899338293f248c586f97c9bba5853cd7913506003d87a2b37ea8e/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/b5a64df79e200ba8f03b70f72e98c77bfd45c75e58a576a4577d50400e967382/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1109,7 +1109,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/98b3b30529a899338293f248c586f97c9bba5853cd7913506003d87a2b37ea8e/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/b5a64df79e200ba8f03b70f72e98c77bfd45c75e58a576a4577d50400e967382/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 10,
       "scope": "grid_screening"
@@ -1117,7 +1117,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/eb564b9d3496f843f2dce5b7e97b4cb08ce3b04628a45698253770cfc2dd3da5/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/41da87fd81f1d88bad734322aabee91a2dcff57fad59d981443f71c256d51084/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1125,7 +1125,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/eb564b9d3496f843f2dce5b7e97b4cb08ce3b04628a45698253770cfc2dd3da5/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/41da87fd81f1d88bad734322aabee91a2dcff57fad59d981443f71c256d51084/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 14,
       "scope": "grid_screening"
@@ -1133,7 +1133,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/72ea70d6d0fddac3daa2016f69048b86af43719533d6c0869d53820205959f86/field_ez_magnitude.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/93f534e1835fa71b57de1e50210026a411d28b78120fb587595ccfb640a97439/field_ez_magnitude.png",
       "plot_kind": "field_ez_magnitude",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1141,7 +1141,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/72ea70d6d0fddac3daa2016f69048b86af43719533d6c0869d53820205959f86/permittivity.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/93f534e1835fa71b57de1e50210026a411d28b78120fb587595ccfb640a97439/permittivity.png",
       "plot_kind": "permittivity",
       "resolution": 18,
       "scope": "grid_screening"
@@ -1293,7 +1293,7 @@
     {
       "case_id": "wp08-circular-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-circular-bend-screening/convergence/cf9cd5d765e378aa7b8b46f391ba2ad4ee2dea815bdbf43786165dcc22b36388/convergence.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-circular-bend-screening/convergence/cf9cd5d765e378aa7b8b46f391ba2ad4ee2dea815bdbf43786165dcc22b36388/convergence.png",
       "plot_kind": "convergence",
       "resolution": null,
       "scope": "grid_screening"
@@ -1301,7 +1301,7 @@
     {
       "case_id": "wp08-euler-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-euler-bend-screening/convergence/4c3ec0465c82a461eb29f06518672a54797f7a056de2b2b23519f8936f875a2b/convergence.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-euler-bend-screening/convergence/4c3ec0465c82a461eb29f06518672a54797f7a056de2b2b23519f8936f875a2b/convergence.png",
       "plot_kind": "convergence",
       "resolution": null,
       "scope": "grid_screening"
@@ -1309,7 +1309,7 @@
     {
       "case_id": "wp08-smooth-s-bend-screening",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/wp08-smooth-s-bend-screening/convergence/66bb2db6c5570cc08f064b2ad07decd9da43f5366c62d467c13c94a2ae158e7f/convergence.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/wp08-smooth-s-bend-screening/convergence/66bb2db6c5570cc08f064b2ad07decd9da43f5366c62d467c13c94a2ae158e7f/convergence.png",
       "plot_kind": "convergence",
       "resolution": null,
       "scope": "grid_screening"
@@ -1341,7 +1341,7 @@
     {
       "case_id": "bend-family",
       "condition": null,
-      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/geometry-audit.png",
+      "path": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/geometry-audit.png",
       "plot_kind": "geometry_audit",
       "resolution": null,
       "scope": "grid_screening"
@@ -2987,7 +2987,7 @@
     "python": "3.11.15"
   },
   "source_artifacts": {
-    "bend_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v3/run-summary.json",
+    "bend_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/bend-screening-final-full-cell-v4/run-summary.json",
     "comparison_inputs": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3/comparison-inputs-f20218ab90ca1dd469b0.json",
     "comparison_transcript": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3/comparison-audit-f20218ab90ca1dd469b0.txt",
     "historical_task4_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign/campaign-summary-d0088616201375a72b7d.json",

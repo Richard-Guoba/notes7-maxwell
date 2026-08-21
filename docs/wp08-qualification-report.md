@@ -36,6 +36,11 @@ safe forward outputs), and rejects materially negative reflected/output flux.
 Fingerprints and manifests now pin a clean commit and recomputed solver-source
 digest; source-identity-less legacy lineage is never accepted.
 
+The final aligned bend audit uses immutable root
+`bend-screening-final-full-cell-v4`, produced from clean commit
+`d01caf908dc61fe079db1ea9f1db55107242e7c6` with solver-source digest
+`6e4f878857c1589c18b0b901bb4612c448bfd38a3583b1e0348e67c9e6052a55`.
+
 ## Scientific outcome
 
 **Zero cases are qualified.** WP-08 produced useful rejected screening evidence,
@@ -427,7 +432,7 @@ env MPLCONFIGDIR=/tmp/wp08-mpl-final-v3 PYTHONPATH=notes/07_photon_modes_wavegui
 
 It exited `0` with `Elapsed run time = 281.5389 s`. The literal focused and
 configured-artifact command is recorded in the Task 4 final v3 appendix; its
-output was `82 passed in 10.67s`. The report base is `388e6ac`, the immutable
+output was `82 passed in 10.80s`. The report base is `388e6ac`, the immutable
 artifact producer is clean commit `85120c26e61895e65a813f7df419c608980ec094`,
 and the separate report/table commit is the final repository HEAD delivered
 with this report. No prior result root was overwritten and no threshold or

@@ -23,7 +23,7 @@ from experiments.maxwell_device.case import DeviceCase
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RESULT_ROOT = Path(os.environ.get("WP08_RESULT_ROOT", "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification"))
 STRAIGHT_ROOT = RESULT_ROOT / "straight-screening-final-full-cell-v3"
-BEND_ROOT = RESULT_ROOT / "bend-screening-final-full-cell-v3"
+BEND_ROOT = RESULT_ROOT / "bend-screening-final-full-cell-v4"
 MULTIOUTPUT_ROOT = RESULT_ROOT / "multioutput-screening-final-full-cell-v3"
 SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign-final-full-cell-v3"
 HISTORICAL_SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign"
