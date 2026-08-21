@@ -1,0 +1,14 @@
+case_id,plot_type,resolution_or_scope,path
+wp08b-smooth-s-bend,field,10,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/a74d1f20dce2e3aeb61c1960d6360892d84b91651be8757a1213744c56c5c741/field_ez_magnitude.png
+wp08b-smooth-s-bend,field,14,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/a9b9270048d529e769414751103c6344029393d484532398ede6efe99d77d66b/field_ez_magnitude.png
+wp08b-smooth-s-bend,field,18,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/cae46348fcd19a97db9d0d00be6c32770d71a23733ca204e9df33adb7467ac9c/field_ez_magnitude.png
+wp08b-smooth-s-bend,convergence,all,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-smooth-s-bend/f4fa0dcb114eed0e92c8/convergence.png
+wp08b-smooth-s-bend,sensitivity,all,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/sensitivity/wp08b-smooth-s-bend/32e658daddb5be8b8b63/sensitivity-deltas.png
+wp08b-symmetric-y,field,10,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/877a02a5556a233e1ad7207b8b7c179bf6e561f42c2c65443e09af5ca8b7a5d5/field_ez_magnitude.png
+wp08b-symmetric-y,field,14,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/b98fa1e8e4b5576affb496a9e878e16bf5251aecb2b0fa3822209d04051bce4a/field_ez_magnitude.png
+wp08b-symmetric-y,field,18,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/1c321fa761a17295e6f7b4c7fe4acf931daa1c0111441a47f69fafd4de0d86d7/field_ez_magnitude.png
+wp08b-symmetric-y,convergence,all,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-symmetric-y/bfd5502b807e047dcc01/convergence.png
+wp08b-euler-fallback,field,10,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/56aa42c1a7a265ef7a0278806cc744b9a2d07872ed51182cc78751469db72705/field_ez_magnitude.png
+wp08b-euler-fallback,field,14,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/12618f342ffa2754e81c7618f55c53fff3326ccd5acc8a5efec3af06e3448847/field_ez_magnitude.png
+wp08b-euler-fallback,field,18,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/4930f289ba090fd239e53f8061901ffa4ff629ca64d01c3401c639d647c9d42e/field_ez_magnitude.png
+wp08b-euler-fallback,convergence,all,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/screening/wp08b-euler-fallback/36ff5313c6c9ef47e630/convergence.png

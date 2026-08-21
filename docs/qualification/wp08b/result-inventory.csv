@@ -1,0 +1,16 @@
+case_id,stage,condition,resolution,classification,result_path
+wp08b-smooth-s-bend,screen,baseline,10,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/a74d1f20dce2e3aeb61c1960d6360892d84b91651be8757a1213744c56c5c741
+wp08b-smooth-s-bend,screen,baseline,14,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/a9b9270048d529e769414751103c6344029393d484532398ede6efe99d77d66b
+wp08b-smooth-s-bend,screen,baseline,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/cae46348fcd19a97db9d0d00be6c32770d71a23733ca204e9df33adb7467ac9c
+wp08b-smooth-s-bend,sensitivity,pml_low,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/70c33b8de96211ba57ef65456d6d051026f3ebf7eff50d0bc3c803e953d09560
+wp08b-smooth-s-bend,sensitivity,pml_high,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/13556d52b984d96d1e3294d75a50f602ccd9c11de10c47c30764e29e95de8ee8
+wp08b-smooth-s-bend,sensitivity,padding_low,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/833d49f0d96aab41edd84f3c953477e843f2774911abb86677a5f6d51b882448
+wp08b-smooth-s-bend,sensitivity,padding_high,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/e7efc0a7fd36a1f864c657d7d3e762e81c2b91b06a235ccf15d4c44c2b085230
+wp08b-smooth-s-bend,sensitivity,ports_toward_0.25um,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/6a4f291552cca1b58ccc5500e5da5a65fc0b63386eb7cf6a0412bda9b77aacb2
+wp08b-smooth-s-bend,sensitivity,ports_away_0.25um,18,qualified,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-smooth-s-bend/5aad91cbfaf0f71687667c0f21fa8345e451f5ae7142b3050a7679d7cdd4d4a6
+wp08b-symmetric-y,screen,baseline,10,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/877a02a5556a233e1ad7207b8b7c179bf6e561f42c2c65443e09af5ca8b7a5d5
+wp08b-symmetric-y,screen,baseline,14,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/b98fa1e8e4b5576affb496a9e878e16bf5251aecb2b0fa3822209d04051bce4a
+wp08b-symmetric-y,screen,baseline,18,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-symmetric-y/1c321fa761a17295e6f7b4c7fe4acf931daa1c0111441a47f69fafd4de0d86d7
+wp08b-euler-fallback,screen,baseline,10,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/56aa42c1a7a265ef7a0278806cc744b9a2d07872ed51182cc78751469db72705
+wp08b-euler-fallback,screen,baseline,14,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/12618f342ffa2754e81c7618f55c53fff3326ccd5acc8a5efec3af06e3448847
+wp08b-euler-fallback,screen,baseline,18,rejected_screening,/home/guoba/projects/summer-research/maxwell-results/wp08b-requalification/wp08b-euler-fallback/4930f289ba090fd239e53f8061901ffa4ff629ca64d01c3401c639d647c9d42e
