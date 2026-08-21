@@ -69,6 +69,8 @@ def sampled_curvature_audit(case: DeviceCase) -> dict[str, object]:
         math.dist(input_line.end_point, line.start_point),
         math.dist(line.end_point, output_line.start_point),
     )
+    input_tangent_error = math.dist(input_line.end_tangent, line.start_tangent)
+    output_tangent_error = math.dist(line.end_tangent, output_line.start_tangent)
     ports_accepted = {
         port.name: (port.role, port.direction, port.mode_band.first, port.mode_band.last)
         for port in case.ports
@@ -81,6 +83,8 @@ def sampled_curvature_audit(case: DeviceCase) -> dict[str, object]:
         and continuity_error <= case.geometry.geometric_tolerance_um
         and line.start_tangent == (1.0, 0.0)
         and line.end_tangent == (1.0, 0.0)
+        and input_tangent_error <= 1e-12
+        and output_tangent_error <= 1e-12
         and case.boundaries.cell_size_um == (30.0, 8.0)
         and ports_accepted
     )
@@ -94,6 +98,8 @@ def sampled_curvature_audit(case: DeviceCase) -> dict[str, object]:
         "declared_minimum_radius_um": declared,
         "radius_tolerance_um": RADIUS_TOLERANCE_UM,
         "lead_curve_continuity_error_um": continuity_error,
+        "input_tangent_error": input_tangent_error,
+        "output_tangent_error": output_tangent_error,
         "port_roles_directions_modes_accepted": ports_accepted,
         "fixed_cell_accepted": case.boundaries.cell_size_um == (30.0, 8.0),
         "accepted": accepted,
@@ -162,6 +168,7 @@ def connected_y_audit(case: DeviceCase) -> dict[str, object]:
         "upper": ("forward_output", "away_from_device", 1, 1),
         "lower": ("forward_output", "away_from_device", 1, 1),
     }
+    fixed_cell_accepted = case.boundaries.cell_size_um == (44.0, 12.0)
     connected = (
         input_overlap > 0.0
         and boundary_error <= tolerance
@@ -170,6 +177,7 @@ def connected_y_audit(case: DeviceCase) -> dict[str, object]:
         and output_continuity_error <= tolerance
         and output_tangents_accepted
         and ports_accepted
+        and fixed_cell_accepted
     )
     return {
         "case_id": case.case_id,
@@ -186,6 +194,7 @@ def connected_y_audit(case: DeviceCase) -> dict[str, object]:
         "branch_output_lead_continuity_error_um": output_continuity_error,
         "branch_output_tangents_accepted": output_tangents_accepted,
         "port_roles_directions_modes_accepted": ports_accepted,
+        "fixed_cell_accepted": fixed_cell_accepted,
         "geometric_tolerance_um": tolerance,
         "connected": connected,
     }
@@ -207,6 +216,8 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         math.dist(input_line.end_point, line.start_point),
         math.dist(line.end_point, output_line.start_point),
     )
+    input_tangent_error = math.dist(input_line.end_tangent, line.start_tangent)
+    output_tangent_error = math.dist(line.end_tangent, output_line.start_tangent)
     ports_accepted = {
         port.name: (port.role, port.direction, port.mode_band.first, port.mode_band.last)
         for port in case.ports
@@ -231,7 +242,8 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         and aligned
         and cell == (26.5, 21.0)
         and continuity_error <= case.geometry.geometric_tolerance_um
-        and math.dist(line.end_tangent, output_line.start_tangent) <= 1e-12
+        and input_tangent_error <= 1e-12
+        and output_tangent_error <= 1e-12
         and ports_accepted
     )
     return {
@@ -248,7 +260,8 @@ def euler_audit(case: DeviceCase) -> dict[str, object]:
         "cell_grid_products": products,
         "cell_aligned_at_all_resolutions": aligned,
         "lead_curve_continuity_error_um": continuity_error,
-        "terminal_output_tangent_error": math.dist(line.end_tangent, output_line.start_tangent),
+        "input_tangent_error": input_tangent_error,
+        "terminal_output_tangent_error": output_tangent_error,
         "port_roles_directions_modes_accepted": ports_accepted,
         "accepted": accepted,
     }
