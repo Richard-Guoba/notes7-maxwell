@@ -174,3 +174,74 @@ def test_any_fixed_grid_failure_prevents_sensitivity(path, value) -> None:
     assert calls == []
     assert convergence["eligible_for_sensitivity"] is False
     assert sensitivity["classification"] == "not_run_parent_rejected"
+
+
+def test_diagnostic_variants_are_ordered_one_factor_changes() -> None:
+    case = campaign.load_candidate()
+    variants = campaign.diagnostic_variants(case)
+
+    assert [(condition, factor) for condition, factor, _ in variants] == [
+        ("baseline", "baseline"),
+        ("monitors_toward_split_0.5um", "monitor_distance"),
+        ("monitors_away_from_split_0.5um", "monitor_distance"),
+        ("output_leads_longer_2um", "output_lead_length"),
+        ("pml_distance_farther_1um", "pml_distance"),
+        ("padding_high", "padding"),
+    ]
+    for condition, factor, variant in variants:
+        validation = campaign.validate_diagnostic_variant(case, variant, factor)
+        assert validation["accepted"] is True
+        assert validation["condition_factor"] == factor
+        assert variant.acceptance == case.acceptance
+        assert variant.source == case.source
+        assert variant.materials == case.materials
+        assert variant.geometry.paths[1] == case.geometry.paths[1]
+        assert variant.geometry.paths[2] == case.geometry.paths[2]
+
+
+def test_diagnostic_variant_rejects_an_unapproved_gate_change() -> None:
+    case = campaign.load_candidate()
+    changed = case.model_copy(
+        update={
+            "acceptance": case.acceptance.model_copy(update={"power_tolerance": 0.03})
+        }
+    )
+
+    with pytest.raises(ValueError, match="diagnostic changes disallowed fields"):
+        campaign.validate_diagnostic_variant(case, changed, "pml_distance")
+
+
+def test_run_diagnostics_builds_metric_preflight_from_baseline() -> None:
+    case = campaign.load_candidate()
+    calls = []
+
+    def runner(condition, variant):
+        calls.append((condition, variant.solver.resolution))
+        return _record(variant)
+
+    summary = campaign.run_diagnostics(case, SOURCE_IDENTITY, runner)
+
+    assert calls == [
+        ("baseline", 10),
+        ("monitors_toward_split_0.5um", 10),
+        ("monitors_away_from_split_0.5um", 10),
+        ("output_leads_longer_2um", 10),
+        ("pml_distance_farther_1um", 10),
+        ("padding_high", 10),
+    ]
+    assert summary["preflight"]["accepted"] is True
+    assert summary["records"][0]["condition"] == "baseline"
+    assert summary["records"][0]["lineage"]["condition_factor"] == "baseline"
+    assert all(item["result"]["resolution"] == 10 for item in summary["records"])
+
+
+def test_main_routes_diagnose_to_requested_output(monkeypatch, tmp_path) -> None:
+    calls = []
+    monkeypatch.setattr(
+        campaign,
+        "_run_diagnostics_stage",
+        lambda output: calls.append(output) or 0,
+    )
+
+    assert campaign.main(["diagnose", "--output", str(tmp_path)]) == 0
+    assert calls == [tmp_path.resolve()]
