@@ -1,5 +1,42 @@
 # WP-08 Task 4 — sensitivity and independent-equivalence report
 
+## Final v3 outcome — supersedes every earlier verdict and classification table
+
+**Zero cases are qualified.** The authoritative immutable campaign is
+`/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3`,
+execution `f20218ab90ca1dd469b0`, produced from clean commit
+`85120c26e61895e65a813f7df419c608980ec094` with solver-source digest
+`5a727a01ee91b8cbec741ebc1f01a6d2bb521e4803256d0a2e04137c6418084c`.
+Its campaign manifest SHA-256 is
+`afc1f1877410ea168ab850b37de51e10a2b82ebb98971057ad10128f5452d4dd`.
+It contains exactly 40 numerical records: eight straight records are
+`accepted_screening_not_qualified`, 32 other records are rejected, and none
+failed. Screening acceptance is not qualification, and the straight family is
+still a sensitivity-unstable rejection.
+
+| case | base | PML- | PML+ | pad- | pad+ | decay 1e-4 | ports toward | ports away | final conclusion |
+|---|---|---|---|---|---|---|---|---|---|
+| straight | A | A | A | A | A | A | A | A | sensitivity-unstable rejection |
+| circular bend | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| conventional-v2 coupler | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| symmetric Y | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| 1x2 MMI | R | R | R | R | R | R | R | R | convergence-failing rejection |
+
+The companion authoritative roots are
+`straight-screening-final-full-cell-v3`, `bend-screening-final-full-cell-v3`,
+and `multioutput-screening-final-full-cell-v3` (multioutput execution
+`2da5425339ea3624b7c0`). The device/reference lead-equivalence claim in earlier
+rounds was false: path leads stopped at the inner PML while the reference
+crossed the full cell. V3 extends every typed lead beyond the outer cell and
+plots the actual added blocks. Explicit active-input, unexcited-input-return,
+and forward-output roles replace orientation inference; materially negative
+outward flux fails acceptance. Every source-identity-less legacy bundle is
+missing or unverified exact lineage and cannot pass the drift gate.
+
+Everything below this notice is retained as historical audit narrative. Its
+earlier verdicts, “current/final” tables, fix4 root, counts, numerical values,
+and lead-equivalence statements are explicitly superseded by this v3 outcome.
+
 ## Verdict
 
 No candidate is qualified.  The permanent campaign root is
@@ -273,3 +310,48 @@ destinations, producer/dedup identity, partial semantics, full plot metrics,
 strict lineage accept/reject, campaign-manifest coverage, and executable
 comparison transcripts/hashes.  No gate or classification threshold changed,
 and no candidate is qualified.
+
+## Final v3 command and verification appendix
+
+This appendix, together with the front-loaded v3 outcome, explicitly
+supersedes every earlier failure/current table and fix-round appendix.
+
+Literal authoritative campaign command:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08-mpl-final-v3 PYTHONPATH=notes/07_photon_modes_waveguides_and_loss .environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3
+```
+
+Literal terminal output: `Elapsed run time = 281.5389 s`; exit code `0`.
+The complete execution ID is `f20218ab90ca1dd469b0`; the comparison JSON,
+transcript, summary, and campaign manifest all carry that ID. The companion
+multioutput execution ID is `2da5425339ea3624b7c0`. The straight root has no
+separate aggregation ID; every result pins producer commit `85120c2` and the
+same solver-source digest.
+
+Literal focused plus configured-artifact verification command:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08-mpl-tests WP08_RUN_ARTIFACT_AUDIT=1 WP08_RESULT_ROOT=/home/guoba/projects/summer-research/maxwell-results/wp08-qualification PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python -m pytest -q -p no:cacheprovider tests/maxwell_device/test_wp06_meep_geometry_adapter.py tests/maxwell_device/test_wp08_power_accounting.py tests/maxwell_device/test_artifacts.py tests/maxwell_device/test_wp06_artifacts.py tests/maxwell_device/test_wp08_bend_screening_campaign.py tests/maxwell_device/test_wp08_multioutput_screening.py tests/maxwell_device/test_wp08_sensitivity_campaign.py tests/maxwell_device/test_wp08_qualification_report.py
+```
+
+Literal output:
+
+```text
+........................................................................ [ 87%]
+..........                                                               [100%]
+82 passed in 10.67s
+```
+
+Assembler command and output:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08-mpl-report WP08_RESULT_ROOT=/home/guoba/projects/summer-research/maxwell-results/wp08-qualification PYTHONPATH=notes/07_photon_modes_waveguides_and_loss .environments/maxwell-device/bin/python scripts/assemble_wp08_qualification_report.py --output docs/qualification/wp08
+```
+
+```text
+qualified=0 grid_rejected=18 sensitivity_rejected=32 sensitivity_failed=0 plots=100
+```
+
+No unrestricted pytest was run. All earlier result roots, including the
+unsuccessful first v2 sensitivity attempt, remain untouched.

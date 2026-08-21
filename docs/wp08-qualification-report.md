@@ -1,5 +1,41 @@
 # WP-08 definitive qualification report
 
+## Superseding final v3 outcome
+
+**Zero cases are qualified.** This section supersedes every later historical
+“current/final” table and the fix4 outcome retained below for auditability.
+The overall work base is `388e6ac`; authoritative numerical artifacts were
+produced from clean commit `85120c26e61895e65a813f7df419c608980ec094`
+(producer schema 2, solver-source digest
+`5a727a01ee91b8cbec741ebc1f01a6d2bb521e4803256d0a2e04137c6418084c`).
+The final report/table commit is intentionally separate from that producer
+commit and is identified by the repository HEAD accompanying this report.
+
+The authoritative sensitivity root is
+`/home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3`,
+execution `f20218ab90ca1dd469b0`; its pinned campaign-manifest SHA-256 is
+`afc1f1877410ea168ab850b37de51e10a2b82ebb98971057ad10128f5452d4dd`.
+It contains 40 records: eight straight screening acceptances that remain
+unqualified, 32 rejections, and zero failures. The R10/R14/R18 grid contains
+three accepted-but-unqualified straight records and 18 rejected records, plus
+four separate geometry/comparison rejections.
+
+| case | base | PML- | PML+ | pad- | pad+ | decay 1e-4 | ports toward | ports away | final conclusion |
+|---|---|---|---|---|---|---|---|---|---|
+| straight | A | A | A | A | A | A | A | A | sensitivity-unstable rejection |
+| circular bend | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| conventional-v2 coupler | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| symmetric Y | R | R | R | R | R | R | R | R | convergence-failing rejection |
+| 1x2 MMI | R | R | R | R | R | R | R | R | convergence-failing rejection |
+
+The previous lead-equivalence claim was false and is superseded: device lead
+blocks stopped at the inner PML while the reference crossed the full cell.
+The v3 backend extends typed leads beyond the outer cell, includes those blocks
+in geometry audit plots, uses explicit physical port roles (including U-turn
+safe forward outputs), and rejects materially negative reflected/output flux.
+Fingerprints and manifests now pin a clean commit and recomputed solver-source
+digest; source-identity-less legacy lineage is never accepted.
+
 ## Scientific outcome
 
 **Zero cases are qualified.** WP-08 produced useful rejected screening evidence,
@@ -380,3 +416,19 @@ PYTHONDONTWRITEBYTECODE=1 .environments/maxwell-device/bin/python \
 Focused validation is restricted to `tests/maxwell_device/test_wp08_*.py` and
 the exact result is recorded in the Task 5 implementer report. No unrestricted
 repository-wide pytest was run.
+
+## Final v3 reproducibility appendix
+
+Authoritative command/root:
+
+```bash
+env MPLCONFIGDIR=/tmp/wp08-mpl-final-v3 PYTHONPATH=notes/07_photon_modes_waveguides_and_loss .environments/maxwell-device/bin/python scripts/run_wp08_sensitivity_campaign.py --output /home/guoba/projects/summer-research/maxwell-results/wp08-qualification/sensitivity-campaign-final-full-cell-v3
+```
+
+It exited `0` with `Elapsed run time = 281.5389 s`. The literal focused and
+configured-artifact command is recorded in the Task 4 final v3 appendix; its
+output was `82 passed in 10.67s`. The report base is `388e6ac`, the immutable
+artifact producer is clean commit `85120c26e61895e65a813f7df419c608980ec094`,
+and the separate report/table commit is the final repository HEAD delivered
+with this report. No prior result root was overwritten and no threshold or
+qualification rule changed.

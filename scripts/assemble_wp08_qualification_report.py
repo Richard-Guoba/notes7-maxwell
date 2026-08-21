@@ -22,16 +22,17 @@ from experiments.maxwell_device.case import DeviceCase
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RESULT_ROOT = Path(os.environ.get("WP08_RESULT_ROOT", "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification"))
-STRAIGHT_ROOT = RESULT_ROOT / "straight-screening-final-modal-accounting"
-BEND_ROOT = RESULT_ROOT / "bend-screening-final-captured-logs"
-MULTIOUTPUT_ROOT = RESULT_ROOT / "multioutput-screening-fix2"
-SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign-fix4"
+STRAIGHT_ROOT = RESULT_ROOT / "straight-screening-final-full-cell-v3"
+BEND_ROOT = RESULT_ROOT / "bend-screening-final-full-cell-v3"
+MULTIOUTPUT_ROOT = RESULT_ROOT / "multioutput-screening-final-full-cell-v3"
+SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign-final-full-cell-v3"
 HISTORICAL_SENSITIVITY_ROOT = RESULT_ROOT / "sensitivity-campaign"
 PRELIMINARY_FAILURE_ROOT = RESULT_ROOT / "wp07-preliminary-mpi-ucx-failures"
 PRELIMINARY_FAILURE_MANIFEST = PRELIMINARY_FAILURE_ROOT / "manifest.json"
-SENSITIVITY_EXECUTION_ID = "b480b110cfc76712f142"
+SENSITIVITY_EXECUTION_ID = "f20218ab90ca1dd469b0"
+SENSITIVITY_MANIFEST_SHA256 = "afc1f1877410ea168ab850b37de51e10a2b82ebb98971057ad10128f5452d4dd"
 HISTORICAL_TASK4_EXECUTION_ID = "d0088616201375a72b7d"
-MULTIOUTPUT_ASSEMBLY_ID = "46662b4bc68996b8dc9e"
+MULTIOUTPUT_ASSEMBLY_ID = "2da5425339ea3624b7c0"
 DEFAULT_OUTPUT = PROJECT_ROOT / "docs/qualification/wp08"
 
 GRID_FIELDS = (
@@ -408,7 +409,8 @@ def _evidence_inventory(
             {"status": "superseded", "failure_class": "backend-regression", "path": str(RESULT_ROOT / "straight-normalization-corrected"), "description": "first monitor-flux correction preceded path-termination equivalence repair", "permanent": True},
             {"status": "diagnostic", "failure_class": "backend-regression", "path": str(RESULT_ROOT / "straight-normalization-flux-diagnosis"), "description": "raw monitor/modal mismatch diagnosis", "permanent": True},
             {"status": "superseded", "failure_class": "backend-regression", "path": str(RESULT_ROOT / "straight-screening-port-leads"), "description": "lead-equivalence attempt; exact legacy lineage is absent", "permanent": True},
-            {"status": "current", "failure_class": "numerical-gate", "path": str(STRAIGHT_ROOT), "description": "final straight R10/R14/R18 rejected screening", "permanent": True},
+            {"status": "superseded", "failure_class": "backend-regression", "path": str(RESULT_ROOT / "straight-screening-final-modal-accounting"), "description": "inner-PML lead termination was not equivalent to full-cell reference", "permanent": True},
+            {"status": "current", "failure_class": "screening-only", "path": str(STRAIGHT_ROOT), "description": "full-cell-lead straight R10/R14/R18 accepted screening; not qualified", "permanent": True},
             {"status": "superseded", "failure_class": "provenance", "path": str(RESULT_ROOT / "bend-screening"), "description": "pre-captured-log bend root", "permanent": True},
             {"status": "current", "failure_class": "geometry-and-numerical-gate", "path": str(BEND_ROOT), "description": "retained bends plus original sine geometry rejection", "permanent": True},
             {"status": "superseded", "failure_class": "geometry-and-backend-regression", "path": str(RESULT_ROOT / "multioutput-screening"), "description": "three-port coupler and largest-arm purity accounting", "permanent": True},
@@ -418,7 +420,9 @@ def _evidence_inventory(
             {"status": "superseded", "failure_class": "provenance", "path": str(RESULT_ROOT / "sensitivity-campaign-fix1"), "description": "corrected orthogonal outputs; incomplete strict lineage/plot provenance", "permanent": True},
             {"status": "superseded", "failure_class": "provenance", "path": str(RESULT_ROOT / "sensitivity-campaign-fix2"), "description": "intermediate strict-lineage assembly", "permanent": True},
             {"status": "superseded", "failure_class": "provenance", "path": str(RESULT_ROOT / "sensitivity-campaign-fix3"), "description": "intermediate immutable assembly before final strict review", "permanent": True},
-            {"status": "current", "failure_class": "numerical-gate", "path": str(SENSITIVITY_ROOT), "description": "authoritative fix4 execution b480b110cfc76712f142", "permanent": True},
+            {"status": "superseded", "failure_class": "backend-regression", "path": str(RESULT_ROOT / "sensitivity-campaign-fix4"), "description": "40 rejected records produced with inner-PML device leads; lead-equivalence claim false", "permanent": True},
+            {"status": "superseded", "failure_class": "producer-bug", "path": str(RESULT_ROOT / "sensitivity-campaign-final-full-cell-source-v2"), "description": "preserved incomplete attempt that exposed cross-condition reuse scan bug", "permanent": True},
+            {"status": "current", "failure_class": "screening-and-numerical-gate", "path": str(SENSITIVITY_ROOT), "description": "authoritative v3 execution f20218ab90ca1dd469b0: 8 accepted screening not qualified, 32 rejected", "permanent": True},
         ]
     )
     rows.append(
@@ -477,7 +481,7 @@ def _sensitivity_row(case_id: str, record: dict[str, Any]) -> dict[str, Any]:
     if not _forward_metrics_equal(serialized, (splits, imbalance, phase)):
         raise ValueError(f"sensitivity forward metrics mismatch: {case_id}:{record['condition']}")
     classification = str(record["classification"])
-    expected_classification = "rejected" if not metrics.get("accepted", False) else "accepted"
+    expected_classification = "rejected" if not metrics.get("accepted", False) else "accepted_screening_not_qualified"
     if classification != expected_classification:
         raise ValueError(f"sensitivity classification mismatch: {case_id}:{record['condition']}")
     return {
@@ -525,6 +529,8 @@ def assemble() -> dict[str, Any]:
         SENSITIVITY_ROOT,
         Path(str(sensitivity["campaign_manifest_path"])),
     )
+    if _sha256(Path(str(sensitivity["campaign_manifest_path"]))) != SENSITIVITY_MANIFEST_SHA256:
+        raise ValueError("authoritative sensitivity campaign manifest digest mismatch")
     if campaign_manifest.get("execution_id") != SENSITIVITY_EXECUTION_ID:
         raise ValueError("authoritative sensitivity campaign manifest execution mismatch")
 
@@ -532,7 +538,8 @@ def assemble() -> dict[str, Any]:
     straight_records = sorted(straight["records"], key=lambda item: item["resolution"])
     straight_drift = abs(straight_records[-1]["metrics"]["total_transmission"] - straight_records[-2]["metrics"]["total_transmission"])
     for record in straight_records:
-        grid_rows.append(_grid_row("straight", "wp08-straight-screening", "rejected_screening_evidence", record, drift=straight_drift))
+        classification = "accepted_screening_not_qualified" if record["metrics"].get("accepted") else "rejected_screening_evidence"
+        grid_rows.append(_grid_row("straight", "wp08-straight-screening", classification, record, drift=straight_drift))
 
     sine_row: dict[str, Any] | None = None
     bend_candidates = {item["case_id"]: item for item in bend["candidates"]}
@@ -561,8 +568,8 @@ def assemble() -> dict[str, Any]:
         if len(records) != 8:
             raise ValueError(f"{candidate['case_id']} does not have eight sensitivity records")
         for record in records:
-            if record["classification"] != "rejected":
-                raise ValueError(f"authoritative record is not rejected: {candidate['case_id']}:{record['condition']}")
+            if record["classification"] not in {"rejected", "accepted_screening_not_qualified"}:
+                raise ValueError(f"authoritative record has unsupported classification: {candidate['case_id']}:{record['condition']}")
             sensitivity_records.append(_sensitivity_row(candidate["case_id"], record))
         baseline = next(record for record in records if record["condition"] == "baseline")
         lineage = candidate["prior_convergence_lineage"]

@@ -172,6 +172,7 @@ def test_classification_uses_configured_stricter_1e_minus_4_decay_threshold() ->
         ("size", "manifest_size"),
         ("hash", "manifest_hash"),
         ("result_identity", "result_identity"),
+        ("missing_source_identity", "source_identity"),
         ("result_producer", "producer_provenance"),
         ("manifest_producer", "producer_provenance"),
         ("metadata_producer", "producer_provenance"),
@@ -185,7 +186,6 @@ def test_strict_bundle_validator_rejects_each_corruption_dimension(
 ) -> None:
     case = _baseline_case()
     root = _write_valid_bundle(tmp_path, case)
-    monkeypatch.setattr(campaign, "producer_identity", lambda **_: SOURCE)
     if mutation == "input":
         _write_json(root / "input.json", {"case_id": "different"})
     elif mutation == "fingerprint":
@@ -207,6 +207,11 @@ def test_strict_bundle_validator_rejects_each_corruption_dimension(
     elif mutation == "result_identity":
         result = json.loads((root / "result.json").read_text(encoding="utf-8"))
         result["case_id"] = "different"
+        _write_json(root / "result.json", result)
+        _refresh_manifest_entry(root, "result.json")
+    elif mutation == "missing_source_identity":
+        result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+        result.pop("source_identity")
         _write_json(root / "result.json", result)
         _refresh_manifest_entry(root, "result.json")
     elif mutation == "result_producer":

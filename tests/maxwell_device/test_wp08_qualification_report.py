@@ -88,27 +88,26 @@ def test_assembly_matches_authoritative_machine_evidence() -> None:
 
     assert evidence["outcome"] == {
         "qualified_cases": 0,
-        "accepted_screening_records": 0,
-        "rejected_screening_records": 21,
+        "accepted_screening_records": 3,
+        "rejected_screening_records": 18,
         "rejected_geometry_or_comparison_cases": 4,
         "authoritative_sensitivity_records": 40,
-        "authoritative_sensitivity_rejected": 40,
+        "authoritative_sensitivity_rejected": 32,
         "authoritative_sensitivity_failed": 0,
         "historical_task4_rejected": 32,
         "historical_task4_failed": 8,
     }
     assert len(evidence["grid_screening"]) == 22
     assert len(evidence["sensitivity_records"]) == 40
-    assert {row["classification"] for row in evidence["sensitivity_records"]} == {"rejected"}
+    assert {row["classification"] for row in evidence["sensitivity_records"]} == {"rejected", "accepted_screening_not_qualified"}
 
     conclusions = {row["case_id"]: row for row in evidence["sensitivity_conclusions"]}
     coupler = conclusions["wp08-directional-coupler-conventional-v2-candidate"]
     assert coupler["classification"] == "convergence-failing rejection"
-    assert coupler["r14_to_r18_transmission_drift"] == 0.02751784928279155
-    assert coupler["lineage_status"] == "validated_exact_lineage"
+    assert coupler["r14_to_r18_transmission_drift"] is None
+    assert coupler["lineage_status"] == "missing_exact_lineage"
     assert conclusions["wp08-straight-screening"]["lineage_status"] == "missing_exact_lineage"
-    assert conclusions["wp08-circular-bend-screening"]["lineage_status"] == "unverified_exact_lineage"
-    assert conclusions["wp08-straight-screening"]["maximum_deltas"]["total_transmission"] == 0.03008551739186527
+    assert conclusions["wp08-circular-bend-screening"]["lineage_status"] == "missing_exact_lineage"
 
     comparisons = evidence["independent_comparisons"]
     assert len(comparisons) == 6

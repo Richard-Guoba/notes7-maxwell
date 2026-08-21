@@ -165,11 +165,14 @@ def _write_geometry_plot(output: Path, plotted: dict[str, list[tuple[str, Any]]]
 
     figure, axes = plt.subplots(1, len(plotted), figsize=(5.2 * len(plotted), 4.5), squeeze=False)
     for axis, (case_id, lines) in zip(axes[0], plotted.items()):
-        for name, line in lines:
-            axis.plot(*zip(*line.points), marker=".", markersize=2, label=name)
         case_path = next(path for path in (*ORIGINAL_CASES, *RETAINED_CASES) if path.stem == case_id)
         case = load_case(case_path)
-        for lead in path_port_lead_records(case, build_path_layout(case)):
+        layout = build_path_layout(case)
+        shift_x, shift_y = layout.coordinate_shift
+        for name, line in lines:
+            shifted = [(x + shift_x, y + shift_y) for x, y in line.points]
+            axis.plot(*zip(*shifted), marker=".", markersize=2, label=name)
+        for lead in path_port_lead_records(case, layout):
             center, size = lead["center"], lead["size"]
             axis.add_patch(Rectangle((center[0]-size[0]/2, center[1]-size[1]/2), size[0], size[1], alpha=.18, color="tab:green"))
         axis.set(title=case_id, xlabel="x (um)", ylabel="y (um)", aspect="equal")

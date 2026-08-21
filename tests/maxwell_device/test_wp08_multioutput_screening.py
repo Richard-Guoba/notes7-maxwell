@@ -61,6 +61,8 @@ def test_geometry_audit_contains_full_polygons_ports_and_pml_plot_data() -> None
     assert {item["name"] for item in audit["plot_polygons"]} >= {"mmi_body", "input_taper", "upper_taper", "lower_taper"}
     assert all(port["monitor_span_um"] == 2.0 for port in audit["ports"])
     assert audit["field_size_um"][0] < audit["cell_size_um"][0]
+    assert {lead["port_name"] for lead in audit["added_port_leads"]} == {port.name for port in case.ports}
+    assert all(abs(float(lead["outer_edge"])) > 0.5 * audit["cell_size_um"][0 if lead["axis"] == "x" else 1] for lead in audit["added_port_leads"])
 
 
 def test_existing_result_rejects_unmanifested_or_wrong_input_evidence(tmp_path: Path) -> None:
