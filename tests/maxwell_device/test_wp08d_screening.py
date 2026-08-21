@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+
+from experiments.maxwell_device import artifacts
+from scripts import run_wp08d_directional_coupler as campaign
+
+
+def _source_identity() -> dict[str, object]:
+    files = {
+        "solver.py": "a" * 64,
+        "scripts/run_wp08d_directional_coupler.py": "c" * 64,
+    }
+    return {
+        "producer_schema_version": 2,
+        "git_commit": "b" * 40,
+        "git_clean": True,
+        "solver_source_files": files,
+        "solver_source_digest": artifacts._fingerprint(files),
+    }
+
+
+def _record(
+    *,
+    gap: float = 0.4,
+    length: float = 5.0,
+    transition: float = 12.0,
+    bar: float = 0.49,
+    cross: float = 0.50,
+    residual: float = 0.01,
+) -> dict[str, object]:
+    reflected = 0.0
+    passive = 1.0 - residual - bar - cross
+    return {
+        "factors": {
+            "gap_um": gap,
+            "coupling_length_um": length,
+            "transition_length_um": transition,
+        },
+        "resolution": 10,
+        "fingerprint": f"r10-{gap}-{length}-{transition}",
+        "source_identity": _source_identity(),
+        "geometry_audit": {"accepted": True},
+        "metrics": {
+            "accepted": True,
+            "incident_flux_power": 1.0,
+            "physical_port_fluxes": {
+                "active_left": reflected,
+                "passive_left": passive,
+                "bar_right": bar,
+                "cross_right": cross,
+            },
+            "power_balance_residual": residual,
+            "total_transmission": bar + cross,
+            "power_overshoot": 0.0,
+            "total_outgoing_power": 1.0 - residual,
+            "field_decay_accepted": True,
+            "reference_equivalence_audit": {"accepted": True},
+            "output_mode_purities": {"bar_right": 0.97, "cross_right": 0.98},
+            "output_mode_purity_usable": {"bar_right": True, "cross_right": True},
+            "output_modal_ledgers": {
+                "bar_right": {"search_complete": True, "coverage_consistent": True},
+                "cross_right": {"search_complete": True, "coverage_consistent": True},
+            },
+            "aggregate_modal_ledger": {
+                "purity": 0.975,
+                "purity_usable": True,
+                "search_complete": True,
+                "coverage_consistent": True,
+            },
+            "left_port_modal_diagnostics": {
+                "active_left": {"search_complete": False},
+                "passive_left": {"search_complete": False},
+            },
+        },
+    }
+
+
+def test_round1_is_exact_bounded_cartesian_grid() -> None:
+    """A changed grid must not silently add, omit, or reorder R10 solves."""
+    parent = campaign.load_parent()
+    candidates = campaign.round1_candidates(parent)
+
+    assert [factors for _, factors, _ in candidates] == [
+        {"gap_um": gap, "coupling_length_um": length, "transition_length_um": 12.0}
+        for gap in (0.2, 0.4, 0.6)
+        for length in (2.0, 4.0, 6.0, 8.0, 10.0)
+    ]
+    assert all(case.solver.resolution == 10 for _, _, case in candidates)
+    assert len({json.dumps(case.canonical_record(), sort_keys=True) for _, _, case in candidates}) == 15
+    for _, factors, case in candidates:
+        parent_record = parent.canonical_record()
+        candidate_record = case.canonical_record()
+        assert candidate_record["materials"] == parent_record["materials"]
+        assert candidate_record["source"] == parent_record["source"]
+        assert candidate_record["boundaries"] == parent_record["boundaries"]
+        assert campaign.coupler_geometry_audit(case)["factor_record"] == factors
+
+
+def test_crossing_basin_uses_valid_signed_brackets_and_documented_order() -> None:
+    """A worse bracket must not win a deterministic crossing-basin tie break."""
+    records = (
+        _record(gap=0.4, length=4.0, bar=0.500, cross=0.490),
+        _record(gap=0.4, length=6.0, bar=0.490, cross=0.500),
+        _record(gap=0.2, length=4.0, bar=0.505, cross=0.495, residual=0.0),
+        _record(gap=0.2, length=6.0, bar=0.495, cross=0.505, residual=0.0),
+    )
+
+    basin = campaign.select_crossing_basin(records)
+
+    assert basin is not None
+    assert basin["factors"] == {"gap_um": 0.2, "coupling_length_um": 4.0}
+    assert basin["left_factors"]["coupling_length_um"] == 4.0
+    assert basin["right_factors"]["coupling_length_um"] == 6.0
+    assert basin["interpolated_crossing_length_um"] == pytest.approx(5.0)
+    assert campaign.select_crossing_basin((_record(bar=0.49, cross=0.50),)) is None
+
+
+def test_round2_is_one_combined_design_and_removes_broad_duplicates() -> None:
+    """Refinement must stay local instead of growing into a third search grid."""
+    basin = {
+        "factors": {"gap_um": 0.4, "coupling_length_um": 4.0},
+        "interpolated_crossing_length_um": 5.2,
+    }
+    broad = campaign.round1_candidates(campaign.load_parent())
+    completed = {
+        (factor["gap_um"], factor["coupling_length_um"], factor["transition_length_um"])
+        for _, factor, _ in broad
+    }
+    candidates = campaign.round2_candidates(
+        campaign.load_parent(), basin, completed_factor_keys=completed,
+    )
+
+    factors = [factor for _, factor, _ in candidates]
+    assert len(factors) <= 19
+    assert [factor for factor in factors if factor["transition_length_um"] == 12.0] == [
+        {"gap_um": gap, "coupling_length_um": length, "transition_length_um": 12.0}
+        for gap in (0.3, 0.4, 0.5)
+        for length in (4.5, 5.0, 5.5)
+    ]
+    assert [factor for factor in factors if factor["transition_length_um"] == 14.0] == [
+        {"gap_um": 0.4, "coupling_length_um": 5.0, "transition_length_um": 14.0},
+        {"gap_um": 0.3, "coupling_length_um": 5.0, "transition_length_um": 14.0},
+        {"gap_um": 0.5, "coupling_length_um": 5.0, "transition_length_um": 14.0},
+        {"gap_um": 0.4, "coupling_length_um": 4.5, "transition_length_um": 14.0},
+        {"gap_um": 0.4, "coupling_length_um": 5.5, "transition_length_um": 14.0},
+    ]
+    assert [factor for factor in factors if factor["transition_length_um"] == 16.0] == [
+        {"gap_um": 0.4, "coupling_length_um": 5.0, "transition_length_um": 16.0},
+        {"gap_um": 0.3, "coupling_length_um": 5.0, "transition_length_um": 16.0},
+        {"gap_um": 0.5, "coupling_length_um": 5.0, "transition_length_um": 16.0},
+        {"gap_um": 0.4, "coupling_length_um": 4.5, "transition_length_um": 16.0},
+        {"gap_um": 0.4, "coupling_length_um": 5.5, "transition_length_um": 16.0},
+    ]
+    assert not {tuple(factor.values()) for factor in factors} & {
+        (f["gap_um"], f["coupling_length_um"], f["transition_length_um"])
+        for _, f, _ in broad
+    }
+
+
+def test_round2_cap_counts_infrastructure_retry_and_never_retries_physical_failure() -> None:
+    """Retry accounting must stop before a 26th invocation and preserve physical failures."""
+    parent = campaign.load_parent()
+    candidates = campaign.round2_candidates(parent, {"factors": {"gap_um": 0.4}, "interpolated_crossing_length_um": 5.2})
+    calls: list[str] = []
+
+    def runner(condition, case):
+        calls.append(condition)
+        if len(calls) == 1:
+            return {"failure_class": "infrastructure"}
+        if len(calls) == 3:
+            return {"failure_class": "physical"}
+        return _record(
+            gap=campaign.coupler_geometry_audit(case)["factor_record"]["gap_um"],
+            length=campaign.coupler_geometry_audit(case)["factor_record"]["coupling_length_um"],
+            transition=campaign.coupler_geometry_audit(case)["factor_record"]["transition_length_um"],
+        )
+
+    result = campaign.run_round("round2", candidates, runner, invocation_cap=25)
+
+    assert result["solver_invocation_count"] <= 25
+    assert len(calls) == result["solver_invocation_count"]
+    assert result["invocation_ledger"][0]["failure_class"] == "infrastructure"
+    assert sum(entry["condition"] == candidates[1][0] for entry in result["invocation_ledger"]) == 1
+
+
+def test_screening_stops_after_round1_without_a_valid_broad_bracket() -> None:
+    """A broad screen without a sign change must never start a replacement round."""
+    def runner(condition, case):
+        factors = campaign.coupler_geometry_audit(case)["factor_record"]
+        return _record(
+            gap=factors["gap_um"],
+            length=factors["coupling_length_um"],
+            transition=factors["transition_length_um"],
+            bar=0.50,
+            cross=0.49,
+        )
+
+    summary = campaign.run_screening(campaign.load_parent(), runner)
+
+    assert summary["classification"] == "not_run_no_valid_broad_bracket"
+    assert summary["round2"]["classification"] == "not_run_no_valid_broad_bracket"
+    assert summary["solver_invocation_count"] == 15
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        ("power_balance_residual", 0.0200001),
+        ("right_purity", 0.949999),
+        ("aggregate_purity", 0.949999),
+        ("imbalance", 0.0200001),
+        ("overshoot", 0.000001),
+        ("missing_port", None),
+        ("incomplete_right_search", None),
+        ("inconsistent_right_coverage", None),
+        ("dirty_lineage", None),
+        ("nonfinite", float("nan")),
+    ],
+)
+def test_audit_excludes_every_invalid_right_or_physical_gate(mutation) -> None:
+    """Each literal fixed gate must exclude a near miss on its raw value."""
+    record = _record(bar=0.51, cross=0.49)
+    kind, value = mutation
+    metrics = record["metrics"]
+    if kind == "power_balance_residual":
+        metrics["power_balance_residual"] = value
+    elif kind == "right_purity":
+        metrics["output_mode_purities"]["bar_right"] = value
+    elif kind == "aggregate_purity":
+        metrics["aggregate_modal_ledger"]["purity"] = value
+    elif kind == "imbalance":
+        metrics["physical_port_fluxes"]["bar_right"] = 0.51000005
+        metrics["physical_port_fluxes"]["cross_right"] = 0.48999995
+    elif kind == "overshoot":
+        metrics["total_transmission"] = 1.000001
+    elif kind == "missing_port":
+        metrics["physical_port_fluxes"].pop("passive_left")
+    elif kind == "incomplete_right_search":
+        metrics["output_modal_ledgers"]["bar_right"]["search_complete"] = False
+    elif kind == "inconsistent_right_coverage":
+        metrics["output_modal_ledgers"]["bar_right"]["coverage_consistent"] = False
+    elif kind == "dirty_lineage":
+        record["source_identity"]["git_clean"] = False
+    elif kind == "nonfinite":
+        metrics["physical_port_fluxes"]["bar_right"] = value
+
+    audit = campaign.coupler_record_audit(record)
+    assert audit["accepted"] is False
+    assert audit["exclusion_reasons"]
+
+
+def test_left_modal_diagnostics_are_preserved_but_do_not_gate_finalist() -> None:
+    """An incomplete left modal diagnostic must not exclude a physically valid output."""
+    record = _record()
+
+    audit = campaign.coupler_record_audit(record)
+
+    assert audit["accepted"] is True
+    assert audit["left_port_modal_diagnostics"] == record["metrics"]["left_port_modal_diagnostics"]
+    assert campaign.select_finalist((record,)) is record
+
+
+def test_finalist_order_is_exact_and_unique() -> None:
+    """Each score operand must break the finalist tie in the stated order."""
+    baseline = _record()
+    worse_imbalance = _record(gap=0.6, bar=0.51, cross=0.49)
+    worse_residual = _record(gap=0.5, residual=0.015)
+    lower_minimum_purity = _record(gap=0.3)
+    lower_minimum_purity["metrics"]["output_mode_purities"]["bar_right"] = 0.96
+    lower_aggregate_purity = _record(gap=0.2)
+    lower_aggregate_purity["metrics"]["aggregate_modal_ledger"]["purity"] = 0.97
+    lower_transmission = _record(gap=0.1, bar=0.48, cross=0.49, residual=0.03)
+    lower_transmission["metrics"]["power_balance_residual"] = 0.02
+    lower_transmission["metrics"]["physical_port_fluxes"]["passive_left"] = 0.01
+    longer_transition = _record(gap=0.7, transition=14.0)
+    longer_length = _record(gap=0.8, length=6.0)
+    smaller_gap = _record(gap=0.3)
+
+    finalist = campaign.select_finalist((
+        worse_imbalance, worse_residual, lower_minimum_purity,
+        lower_aggregate_purity, lower_transmission, longer_transition,
+        longer_length, smaller_gap, baseline,
+    ))
+
+    assert finalist is baseline
+
+
+def test_source_digest_covers_wp08d_campaign(tmp_path, monkeypatch) -> None:
+    """Changing the campaign implementation must change producer source identity."""
+    for relative in artifacts.SOLVER_SOURCE_FILES:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("unchanged\n", encoding="utf-8")
+    campaign_path = tmp_path / "scripts/run_wp08d_directional_coupler.py"
+    monkeypatch.setattr(artifacts, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        artifacts.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            stdout=("a" * 40 + "\n") if "rev-parse" in args[0] else ""
+        ),
+    )
+
+    first = artifacts.producer_identity(require_clean=True)
+    campaign_path.write_text("changed\n", encoding="utf-8")
+    second = artifacts.producer_identity(require_clean=True)
+
+    assert first["solver_source_digest"] != second["solver_source_digest"]

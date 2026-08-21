@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Mapping, Sequence
 
+from experiments.maxwell_device.artifacts import validate_source_identity
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline
 from experiments.maxwell_device.geometry_paths import _curvature_samples
@@ -29,6 +30,10 @@ TRANSITION_SAMPLES = 385
 MINIMUM_RADIUS_UM = 12.0
 FIXED_CELL_UM = (60.0, 12.0)
 GEOMETRY_TOLERANCE_UM = 1e-6
+R10_RESOLUTION = 10
+RIGHT_OUTPUT_PORTS = ("bar_right", "cross_right")
+PHYSICAL_PORTS = ("active_left", "passive_left", *RIGHT_OUTPUT_PORTS)
+WP08D_RUNNER_SOURCE = "scripts/run_wp08d_directional_coupler.py"
 
 
 def _quarter_um_samples(length_um: float) -> int:
@@ -422,3 +427,436 @@ def coupler_geometry_audit(case: DeviceCase) -> dict[str, object]:
         "height_modelled": height_modelled,
         "accepted": accepted,
     }
+
+
+def _factor_key(factors: Mapping[str, object]) -> tuple[float, float, float]:
+    """Return the stable physical identity for a screened candidate."""
+    return (
+        float(factors["gap_um"]),
+        float(factors["coupling_length_um"]),
+        float(factors["transition_length_um"]),
+    )
+
+
+def _r10_case(case: DeviceCase) -> DeviceCase:
+    return case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": R10_RESOLUTION})})
+
+
+def _screening_candidate(
+    parent: DeviceCase, factors: dict[str, float], condition: str
+) -> tuple[str, dict[str, float], DeviceCase]:
+    case = _r10_case(candidate_case(parent, **factors))
+    audit = coupler_geometry_audit(case)
+    if audit["accepted"] is not True or audit["factor_record"] != factors:
+        raise ValueError(f"generated WP-08D screening candidate failed geometry audit: {factors}")
+    return condition, factors, case
+
+
+def round1_candidates(parent: DeviceCase) -> tuple[tuple[str, dict[str, float], DeviceCase], ...]:
+    """Build the sole gap-major broad R10 grid, rejecting invalid geometry early."""
+    candidates = []
+    for gap in (0.2, 0.4, 0.6):
+        for length in (2.0, 4.0, 6.0, 8.0, 10.0):
+            factors = {
+                "gap_um": gap,
+                "coupling_length_um": length,
+                "transition_length_um": 12.0,
+            }
+            candidates.append(_screening_candidate(parent, factors, f"round1-gap-{gap:.1f}-length-{length:.1f}"))
+    return tuple(candidates)
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        return float(value)
+    return None
+
+
+def _mapping(value: object) -> Mapping[str, object] | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def coupler_record_audit(record: Mapping[str, object]) -> dict[str, object]:
+    """Fail closed on every R10 physical, modal, geometry, and lineage gate."""
+    failures: list[str] = []
+    metrics = _mapping(record.get("metrics"))
+    factors = _mapping(record.get("factors"))
+    source = _mapping(record.get("source_identity"))
+    geometry = _mapping(record.get("geometry_audit"))
+    if metrics is None:
+        failures.append("metrics are missing")
+        metrics = {}
+    if factors is None:
+        failures.append("screening factors are missing")
+        factors = {}
+    factor_values = {name: _number(factors.get(name)) for name in (
+        "gap_um", "coupling_length_um", "transition_length_um"
+    )}
+    if any(value is None or value <= 0.0 for value in factor_values.values()):
+        failures.append("screening factors are non-finite or non-positive")
+    if record.get("resolution") != R10_RESOLUTION:
+        failures.append("screening record is not R10")
+    fingerprint = record.get("fingerprint", record.get("run_fingerprint"))
+    if not isinstance(fingerprint, str) or not fingerprint:
+        failures.append("screening fingerprint is missing")
+    if geometry is None or geometry.get("accepted") is not True:
+        failures.append("geometry audit is not accepted")
+    try:
+        if source is None:
+            raise ValueError("source identity is missing")
+        verified_source = validate_source_identity(dict(source))
+        source_files = _mapping(verified_source.get("solver_source_files"))
+        if source_files is None or WP08D_RUNNER_SOURCE not in source_files:
+            raise ValueError("WP-08D runner is absent from source identity")
+    except ValueError as error:
+        failures.append(str(error))
+
+    if metrics.get("accepted") is not True:
+        failures.append("backend physical acceptance is false")
+    if metrics.get("field_decay_accepted") is not True:
+        failures.append("terminal field decay is not accepted")
+    reference = _mapping(metrics.get("reference_equivalence_audit"))
+    if reference is None or reference.get("accepted") is not True:
+        failures.append("reference equivalence audit is not accepted")
+
+    incident = _number(metrics.get("incident_flux_power"))
+    ports = _mapping(metrics.get("physical_port_fluxes"))
+    normalized_ports: dict[str, float] = {}
+    if incident is None or incident <= 0.0:
+        failures.append("raw incident flux is missing, non-finite, or non-positive")
+    if ports is None or set(ports) != set(PHYSICAL_PORTS):
+        failures.append("exactly four physical port fluxes are required")
+    elif incident is not None and incident > 0.0:
+        for name in PHYSICAL_PORTS:
+            value = _number(ports.get(name))
+            if value is None:
+                failures.append(f"physical port {name} is non-finite")
+            else:
+                normalized_ports[name] = value / incident
+        if len(normalized_ports) == len(PHYSICAL_PORTS) and any(value < 0.0 for value in normalized_ports.values()):
+            failures.append("physical port flux is negative")
+
+    residual = _number(metrics.get("power_balance_residual"))
+    transmission = _number(metrics.get("total_transmission"))
+    total_outgoing = _number(metrics.get("total_outgoing_power"))
+    if residual is None or transmission is None or total_outgoing is None:
+        failures.append("raw physical power operands are missing or non-finite")
+    elif len(normalized_ports) == len(PHYSICAL_PORTS):
+        physical_transmission = normalized_ports["bar_right"] + normalized_ports["cross_right"]
+        physical_total = sum(normalized_ports.values())
+        physical_residual = 1.0 - physical_total
+        if not math.isclose(residual, physical_residual, abs_tol=1e-12):
+            failures.append("signed residual does not match raw physical flux")
+        if not math.isclose(transmission, physical_transmission, abs_tol=1e-12):
+            failures.append("forward transmission does not match raw physical flux")
+        if not math.isclose(total_outgoing, physical_total, abs_tol=1e-12):
+            failures.append("total outgoing power does not match raw physical flux")
+        if abs(residual) > 0.02:
+            failures.append("absolute signed residual exceeds 0.02")
+        if transmission > 1.0 or total_outgoing > 1.0:
+            failures.append("positive physical power overshoot")
+    else:
+        physical_transmission = None
+        physical_total = None
+        physical_residual = None
+    if _number(metrics.get("power_overshoot")) is None or _number(metrics.get("power_overshoot")) > 0.0:
+        failures.append("reported raw power overshoot is positive or unavailable")
+
+    purities = _mapping(metrics.get("output_mode_purities"))
+    usable = _mapping(metrics.get("output_mode_purity_usable"))
+    ledgers = _mapping(metrics.get("output_modal_ledgers"))
+    right_purities: dict[str, float] = {}
+    for name in RIGHT_OUTPUT_PORTS:
+        purity = _number(purities.get(name) if purities else None)
+        ledger = _mapping(ledgers.get(name) if ledgers else None)
+        if purity is None or not 0.0 <= purity <= 1.0 or purity < 0.95:
+            failures.append(f"right output {name} purity is unusable or below 0.95")
+        else:
+            right_purities[name] = purity
+        if usable is None or usable.get(name) is not True:
+            failures.append(f"right output {name} purity usability is false")
+        if ledger is None or ledger.get("search_complete") is not True:
+            failures.append(f"right output {name} modal search is incomplete")
+        if ledger is None or ledger.get("coverage_consistent") is not True:
+            failures.append(f"right output {name} modal coverage is inconsistent")
+    aggregate = _mapping(metrics.get("aggregate_modal_ledger"))
+    aggregate_purity = _number(aggregate.get("purity") if aggregate else None)
+    if (
+        aggregate_purity is None or not 0.0 <= aggregate_purity <= 1.0
+        or aggregate_purity < 0.95 or aggregate is None or aggregate.get("purity_usable") is not True
+    ):
+        failures.append("aggregate right-output purity is unusable or below 0.95")
+    if aggregate is None or aggregate.get("search_complete") is not True:
+        failures.append("aggregate right-output modal search is incomplete")
+    if aggregate is None or aggregate.get("coverage_consistent") is not True:
+        failures.append("aggregate right-output modal coverage is inconsistent")
+
+    imbalance = None
+    if len(normalized_ports) == len(PHYSICAL_PORTS):
+        bar = normalized_ports["bar_right"]
+        cross = normalized_ports["cross_right"]
+        denominator = bar + cross
+        if bar <= 0.0 or cross <= 0.0 or denominator <= 0.0:
+            failures.append("right physical output flux is not positive")
+        else:
+            imbalance = abs(bar - cross) / denominator
+            if imbalance > 0.02:
+                failures.append("right-output imbalance exceeds 0.02")
+
+    score_operands = {
+        "imbalance": imbalance,
+        "absolute_signed_residual": abs(residual) if residual is not None else None,
+        "minimum_right_purity": min(right_purities.values()) if len(right_purities) == 2 else None,
+        "aggregate_purity": aggregate_purity,
+        "forward_transmission": transmission,
+        "transition_length_um": factor_values["transition_length_um"],
+        "coupling_length_um": factor_values["coupling_length_um"],
+        "gap_um": factor_values["gap_um"],
+    }
+    if any(value is None for value in score_operands.values()):
+        failures.append("finalist score operands are incomplete")
+    return {
+        "accepted": not failures,
+        "exclusion_reasons": failures,
+        "factors": dict(factors),
+        "physical_port_fluxes": dict(ports) if ports is not None else None,
+        "normalized_physical_port_fluxes": normalized_ports,
+        "signed_split_error": (
+            normalized_ports["bar_right"] - normalized_ports["cross_right"]
+            if len(normalized_ports) == len(PHYSICAL_PORTS) else None
+        ),
+        "signed_residual": residual,
+        "physical_signed_residual": physical_residual,
+        "left_port_modal_diagnostics": metrics.get("left_port_modal_diagnostics"),
+        "score_operands": score_operands,
+    }
+
+
+def _basin_score(first: Mapping[str, object], second: Mapping[str, object]) -> tuple[float, ...]:
+    first_score = _mapping(first["audit"]).get("score_operands")  # type: ignore[index,union-attr]
+    second_score = _mapping(second["audit"]).get("score_operands")  # type: ignore[index,union-attr]
+    first_operands = _mapping(first_score) or {}
+    second_operands = _mapping(second_score) or {}
+    return (
+        max(float(first_operands["imbalance"]), float(second_operands["imbalance"])),
+        max(float(first_operands["absolute_signed_residual"]), float(second_operands["absolute_signed_residual"])),
+        -min(float(first_operands["minimum_right_purity"]), float(second_operands["minimum_right_purity"])),
+        -min(float(first_operands["aggregate_purity"]), float(second_operands["aggregate_purity"])),
+        -min(float(first_operands["forward_transmission"]), float(second_operands["forward_transmission"])),
+        float(first_operands["gap_um"]),
+        min(float(first_operands["coupling_length_um"]), float(second_operands["coupling_length_um"])),
+    )
+
+
+def select_crossing_basin(records: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
+    """Choose one valid sign-changing broad-screen bracket with deterministic ties."""
+    audited = []
+    for record in records:
+        audit = coupler_record_audit(record)
+        if audit["accepted"] is True:
+            audited.append({"record": record, "audit": audit})
+    by_gap: dict[float, list[dict[str, object]]] = {}
+    for item in audited:
+        factors = _mapping(_mapping(item["audit"])["factors"])  # type: ignore[index,union-attr]
+        if factors is not None and float(factors["transition_length_um"]) == 12.0:
+            by_gap.setdefault(float(factors["gap_um"]), []).append(item)
+    basins = []
+    for gap, items in by_gap.items():
+        items.sort(key=lambda item: float(_mapping(_mapping(item["audit"])["factors"])["coupling_length_um"]))  # type: ignore[index,union-attr]
+        for left, right in zip(items, items[1:]):
+            left_audit = _mapping(left["audit"])
+            right_audit = _mapping(right["audit"])
+            left_error = float(left_audit["signed_split_error"])
+            right_error = float(right_audit["signed_split_error"])
+            if left_error * right_error >= 0.0:
+                continue
+            left_factors = dict(_mapping(left_audit["factors"]) or {})
+            right_factors = dict(_mapping(right_audit["factors"]) or {})
+            left_length = float(left_factors["coupling_length_um"])
+            right_length = float(right_factors["coupling_length_um"])
+            crossing = left_length + (right_length - left_length) * (-left_error) / (right_error - left_error)
+            basins.append({
+                "factors": {"gap_um": gap, "coupling_length_um": left_length},
+                "left_factors": left_factors,
+                "right_factors": right_factors,
+                "left_record": left["record"],
+                "right_record": right["record"],
+                "interpolated_crossing_length_um": crossing,
+                "ranking_score": _basin_score(left, right),
+            })
+    return min(basins, key=lambda basin: basin["ranking_score"]) if basins else None
+
+
+def round2_candidates(
+    parent: DeviceCase,
+    basin: Mapping[str, object],
+    *,
+    completed_factor_keys: set[tuple[float, float, float]] | None = None,
+) -> tuple[tuple[str, dict[str, float], DeviceCase], ...]:
+    """Build the one local 3-factor R10 design, never a further screening round."""
+    basin_factors = _mapping(basin.get("factors"))
+    crossing = _number(basin.get("interpolated_crossing_length_um"))
+    if basin_factors is None or crossing is None:
+        raise ValueError("Round 2 requires a selected finite crossing basin")
+    basin_gap = _number(basin_factors.get("gap_um"))
+    if basin_gap is None:
+        raise ValueError("Round 2 basin gap is missing")
+    gaps = tuple(
+        round(value, 12)
+        for value in (basin_gap - 0.1, basin_gap, basin_gap + 0.1)
+        if 0.2 <= value <= 0.6
+    )
+    centre_length = round(round(crossing * 2.0) / 2.0, 12)
+    lengths = (centre_length - 0.5, centre_length, centre_length + 0.5)
+    complete = completed_factor_keys or set()
+    candidates: list[tuple[str, dict[str, float], DeviceCase]] = []
+    seen: set[tuple[float, float, float]] = set()
+
+    def append(gap: float, length: float, transition: float) -> None:
+        factors = {"gap_um": gap, "coupling_length_um": length, "transition_length_um": transition}
+        key = _factor_key(factors)
+        if key in complete or key in seen:
+            return
+        seen.add(key)
+        candidates.append(_screening_candidate(parent, factors, f"round2-gap-{gap:.1f}-length-{length:.1f}-transition-{transition:.1f}"))
+
+    for gap in gaps:
+        for length in lengths:
+            append(gap, length, 12.0)
+    for transition in (14.0, 16.0):
+        append(basin_gap, centre_length, transition)
+        append(gaps[0], centre_length, transition)
+        append(gaps[-1], centre_length, transition)
+        append(basin_gap, lengths[0], transition)
+        append(basin_gap, lengths[-1], transition)
+    if len(candidates) > 19:
+        raise AssertionError("Round 2 generated more than its prescribed 19 points")
+    return tuple(candidates)
+
+
+def run_round(
+    round_name: str,
+    candidates: Sequence[tuple[str, dict[str, float], DeviceCase]],
+    runner: Callable[[str, DeviceCase], Mapping[str, object]],
+    *,
+    invocation_cap: int | None = None,
+) -> dict[str, object]:
+    """Run a bounded schedule with an append-only ledger and infra-only retries."""
+    ledger: list[dict[str, object]] = []
+    records: list[dict[str, object]] = []
+    completed: set[tuple[float, float, float]] = set()
+    stopped = False
+    for condition, factors, case in candidates:
+        key = _factor_key(factors)
+        if key in completed:
+            continue
+        while True:
+            if invocation_cap is not None and len(ledger) >= invocation_cap:
+                stopped = True
+                break
+            result = runner(condition, case)
+            if not isinstance(result, Mapping):
+                result = {"failure_class": "invalid_runner_result"}
+            failure_class = result.get("failure_class")
+            ledger.append({
+                "condition": condition,
+                "factor_key": list(key),
+                "invocation": len(ledger) + 1,
+                "failure_class": failure_class,
+            })
+            if failure_class == "infrastructure":
+                continue
+            completed.add(key)
+            record = dict(result)
+            record.setdefault("condition", condition)
+            record.setdefault("factors", dict(factors))
+            record.setdefault("resolution", case.solver.resolution)
+            record.setdefault("geometry_audit", coupler_geometry_audit(case))
+            records.append(record)
+            break
+        if stopped:
+            break
+    classification = "completed"
+    if stopped:
+        classification = "stopped_round2_invocation_cap" if round_name == "round2" else "stopped_invocation_cap"
+    return {
+        "round": round_name,
+        "classification": classification,
+        "records": records,
+        "invocation_ledger": ledger,
+        "solver_invocation_count": len(ledger),
+        "completed_factor_keys": [list(key) for key in sorted(completed)],
+    }
+
+
+def run_screening(
+    parent: DeviceCase,
+    runner: Callable[[str, DeviceCase], Mapping[str, object]],
+) -> dict[str, object]:
+    """Execute no more than the prescribed broad and one combined R10 round."""
+    first = run_round("round1", round1_candidates(parent), runner)
+    first_records = tuple(first["records"])
+    basin = select_crossing_basin(first_records)
+    if basin is None:
+        return {
+            "classification": "not_run_no_valid_broad_bracket",
+            "round1": first,
+            "round2": {
+                "round": "round2",
+                "classification": "not_run_no_valid_broad_bracket",
+                "records": [],
+                "invocation_ledger": [],
+                "solver_invocation_count": 0,
+            },
+            "crossing_basin": None,
+            "finalist": None,
+            "solver_invocation_count": first["solver_invocation_count"],
+        }
+    completed = {tuple(key) for key in first["completed_factor_keys"]}
+    second = run_round(
+        "round2",
+        round2_candidates(parent, basin, completed_factor_keys=completed),
+        runner,
+        invocation_cap=25,
+    )
+    finalist = select_finalist((*first_records, *second["records"]))
+    return {
+        "classification": "screening_candidate_selected" if finalist is not None else "not_run_screen_rejected",
+        "round1": first,
+        "round2": second,
+        "crossing_basin": basin,
+        "finalist": finalist,
+        "solver_invocation_count": first["solver_invocation_count"] + second["solver_invocation_count"],
+    }
+
+
+def select_finalist(records: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
+    """Return exactly one highest-ranked passing R10 record, or fail closed."""
+    passing: list[tuple[Mapping[str, object], Mapping[str, object]]] = []
+    for record in records:
+        audit = coupler_record_audit(record)
+        if audit["accepted"] is True:
+            passing.append((record, audit))
+    fingerprints = [record.get("fingerprint", record.get("run_fingerprint")) for record, _ in passing]
+    duplicate_fingerprints = {value for value in fingerprints if fingerprints.count(value) > 1}
+    passing = [item for item in passing if item[0].get("fingerprint", item[0].get("run_fingerprint")) not in duplicate_fingerprints]
+    if not passing:
+        return None
+
+    def order(item: tuple[Mapping[str, object], Mapping[str, object]]) -> tuple[float, ...]:
+        score = _mapping(item[1]["score_operands"]) or {}
+        return (
+            float(score["imbalance"]),
+            float(score["absolute_signed_residual"]),
+            -float(score["minimum_right_purity"]),
+            -float(score["aggregate_purity"]),
+            -float(score["forward_transmission"]),
+            float(score["transition_length_um"]),
+            float(score["coupling_length_um"]),
+            -float(score["gap_um"]),
+        )
+
+    finalist = min(passing, key=order)[0]
+    return finalist if isinstance(finalist, dict) else dict(finalist)
