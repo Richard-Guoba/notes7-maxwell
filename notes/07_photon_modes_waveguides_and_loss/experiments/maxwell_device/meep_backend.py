@@ -490,57 +490,63 @@ def _nondispersive_isotropic_epsilon(material: Any) -> float | None:
     nondispersive tensor in ``epsilon_diag`` and ``epsilon_offdiag``.
     """
 
-    def scalar(value: object) -> float | None:
-        if isinstance(value, bool):
-            return None
-        try:
-            result = float(value)
-        except (TypeError, ValueError):
-            return None
-        return result if math.isfinite(result) else None
+    try:
+        def scalar(value: object) -> float | None:
+            if isinstance(value, bool):
+                return None
+            try:
+                result = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return result if math.isfinite(result) else None
 
-    def vector_components(value: object) -> tuple[float, float, float] | None:
-        try:
+        def vector_components(value: object) -> tuple[float, float, float] | None:
             raw_components = (value.x, value.y, value.z)  # type: ignore[union-attr]
-        except AttributeError:
+            components = tuple(scalar(component) for component in raw_components)
+            if any(component is None for component in components):
+                return None
+            return components  # type: ignore[return-value]
+
+        epsilon = getattr(material, "epsilon", None)
+        if not callable(epsilon):
+            return scalar(epsilon)
+
+        diagonal = vector_components(getattr(material, "epsilon_diag", None))
+        offdiagonal = vector_components(getattr(material, "epsilon_offdiag", None))
+        magnetic_diagonal = vector_components(getattr(material, "mu_diag", None))
+        magnetic_offdiagonal = vector_components(getattr(material, "mu_offdiag", None))
+        if (
+            diagonal is None
+            or offdiagonal is None
+            or magnetic_diagonal != (1.0, 1.0, 1.0)
+            or magnetic_offdiagonal is None
+        ):
             return None
-        components = tuple(scalar(component) for component in raw_components)
-        if any(component is None for component in components):
+        if len(set(diagonal)) != 1 or any(component != 0.0 for component in offdiagonal):
             return None
-        return components  # type: ignore[return-value]
+        if any(component != 0.0 for component in magnetic_offdiagonal):
+            return None
 
-    epsilon = getattr(material, "epsilon", None)
-    if not callable(epsilon):
-        return scalar(epsilon)
-
-    diagonal = vector_components(getattr(material, "epsilon_diag", None))
-    offdiagonal = vector_components(getattr(material, "epsilon_offdiag", None))
-    if diagonal is None or offdiagonal is None:
-        return None
-    if len(set(diagonal)) != 1 or any(component != 0.0 for component in offdiagonal):
-        return None
-
-    for name in ("E_susceptibilities", "H_susceptibilities"):
-        susceptibilities = getattr(material, name, None)
-        try:
+        for name in ("E_susceptibilities", "H_susceptibilities"):
+            susceptibilities = getattr(material, name, None)
             if len(susceptibilities) != 0:  # type: ignore[arg-type]
                 return None
-        except TypeError:
-            return None
-    for name in (
-        "D_conductivity_diag",
-        "D_conductivity_offdiag",
-        "B_conductivity_diag",
-        "B_conductivity_offdiag",
-        "E_chi2_diag",
-        "E_chi3_diag",
-        "H_chi2_diag",
-        "H_chi3_diag",
-    ):
-        components = vector_components(getattr(material, name, None))
-        if components is None or any(component != 0.0 for component in components):
-            return None
-    return diagonal[0]
+        for name in (
+            "D_conductivity_diag",
+            "D_conductivity_offdiag",
+            "B_conductivity_diag",
+            "B_conductivity_offdiag",
+            "E_chi2_diag",
+            "E_chi3_diag",
+            "H_chi2_diag",
+            "H_chi3_diag",
+        ):
+            components = vector_components(getattr(material, name, None))
+            if components is None or any(component != 0.0 for component in components):
+                return None
+        return diagonal[0]
+    except Exception:
+        return None
 
 
 def _path_reference_structural_audit(

@@ -206,6 +206,91 @@ def test_wp08d_native_epsilon_canonicalizer_rejects_non_scalar_media(
     assert meep_backend._nondispersive_isotropic_epsilon(material) is None
 
 
+@pytest.mark.parametrize(
+    "material_kind", ["mu_scalar", "mu_offdiagonal", "conductivity", "nonlinear"]
+)
+def test_wp08d_native_epsilon_canonicalizer_rejects_nonunit_magnetic_or_lossy_media(
+    material_kind: str,
+) -> None:
+    """A scalar dielectric audit cannot stand in for magnetic or lossy media."""
+    import meep as native_mp
+
+    if material_kind == "mu_scalar":
+        material = native_mp.Medium(epsilon=4.0, mu=2.0)
+    elif material_kind == "mu_offdiagonal":
+        material = native_mp.Medium(
+            epsilon=4.0,
+            mu_offdiag=native_mp.Vector3(0.01, 0.0, 0.0),
+        )
+    elif material_kind == "conductivity":
+        material = native_mp.Medium(epsilon=4.0, D_conductivity=0.1)
+    elif material_kind == "nonlinear":
+        material = native_mp.Medium(epsilon=4.0, E_chi2=0.1)
+    else:
+        raise AssertionError(f"unexpected material kind: {material_kind}")
+
+    assert meep_backend._nondispersive_isotropic_epsilon(material) is None
+
+
+def _native_shaped_material(**overrides):
+    values = {
+        "epsilon": lambda frequency: 4.0,
+        "epsilon_diag": _Vector3(4.0, 4.0, 4.0),
+        "epsilon_offdiag": _Vector3(0.0, 0.0, 0.0),
+        "mu_diag": _Vector3(1.0, 1.0, 1.0),
+        "mu_offdiag": _Vector3(0.0, 0.0, 0.0),
+        "E_susceptibilities": [],
+        "H_susceptibilities": [],
+        "D_conductivity_diag": _Vector3(0.0, 0.0, 0.0),
+        "D_conductivity_offdiag": _Vector3(0.0, 0.0, 0.0),
+        "B_conductivity_diag": _Vector3(0.0, 0.0, 0.0),
+        "B_conductivity_offdiag": _Vector3(0.0, 0.0, 0.0),
+        "E_chi2_diag": _Vector3(0.0, 0.0, 0.0),
+        "E_chi3_diag": _Vector3(0.0, 0.0, 0.0),
+        "H_chi2_diag": _Vector3(0.0, 0.0, 0.0),
+        "H_chi3_diag": _Vector3(0.0, 0.0, 0.0),
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_wp08d_epsilon_canonicalizer_fails_closed_for_raising_attributes() -> None:
+    """Hostile material attributes must not escape the equivalence audit."""
+
+    class RaisingEpsilon:
+        @property
+        def epsilon(self):
+            raise RuntimeError("unavailable")
+
+    assert meep_backend._nondispersive_isotropic_epsilon(RaisingEpsilon()) is None
+
+
+def test_wp08d_epsilon_canonicalizer_fails_closed_for_raising_len() -> None:
+    """A malformed susceptibility collection must reject instead of raising."""
+
+    class RaisingLength:
+        def __len__(self):
+            raise RuntimeError("unavailable")
+
+    material = _native_shaped_material(E_susceptibilities=RaisingLength())
+
+    assert meep_backend._nondispersive_isotropic_epsilon(material) is None
+
+
+def test_wp08d_epsilon_canonicalizer_fails_closed_for_float_overflow() -> None:
+    """An unrepresentable tensor component must reject instead of raising."""
+
+    class OverflowingFloat:
+        def __float__(self):
+            raise OverflowError("unrepresentable")
+
+    material = _native_shaped_material(
+        epsilon_diag=_Vector3(OverflowingFloat(), 4.0, 4.0)
+    )
+
+    assert meep_backend._nondispersive_isotropic_epsilon(material) is None
+
+
 def _fake_coefficients(power: float, direction_index: int, *, complete: bool):
     alpha = np.zeros((1, 1, 2), dtype=complex)
     alpha[0, 0, direction_index] = math.sqrt(power)
