@@ -63,21 +63,32 @@ def test_wp01_polygons_become_separate_oriented_meep_prisms(path_case_record) ->
         assert area2 > 0
 
 
-def test_path_ports_get_core_leads_to_the_inner_pml_boundary(path_case_record) -> None:
+def test_path_ports_get_core_leads_through_the_full_cell(path_case_record) -> None:
     case = DeviceCase.model_validate(path_case_record)
     layout = build_path_layout(case)
 
     leads = meep_backend.path_port_lead_objects(FakeMeep, case, layout)
 
     assert len(leads) == 2
-    assert [lead.center for lead in leads] == [
-        FakeMeep.Vector3(-4.5, 0.0, 0.0),
-        FakeMeep.Vector3(4.5, 0.0, 0.0),
-    ]
-    assert [lead.size for lead in leads] == [
-        FakeMeep.Vector3(4.0, 1.0, FakeMeep.inf),
-        FakeMeep.Vector3(4.0, 1.0, FakeMeep.inf),
-    ]
+    for port, lead in zip(layout.ports, leads, strict=True):
+        half_length = 0.5 * lead.size[0]
+        outer_edge = lead.center[0] + (half_length if port.outward_tangent[0] > 0 else -half_length)
+        assert abs(outer_edge) > 0.5 * layout.cell_size[0]
+
+
+def test_vertical_and_multiport_leads_cross_the_full_cell(path_case_record) -> None:
+    case = DeviceCase.model_validate(path_case_record)
+    layout = SimpleNamespace(
+        cell_size=(14.0, 12.0),
+        ports=(
+            SimpleNamespace(name="bottom", position=(0, -2.5), outward_tangent=(0, -1), width=1),
+            SimpleNamespace(name="top", position=(0, 2.5), outward_tangent=(0, 1), width=1),
+            SimpleNamespace(name="right", position=(2.5, 0), outward_tangent=(1, 0), width=1),
+        ),
+    )
+    records = meep_backend.path_port_lead_records(case, layout)
+    assert [item["axis"] for item in records] == ["y", "y", "x"]
+    assert all(abs(float(item["outer_edge"])) > 0.5 * layout.cell_size[0 if item["axis"] == "x" else 1] for item in records)
 
 
 @pytest.mark.parametrize(

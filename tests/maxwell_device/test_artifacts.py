@@ -60,6 +60,12 @@ def test_result_publication_creates_standard_immutable_bundle(
     assert (destination / "solver.log").read_text(encoding="utf-8") == "actual solver stdout\nactual solver stderr\n"
     assert "execution_id=immutable-run" in (destination / "run-metadata.log").read_text(encoding="utf-8")
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    result_record = json.loads((destination / "result.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == 3
+    assert manifest["source_identity"]["producer_schema_version"] == 2
+    assert len(manifest["source_identity"]["git_commit"]) == 40
+    assert len(manifest["source_identity"]["solver_source_digest"]) == 64
+    assert result_record["source_identity"] == manifest["source_identity"]
     assert manifest["execution"]["execution_id"] == "immutable-run"
     assert {entry["path"] for entry in manifest["files"]} >= {"solver.log", "run-metadata.log"}
     assert artifacts_module.publish_result(

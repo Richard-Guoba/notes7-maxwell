@@ -67,23 +67,35 @@ def path_port_lead_objects(
     case: DeviceCase,
     layout: PathDeviceLayout,
 ) -> list[Any]:
-    """Extend every declared port core through the inner edge of its PML."""
+    """Extend every declared port core beyond the outer cell boundary."""
     core = mp.Medium(epsilon=case.materials.core_epsilon)
-    leads: list[Any] = []
+    return [mp.Block(size=mp.Vector3(*record["size"], mp.inf), center=_vector(mp, record["center"]), material=core)
+            for record in path_port_lead_records(case, layout)]
+
+
+def path_port_lead_records(case: DeviceCase, layout: PathDeviceLayout) -> list[dict[str, object]]:
+    """Return auditable lead rectangles that cross the complete PML/cell.
+
+    One micron of overhang matches the straight reference and avoids relying on
+    rasterization exactly at the clipped cell boundary.
+    """
+    records: list[dict[str, object]] = []
     for port in layout.ports:
-        mapping = meep_monitor_mapping(mp, port.outward_tangent, port.width)
-        if mapping.axis == mp.X:
-            edge = mapping.sign * 0.5 * layout.field_size[0]
+        x, y = port.outward_tangent
+        if abs(abs(x) - 1.0) <= 1e-12 and abs(y) <= 1e-12:
+            sign, axis = (1 if x > 0 else -1), "x"
+            edge = sign * (0.5 * layout.cell_size[0] + 1.0)
             length = abs(edge - port.position[0])
-            center = _vector(mp, (0.5 * (edge + port.position[0]), port.position[1]))
-            size = mp.Vector3(length, port.width, mp.inf)
-        else:
-            edge = mapping.sign * 0.5 * layout.field_size[1]
+            center, size = (0.5 * (edge + port.position[0]), port.position[1]), (length, port.width)
+        elif abs(abs(y) - 1.0) <= 1e-12 and abs(x) <= 1e-12:
+            sign, axis = (1 if y > 0 else -1), "y"
+            edge = sign * (0.5 * layout.cell_size[1] + 1.0)
             length = abs(edge - port.position[1])
-            center = _vector(mp, (port.position[0], 0.5 * (edge + port.position[1])))
-            size = mp.Vector3(port.width, length, mp.inf)
-        leads.append(mp.Block(size=size, center=center, material=core))
-    return leads
+            center, size = (port.position[0], 0.5 * (edge + port.position[1])), (port.width, length)
+        else:
+            raise ValueError("Meep eigenmode monitors require an axis-aligned port normal")
+        records.append({"port_name": port.name, "axis": axis, "outer_edge": edge, "center": center, "size": size})
+    return records
 
 
 def meep_monitor_mapping(mp: Any, normal: tuple[float, float], span: float) -> SimpleNamespace:
@@ -410,6 +422,8 @@ def evaluate_path_power_accounting(
     relative_residual = (incident - reflected - total_transmitted) / incident
     mode_purity_usable = 0.0 <= mode_purity <= 1.0
     mode_purity_accepted = mode_purity_usable and mode_purity >= minimum_purity
+    nonnegative_reflection_accepted = reflected >= -tolerance * incident
+    nonnegative_output_fluxes_accepted = all(power >= -tolerance * incident for power in outputs.values())
     return {
         "incident_power": incident,
         "reflected_power": reflected,
@@ -425,10 +439,14 @@ def evaluate_path_power_accounting(
         "power_balance_residual": relative_residual,
         "power_balance_accepted": abs(relative_residual) <= tolerance,
         "transmission_accepted": total_transmission <= 1.0 + tolerance,
+        "nonnegative_reflection_accepted": nonnegative_reflection_accepted,
+        "nonnegative_output_fluxes_accepted": nonnegative_output_fluxes_accepted,
         "accepted": (
             abs(relative_residual) <= tolerance
             and total_transmission <= 1.0 + tolerance
             and mode_purity_accepted
+            and nonnegative_reflection_accepted
+            and nonnegative_output_fluxes_accepted
         ),
     }
 
@@ -447,6 +465,19 @@ def _classify_path_outputs(forward_direction: tuple[float, float], output_ports:
     return tuple(port for port in output_ports if port not in returned), returned
 
 
+def _resolve_path_outputs(case: DeviceCase, ports: tuple[Any, ...]) -> tuple[tuple[Any, ...], tuple[Any, ...], bool]:
+    by_name = {record.name: record for record in case.ports}
+    if all(by_name[port.name].role is not None for port in ports):
+        forward = tuple(port for port in ports if by_name[port.name].role == "forward_output")
+        returned = tuple(port for port in ports if by_name[port.name].role == "unexcited_input_return")
+        return forward, returned, True
+    input_port = next(port for port in ports if port.kind is PortKind.INPUT)
+    outputs = tuple(port for port in ports if port.kind is PortKind.OUTPUT)
+    direction = (-input_port.outward_tangent[0], -input_port.outward_tangent[1])
+    forward, returned = _classify_path_outputs(direction, outputs)
+    return forward, returned, False
+
+
 def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     """Run one axis-aligned single-input path-layout excitation in Meep."""
     import meep as mp
@@ -457,8 +488,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     layout = build_path_layout(case)
     input_port = next(port for port in layout.ports if port.kind is PortKind.INPUT)
     output_ports = tuple(port for port in layout.ports if port.kind is PortKind.OUTPUT)
-    forward_direction = (-input_port.outward_tangent[0], -input_port.outward_tangent[1])
-    through_output_ports, left_output_ports = _classify_path_outputs(forward_direction, output_ports)
+    through_output_ports, left_output_ports, port_roles_verified = _resolve_path_outputs(case, layout.ports)
     if not through_output_ports:
         raise RuntimeError("path device requires at least one forward output port")
     frequency = 1.0 / case.wavelength.center_um
@@ -592,7 +622,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
     multiport_record["mode_records"] = serialize_mode_records(records)
     multiport_record["incoming_output_mode_powers"] = incoming_output_mode_powers
     report = {
-        "accepted": power_accounting["accepted"] and field_decay_ratio <= case.solver.decay_by,
+        "accepted": power_accounting["accepted"] and field_decay_ratio <= case.solver.decay_by and port_roles_verified,
         "qualified": False,
         "total_transmission": power_accounting["total_transmission"],
         "modal_transmission": power_accounting["modal_transmission"],
@@ -616,6 +646,7 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
         "returned_left_power": returned_power,
         "forward_output_port_names": [port.name for port in through_output_ports],
         "left_output_port_names": [port.name for port in left_output_ports],
+        "port_roles_verified": port_roles_verified,
         "reference_geometry_equivalent": not left_output_ports,
         "selected_output_mode_powers": selected_output_mode_powers,
         "incoming_output_mode_powers": incoming_output_mode_powers,
@@ -662,6 +693,8 @@ def solve_path_device(case: DeviceCase, resolution: int) -> BendResult:
             "modal_conservation": multiport_record["power_balance"],
             "mode_purity_usable": power_accounting["mode_purity_usable"],
             "mode_purity_accepted": power_accounting["mode_purity_accepted"],
+            "nonnegative_reflection_accepted": power_accounting["nonnegative_reflection_accepted"],
+            "nonnegative_output_fluxes_accepted": power_accounting["nonnegative_output_fluxes_accepted"],
             "unmonitored_power_within_tolerance": power_accounting["power_balance_accepted"],
             "field_decay": {
                 "passed": field_decay_ratio <= case.solver.decay_by,

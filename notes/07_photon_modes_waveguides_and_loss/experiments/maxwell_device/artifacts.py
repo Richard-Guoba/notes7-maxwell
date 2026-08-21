@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from typing import Mapping, Sequence
 
@@ -21,7 +22,61 @@ from .metrics import ConvergenceReport
 from .types import BendResult
 
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
+PRODUCER_SCHEMA_VERSION = 2
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+SOLVER_SOURCE_FILES = (
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/case.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/geometry.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/meep_backend.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/metrics.py",
+    "notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/artifacts.py",
+    "scripts/run_wp08_straight_screening.py",
+    "scripts/run_wp08_bend_screening.py",
+    "scripts/run_wp08_multioutput_screening.py",
+    "scripts/run_wp08_sensitivity_campaign.py",
+)
+
+
+def producer_identity(*, require_clean: bool = False) -> dict[str, object]:
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, check=True, text=True, capture_output=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=PROJECT_ROOT, check=True, text=True, capture_output=True).stdout.strip()
+    if require_clean and dirty:
+        raise RuntimeError("producer evidence requires a clean git commit")
+    sources = {name: hashlib.sha256((PROJECT_ROOT / name).read_bytes()).hexdigest() for name in SOLVER_SOURCE_FILES}
+    return {
+        "producer_schema_version": PRODUCER_SCHEMA_VERSION,
+        "git_commit": commit,
+        "git_clean": not bool(dirty),
+        "solver_source_files": sources,
+        "solver_source_digest": _fingerprint(sources),
+    }
+
+
+def result_identity(*, case: DeviceCase, resolution: int, solver_versions: Mapping[str, str],
+                    source_identity: Mapping[str, object], study_id: str | None = None,
+                    parent_case: str | None = None) -> dict[str, object]:
+    return {"generator_version": GENERATOR_VERSION, "input": case.canonical_record(), "resolution": resolution,
+            "solver_versions": dict(solver_versions), "source_identity": dict(source_identity),
+            "study_id": study_id, "parent_case": parent_case}
+
+
+def result_fingerprint(**kwargs: object) -> str:
+    return _fingerprint(result_identity(**kwargs))
+
+
+def validate_source_identity(record: object) -> dict[str, object]:
+    if not isinstance(record, dict):
+        raise ValueError("source identity is missing")
+    files = record.get("solver_source_files")
+    if (record.get("producer_schema_version") != PRODUCER_SCHEMA_VERSION
+            or record.get("git_clean") is not True
+            or not isinstance(record.get("git_commit"), str) or len(record["git_commit"]) != 40
+            or not isinstance(files, dict) or not files
+            or any(not isinstance(value, str) or len(value) != 64 for value in files.values())
+            or record.get("solver_source_digest") != _fingerprint(files)):
+        raise ValueError("source identity is missing or unverified")
+    return dict(record)
 
 
 def _json_bytes(record: object) -> bytes:
@@ -54,7 +109,7 @@ def _manifest(
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
-    return {"schema_version": 2, "fingerprint": fingerprint, **dict(metadata or {}), "files": files}
+    return {"schema_version": 3, "fingerprint": fingerprint, **dict(metadata or {}), "files": files}
 
 
 def _plot_array(
@@ -93,15 +148,11 @@ def publish_result(
     ranking: Mapping[str, object] | None = None,
     solver_output_log: str | None = None,
     execution_metadata: Mapping[str, object] | None = None,
+    source_identity: Mapping[str, object] | None = None,
 ) -> Path:
-    identity = {
-        "generator_version": GENERATOR_VERSION,
-        "input": case.canonical_record(),
-        "resolution": result.resolution,
-        "solver_versions": dict(solver_versions),
-        "study_id": study_id,
-        "parent_case": parent_case,
-    }
+    source = dict(source_identity or producer_identity())
+    identity = result_identity(case=case, resolution=result.resolution, solver_versions=solver_versions,
+                               source_identity=source, study_id=study_id, parent_case=parent_case)
     fingerprint = _fingerprint(identity)
     case_root = Path(output_root) / case.case_id
     destination = case_root / fingerprint
@@ -114,7 +165,7 @@ def publish_result(
         _write_json(
             staging / "result.json",
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "case_id": case.case_id,
                 "analysis_type": case.analysis_type,
                 "research_experiment": case.research_experiment,
@@ -127,6 +178,7 @@ def publish_result(
                 "geometry": dict(result.geometry),
                 "runtime_seconds": result.runtime_seconds,
                 "solver_versions": dict(solver_versions),
+                "source_identity": source,
                 "limitations": case.limitations,
                 "dimensional_model": case.dimensional_model,
                 "field_semantics": "classical driven finite-device Meep scattering field",
@@ -178,6 +230,7 @@ def publish_result(
         ) + "\n"
         if solver_output_log is None:
             (staging / "solver.log").write_text(metadata_log, encoding="utf-8")
+            (staging / "run-metadata.log").write_text(metadata_log, encoding="utf-8")
         else:
             (staging / "solver.log").write_text(solver_output_log, encoding="utf-8")
             (staging / "run-metadata.log").write_text(metadata_log, encoding="utf-8")
@@ -194,6 +247,7 @@ def publish_result(
             "power_checks": dict(result.power_checks),
             "ranking": dict(ranking or {}),
             "execution": dict(execution_metadata or {}),
+            "source_identity": source,
         }
         _write_json(staging / "manifest.json", _manifest(staging, fingerprint, metadata=metadata))
         try:

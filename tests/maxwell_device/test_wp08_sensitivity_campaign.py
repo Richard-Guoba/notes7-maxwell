@@ -10,6 +10,8 @@ from scripts import run_wp08_sensitivity_campaign as campaign
 
 
 VERSIONS = {"meep": "test", "python": "test"}
+SOURCE = {"producer_schema_version": 2, "git_commit": "a" * 40, "git_clean": True,
+          "solver_source_files": {"solver.py": "b" * 64}, "solver_source_digest": "a7b6457aea2fba53203a3f1b087e2f08f4fba9a4570f987d7b6807b55693f11c"}
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -34,15 +36,7 @@ def _write_valid_bundle(
     transmission: float = 0.8,
 ) -> Path:
     exact_case = case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
-    identity = {
-        "generator_version": 1,
-        "input": exact_case.canonical_record(),
-        "resolution": resolution,
-        "solver_versions": VERSIONS,
-        "study_id": None,
-        "parent_case": None,
-    }
-    fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    fingerprint = campaign._bundle_fingerprint(exact_case, resolution, VERSIONS, SOURCE)
     root = output / exact_case.case_id / fingerprint
     root.mkdir(parents=True)
     history_path = output / "execution-history" / f"{execution_id}.json"
@@ -60,6 +54,7 @@ def _write_valid_bundle(
             "case_id": exact_case.case_id,
             "resolution": resolution,
             "solver_versions": VERSIONS,
+            "source_identity": SOURCE,
             "execution": execution,
             "runtime_seconds": 1.25,
             "metrics": {
@@ -98,7 +93,7 @@ def _write_valid_bundle(
         )
     _write_json(
         root / "manifest.json",
-        {"fingerprint": fingerprint, "execution": execution, "files": files},
+        {"fingerprint": fingerprint, "execution": execution, "source_identity": SOURCE, "files": files},
     )
     return root
 
@@ -500,6 +495,7 @@ def test_complete_campaign_summary_comparison_transcript_and_manifest_share_exec
 
     monkeypatch.setattr(campaign.sys, "argv", ["run_wp08_sensitivity_campaign.py", "--output", str(tmp_path)])
     monkeypatch.setattr(campaign, "solver_versions", lambda: VERSIONS)
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: SOURCE)
     monkeypatch.setattr(campaign, "_comparison_evidence", fake_comparison)
     monkeypatch.setattr(campaign, "_run_record", fake_record)
     monkeypatch.setattr(campaign, "_geometry_audit", fake_geometry)

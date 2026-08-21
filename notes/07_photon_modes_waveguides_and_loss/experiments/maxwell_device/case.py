@@ -155,6 +155,7 @@ class PortRecord(_FrozenModel):
     tangent: tuple[float, float]
     width_um: float = Field(gt=0)
     direction: Literal["toward_device", "away_from_device"]
+    role: Literal["active_input", "unexcited_input_return", "forward_output"] | None = None
     mode_band: ModeBandRecord
     path_name: str | None = None
     sample_index: int | None = Field(default=None, ge=0)
@@ -167,6 +168,10 @@ class PortRecord(_FrozenModel):
             raise ValueError("input ports must point toward the device")
         if self.kind == "output" and self.direction != "away_from_device":
             raise ValueError("output ports must point away from the device")
+        if self.role == "active_input" and self.kind != "input":
+            raise ValueError("active_input role requires an input port")
+        if self.role in {"unexcited_input_return", "forward_output"} and self.kind != "output":
+            raise ValueError("return and forward roles require output ports")
         return self
 
 
@@ -261,6 +266,12 @@ class DeviceCase(_FrozenModel):
                 raise ValueError("at least one output port must be configured")
             if len({port.name for port in self.ports}) != len(self.ports):
                 raise ValueError("port names must be unique")
+            roles = [port.role for port in self.ports]
+            if any(role is not None for role in roles):
+                if any(role is None for role in roles):
+                    raise ValueError("explicit port roles must cover every port")
+                if roles.count("active_input") != 1 or "forward_output" not in roles:
+                    raise ValueError("explicit roles require one active input and a forward output")
             if self.source.transverse_span_um <= max(port.width_um for port in self.ports):
                 raise ValueError("source span must exceed every port width")
             from .geometry import build_path_layout

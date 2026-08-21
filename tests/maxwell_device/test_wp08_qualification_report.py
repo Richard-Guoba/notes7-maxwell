@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,10 @@ def _write_json(path: Path, payload: object) -> None:
 
 
 def _write_report_bundle(root: Path) -> tuple[dict[str, object], Path]:
+    case = report.DeviceCase.model_validate(json.loads((report.PROJECT_ROOT / "cases/device/wp08-directional-coupler-conventional-v2-candidate.json").read_text()))
+    source = {"producer_schema_version": 2, "git_commit": "a" * 40, "git_clean": True, "solver_source_files": {"solver.py": "b" * 64}, "solver_source_digest": "a7b6457aea2fba53203a3f1b087e2f08f4fba9a4570f987d7b6807b55693f11c"}
+    fingerprint = report.result_fingerprint(case=case, resolution=18, solver_versions={"meep": "test"}, source_identity=source, study_id=None, parent_case=None)
+    root = root.parent / fingerprint
     root.mkdir()
     metrics = {
         "accepted": False,
@@ -31,6 +36,10 @@ def _write_report_bundle(root: Path) -> tuple[dict[str, object], Path]:
     result = {
         "case_id": "wp08-directional-coupler-conventional-v2-candidate",
         "resolution": 18,
+        "solver_versions": {"meep": "test"},
+        "source_identity": source,
+        "study_id": None,
+        "parent_case": None,
         "metrics": metrics,
         "execution": execution,
         "multiport_metrics": {
@@ -43,16 +52,17 @@ def _write_report_bundle(root: Path) -> tuple[dict[str, object], Path]:
             "output_phase_difference_rad": -1.0,
         },
     }
-    _write_json(root / "input.json", {"acceptance": {"minimum_mode_purity": 0.95}})
+    _write_json(root / "input.json", case.canonical_record())
     _write_json(root / "result.json", result)
     (root / "fields.npz").write_bytes(b"fields")
     (root / "permittivity.png").write_bytes(b"permittivity")
     (root / "field_ez_magnitude.png").write_bytes(b"field")
     (root / "solver.log").write_text("solver\n", encoding="utf-8")
+    (root / "run-metadata.log").write_text(f"case_id={case.case_id}\nresolution=18\nfingerprint={fingerprint}\nexecution_id=producer\n", encoding="utf-8")
     files = []
     for path in sorted(root.iterdir()):
         files.append({"path": path.name, "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-    _write_json(root / "manifest.json", {"fingerprint": root.name, "execution": execution, "files": files})
+    _write_json(root / "manifest.json", {"fingerprint": root.name, "source_identity": source, "execution": execution, "files": files})
     record = {
         "resolution": 18,
         "result_path": str(root),
@@ -72,6 +82,7 @@ def _write_report_bundle(root: Path) -> tuple[dict[str, object], Path]:
     return record, root
 
 
+@pytest.mark.skipif(os.environ.get("WP08_RUN_ARTIFACT_AUDIT") != "1", reason="explicit configured artifact-tree integration audit")
 def test_assembly_matches_authoritative_machine_evidence() -> None:
     evidence = report.assemble()
 
@@ -209,6 +220,7 @@ def test_outcome_counts_are_derived_from_records() -> None:
     }
 
 
+@pytest.mark.skipif(os.environ.get("WP08_RUN_ARTIFACT_AUDIT") != "1", reason="explicit configured artifact-tree integration audit")
 def test_table_writer_is_deterministic(tmp_path: Path) -> None:
     evidence = report.assemble()
     first = tmp_path / "first"

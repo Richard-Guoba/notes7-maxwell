@@ -26,7 +26,7 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 
-from experiments.maxwell_device.artifacts import GENERATOR_VERSION, publish_result
+from experiments.maxwell_device.artifacts import producer_identity, publish_result, result_fingerprint, validate_source_identity
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline, build_path_layout
 from experiments.maxwell_device.meep_backend import solve_device, solver_versions
@@ -195,8 +195,8 @@ def compare_variant(baseline: dict[str, object], variant: dict[str, object]) -> 
     return {"classification_unchanged": baseline["classification"] == variant["classification"], "deltas": deltas, "accepted": baseline["classification"] == variant["classification"] and all(value <= GATES["delta"] for value in deltas.values())}
 
 
-def _execution(output: Path) -> dict[str, object]:
-    identity = {"interpreter": str(Path(sys.executable).resolve()), "cwd": str(Path.cwd().resolve()), "argv": sys.argv, "time_ns": time.time_ns()}
+def _execution(output: Path, source_identity: dict[str, object] | None = None) -> dict[str, object]:
+    identity = {"interpreter": str(Path(sys.executable).resolve()), "cwd": str(Path.cwd().resolve()), "argv": sys.argv, "time_ns": time.time_ns(), "source_identity": dict(source_identity or producer_identity())}
     identity["execution_id"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
     root = output / "execution-history"; root.mkdir(parents=True, exist_ok=True)
     path = root / f"{identity['execution_id']}.json"; path.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -325,9 +325,9 @@ def _write_plot(output: Path, case_id: str, records: list[dict[str, object]]) ->
     return [absolute_path, delta_path]
 
 
-def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
-    identity = {"generator_version": GENERATOR_VERSION, "input": case.canonical_record(), "resolution": resolution, "solver_versions": dict(versions), "study_id": None, "parent_case": None}
-    return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+def _bundle_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str], source_identity: dict[str, object] | None = None) -> str:
+    return result_fingerprint(case=case, resolution=resolution, solver_versions=versions,
+                              source_identity=source_identity or producer_identity(), study_id=None, parent_case=None)
 
 
 def _validate_bundle(
@@ -355,7 +355,12 @@ def _validate_bundle(
         raise BundleValidationError("bundle_files", f"unreadable result or manifest: {root}") from error
 
     result_versions = result.get("solver_versions")
+    result_source = result.get("source_identity")
     expected_versions = dict(versions) if versions is not None else dict(result_versions or {})
+    try:
+        result_source = validate_source_identity(result_source)
+    except ValueError as error:
+        raise BundleValidationError("source_identity", f"source identity missing or unverified: {root}") from error
     if (
         result.get("case_id") != exact_case.case_id
         or int(result.get("resolution", -1)) != resolution
@@ -363,7 +368,7 @@ def _validate_bundle(
         or dict(result_versions) != expected_versions
     ):
         raise BundleValidationError("result_identity", f"case/resolution/solver identity mismatch: {root}")
-    expected_fingerprint = _bundle_fingerprint(exact_case, resolution, expected_versions)
+    expected_fingerprint = _bundle_fingerprint(exact_case, resolution, expected_versions, result_source)
     if manifest.get("fingerprint") != expected_fingerprint or root.name != expected_fingerprint:
         raise BundleValidationError("fingerprint", f"recomputed fingerprint mismatch: {root}")
 
@@ -389,6 +394,8 @@ def _validate_bundle(
 
     result_execution = dict(result.get("execution") or {})
     manifest_execution = dict(manifest.get("execution") or {})
+    if manifest.get("source_identity") != result_source:
+        raise BundleValidationError("source_identity", f"manifest/result source identity mismatch: {root}")
     execution_id = result_execution.get("execution_id")
     metadata = dict(
         line.split("=", 1)
@@ -438,8 +445,8 @@ def _existing_payload(
 ) -> tuple[Path, dict[str, object]] | None:
     """Reuse only the fully validated bundle at the exact expected fingerprint."""
     expected_versions = dict(versions) if versions is not None else solver_versions()
-    expected = output / case.case_id / _bundle_fingerprint(case, 18, expected_versions)
-    if expected.exists():
+    candidates = sorted((output / case.case_id).glob("*")) if (output / case.case_id).is_dir() else []
+    for expected in candidates:
         try:
             validated = _validate_bundle(expected, case, 18, expected_versions)
         except BundleValidationError as error:
@@ -547,11 +554,16 @@ def _campaign_exit_code(candidates: list[dict[str, object]]) -> int:
 def _geometry_audit(output: Path, execution_id: str, case: DeviceCase, condition: str) -> dict[str, object]:
     from matplotlib.patches import Polygon, Rectangle
     layout = build_path_layout(case, validate_ports=True)
-    audit = {"condition": condition, "cell_size_um": list(layout.cell_size), "field_size_um": list(layout.field_size), "coordinate_shift_um": list(layout.coordinate_shift), "ports": [{"name": p.name, "position": list(p.position), "outward": list(p.outward_tangent)} for p in layout.ports]}
+    from experiments.maxwell_device.meep_backend import path_port_lead_records
+    leads = path_port_lead_records(case, layout)
+    audit = {"condition": condition, "cell_size_um": list(layout.cell_size), "field_size_um": list(layout.field_size), "coordinate_shift_um": list(layout.coordinate_shift), "ports": [{"name": p.name, "position": list(p.position), "outward": list(p.outward_tangent)} for p in layout.ports], "added_port_leads": leads}
     figure, axis = plt.subplots(figsize=(6, 5), constrained_layout=True)
     axis.add_patch(Rectangle((-layout.cell_size[0]/2, -layout.cell_size[1]/2), *layout.cell_size, fill=False, linestyle="--", label="outer/PML"))
     axis.add_patch(Rectangle((-layout.field_size[0]/2, -layout.field_size[1]/2), *layout.field_size, fill=False, linestyle=":", label="inner PML"))
     for polygon in layout.polygon_vertices: axis.add_patch(Polygon(polygon, closed=True, alpha=.25))
+    for lead in leads:
+        center, size = lead["center"], lead["size"]
+        axis.add_patch(Rectangle((center[0]-size[0]/2, center[1]-size[1]/2), size[0], size[1], alpha=.18, color="tab:green"))
     for port in layout.ports: axis.plot(port.position[0], port.position[1], "ro"); axis.text(port.position[0], port.position[1], port.name, fontsize=7)
     axis.set(aspect="equal", title=f"{case.case_id} {condition}", xlabel="x um", ylabel="y um"); axis.legend(); axis.grid(alpha=.2)
     plot = output / f"geometry-{case.case_id}-{condition}-{execution_id}.png"; figure.savefig(plot, dpi=160); plt.close(figure)
@@ -622,9 +634,10 @@ def _prior_lineage(case_id: str, case: DeviceCase) -> dict[str, object]:
     }
 
 
-def _campaign_manifest(output: Path, execution_id: str) -> Path:
+def _campaign_manifest(output: Path, execution_id: str, source_identity: dict[str, object] | None = None) -> Path:
     files = [{"path": str(path.relative_to(output)), "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in sorted(output.rglob("*")) if path.is_file() and path.name != f"campaign-manifest-{execution_id}.json"]
-    path = output / f"campaign-manifest-{execution_id}.json"; path.write_text(json.dumps({"execution_id": execution_id, "files": files}, indent=2, sort_keys=True) + "\n", encoding="utf-8"); return path
+    source = dict(source_identity or producer_identity())
+    path = output / f"campaign-manifest-{execution_id}.json"; path.write_text(json.dumps({"schema_version": 2, "execution_id": execution_id, "source_identity": source, "files": files}, indent=2, sort_keys=True) + "\n", encoding="utf-8"); return path
 
 
 def _comparison_evidence(
@@ -716,12 +729,13 @@ def _comparison_evidence(
 
 
 def main() -> int:
+    source_identity = producer_identity(require_clean=True)
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--case", choices=sorted(CANDIDATE_CASES), help="Run one candidate in a fresh native-solver process.")
     parser.add_argument("--condition", choices=[condition.name for condition in CONDITIONS], help="Run one condition; useful for preserving progress across native process limits.")
     arguments = parser.parse_args()
     output = arguments.output.resolve(); output.mkdir(parents=True, exist_ok=True)
-    execution, versions, variants = _execution(output), solver_versions(), build_campaign_cases()
+    execution, versions, variants = _execution(output, source_identity), solver_versions(), build_campaign_cases()
     if arguments.case:
         variants = {arguments.case: variants[arguments.case]}
     execution_id = str(execution["execution_id"])
@@ -779,6 +793,7 @@ def main() -> int:
         "campaign_manifest_path": str(manifest_path),
         "output_root": str(output),
         "solver_versions": versions,
+        "source_identity": source_identity,
         "fixed_gates": GATES,
         "candidates": candidates,
         "qualification_statement": "No candidate is qualified. A sensitivity-stable rejection remains rejected, and all Windows/WP-05 comparisons must pass physical equivalence before any qualification claim.",
@@ -792,7 +807,7 @@ def main() -> int:
             for item in candidate["records"]:
                 metrics = item.get("metrics", {})
                 writer.writerow({"case_id": candidate["case_id"], "condition": item["condition"], "classification": item["classification"], "total_transmission": metrics.get("total_transmission"), "power_balance_residual": metrics.get("power_balance_residual"), "mode_purity": metrics.get("mode_purity"), "forward_modal_imbalance": item.get("forward_modal_imbalance"), "forward_split_ratios": json.dumps(item.get("forward_split_ratios", {}), sort_keys=True), "result_path": item.get("result_path")})
-    _campaign_manifest(output, execution_id)
+    _campaign_manifest(output, execution_id, source_identity)
     return _campaign_exit_code(candidates)
 
 

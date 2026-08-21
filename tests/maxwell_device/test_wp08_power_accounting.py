@@ -8,6 +8,7 @@ import pytest
 
 from experiments.maxwell_device import meep_backend
 from experiments.maxwell_device.case import DeviceCase
+from experiments.maxwell_device.geometry import build_path_layout
 from experiments.maxwell_device.meep_backend import evaluate_path_power_accounting
 
 
@@ -55,7 +56,31 @@ def test_path_power_accounting_preserves_negative_balance_as_overshoot() -> None
     assert report["power_balance_residual"] == pytest.approx(-0.03)
     assert report["unmonitored_power"] == 0.0
     assert report["power_overshoot"] == pytest.approx(0.03)
+
+
+@pytest.mark.parametrize(
+    ("reflected", "outputs", "failure_key"),
+    [(-0.021, {"out": 0.9}, "nonnegative_reflection_accepted"), (0.05, {"out": -0.021}, "nonnegative_output_fluxes_accepted")],
+)
+def test_path_power_accounting_rejects_materially_negative_outward_flux(reflected, outputs, failure_key) -> None:
+    report = evaluate_path_power_accounting(
+        incident_power=1.0, reflected_power=reflected, output_fluxes=outputs,
+        desired_mode_power=0.0, power_tolerance=0.02,
+    )
+    assert report[failure_key] is False
     assert report["accepted"] is False
+
+
+def test_explicit_forward_role_is_u_turn_safe(path_case_record) -> None:
+    path_case_record["ports"][0]["role"] = "active_input"
+    path_case_record["ports"][1]["role"] = "forward_output"
+    case = DeviceCase.model_validate(path_case_record)
+    layout = build_path_layout(case)
+    ports = (layout.ports[0], SimpleNamespace(name="out", kind=layout.ports[1].kind, outward_tangent=(-1.0, 0.0)))
+    forward, returned, verified = meep_backend._resolve_path_outputs(case, ports)
+    assert [port.name for port in forward] == ["out"]
+    assert returned == ()
+    assert verified is True
 
 
 def test_path_power_accounting_marks_superunit_mode_purity_unusable() -> None:

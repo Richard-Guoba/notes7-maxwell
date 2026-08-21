@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from experiments.maxwell_device.artifacts import publish_result
+from experiments.maxwell_device.artifacts import producer_identity, publish_result
 from experiments.maxwell_device.case import load_case
 from experiments.maxwell_device.meep_backend import solve_device, solver_versions
 
@@ -17,6 +17,7 @@ DEFAULT_OUTPUT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08
 
 
 def main() -> int:
+    source_identity = producer_identity(require_clean=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", type=Path, default=DEFAULT_CASE)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
@@ -45,7 +46,7 @@ def main() -> int:
                 "power_checks": dict(result.power_checks),
             }
         )
-    summary = {"solver_versions": versions, "records": records}
+    summary = {"solver_versions": versions, "source_identity": source_identity, "records": records}
     (arguments.output / "run-summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

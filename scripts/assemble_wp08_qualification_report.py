@@ -12,12 +12,16 @@ import hashlib
 from io import StringIO
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Iterable
 
+from experiments.maxwell_device.artifacts import result_fingerprint, validate_source_identity
+from experiments.maxwell_device.case import DeviceCase
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RESULT_ROOT = Path("/home/guoba/projects/summer-research/maxwell-results/wp08-qualification")
+RESULT_ROOT = Path(os.environ.get("WP08_RESULT_ROOT", "/home/guoba/projects/summer-research/maxwell-results/wp08-qualification"))
 STRAIGHT_ROOT = RESULT_ROOT / "straight-screening-final-modal-accounting"
 BEND_ROOT = RESULT_ROOT / "bend-screening-final-captured-logs"
 MULTIOUTPUT_ROOT = RESULT_ROOT / "multioutput-screening-fix2"
@@ -114,10 +118,32 @@ def _validate_bundle(record: dict[str, Any], case_id: str, resolution: int) -> t
     if not raw_path:
         raise ValueError(f"{case_id} R{resolution} has no result path")
     bundle = Path(str(raw_path))
-    for name in ("input.json", "result.json", "fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "manifest.json"):
+    mandatory = {"input.json", "result.json", "fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"}
+    for name in (*mandatory, "manifest.json"):
         _require(bundle / name, f"{case_id} R{resolution} bundle artifact")
     manifest = _validate_manifest(bundle, bundle / "manifest.json", expected_fingerprint=bundle.name)
+    names = {str(item["path"]) for item in manifest["files"]}
+    if not mandatory.issubset(names):
+        raise ValueError(f"manifest lacks mandatory bundle artifacts: {bundle}")
     result = _read_json(bundle / "result.json")
+    input_record = _read_json(bundle / "input.json")
+    model_record = dict(input_record)
+    model_record.pop("canonical_geometry", None)
+    input_case = DeviceCase.model_validate(model_record)
+    if input_case.canonical_record() != input_record:
+        raise ValueError(f"canonical input mismatch: {bundle}")
+    try:
+        source_identity = validate_source_identity(result.get("source_identity"))
+    except ValueError as error:
+        raise ValueError(f"source identity is missing or unverified: {bundle}") from error
+    if manifest.get("source_identity") != source_identity:
+        raise ValueError(f"source identity is missing or unverified: {bundle}")
+    recomputed = result_fingerprint(case=input_case, resolution=resolution,
+                                    solver_versions=dict(result.get("solver_versions") or {}),
+                                    source_identity=source_identity,
+                                    study_id=result.get("study_id"), parent_case=result.get("parent_case"))
+    if recomputed != bundle.name:
+        raise ValueError(f"recomputed fingerprint mismatch: {bundle}")
     if result.get("case_id") != case_id or result.get("resolution") != resolution:
         raise ValueError(f"result identity mismatch: {bundle}")
     summary_metrics = dict(record.get("metrics", {}))

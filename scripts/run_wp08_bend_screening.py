@@ -17,10 +17,10 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 
-from experiments.maxwell_device.artifacts import publish_convergence, publish_result
+from experiments.maxwell_device.artifacts import producer_identity, publish_convergence, publish_result
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline, build_path_layout
-from experiments.maxwell_device.meep_backend import solve_device, solver_versions
+from experiments.maxwell_device.meep_backend import path_port_lead_records, solve_device, solver_versions
 from experiments.maxwell_device.metrics import evaluate_convergence
 
 
@@ -153,6 +153,7 @@ def _audit_case(case: DeviceCase) -> tuple[dict[str, object], list[tuple[str, An
             "paths": path_records,
             "joins": joins,
             "ports": ports,
+            "added_port_leads": path_port_lead_records(case, layout),
             "geometry_accepted": all(join["continuous"] for join in joins),
         },
         lines,
@@ -160,10 +161,17 @@ def _audit_case(case: DeviceCase) -> tuple[dict[str, object], list[tuple[str, An
 
 
 def _write_geometry_plot(output: Path, plotted: dict[str, list[tuple[str, Any]]]) -> None:
+    from matplotlib.patches import Rectangle
+
     figure, axes = plt.subplots(1, len(plotted), figsize=(5.2 * len(plotted), 4.5), squeeze=False)
     for axis, (case_id, lines) in zip(axes[0], plotted.items()):
         for name, line in lines:
             axis.plot(*zip(*line.points), marker=".", markersize=2, label=name)
+        case_path = next(path for path in (*ORIGINAL_CASES, *RETAINED_CASES) if path.stem == case_id)
+        case = load_case(case_path)
+        for lead in path_port_lead_records(case, build_path_layout(case)):
+            center, size = lead["center"], lead["size"]
+            axis.add_patch(Rectangle((center[0]-size[0]/2, center[1]-size[1]/2), size[0], size[1], alpha=.18, color="tab:green"))
         axis.set(title=case_id, xlabel="x (um)", ylabel="y (um)", aspect="equal")
         axis.grid(alpha=0.25)
         axis.legend(fontsize=7)
@@ -205,12 +213,14 @@ def _write_summary_csv(output: Path, candidates: list[dict[str, object]]) -> Non
 
 
 def main() -> int:
+    source_identity = producer_identity(require_clean=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     arguments = parser.parse_args()
     output = arguments.output
     output.mkdir(parents=True, exist_ok=True)
     execution = _execution_record()
+    execution["source_identity"] = source_identity
     (output / "execution.json").write_text(
         json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

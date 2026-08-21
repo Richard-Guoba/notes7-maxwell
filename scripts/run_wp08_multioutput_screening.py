@@ -19,10 +19,10 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 
-from experiments.maxwell_device.artifacts import GENERATOR_VERSION, publish_convergence, publish_result
+from experiments.maxwell_device.artifacts import producer_identity, publish_convergence, publish_result, result_fingerprint
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline, build_path_layout
-from experiments.maxwell_device.meep_backend import solve_device, solver_versions
+from experiments.maxwell_device.meep_backend import path_port_lead_records, solve_device, solver_versions
 from experiments.maxwell_device.metrics import evaluate_convergence
 
 
@@ -69,8 +69,9 @@ def _execution_record() -> dict[str, object]:
     }
 
 
-def _start_execution(output: Path) -> tuple[dict[str, object], Path]:
+def _start_execution(output: Path, source_identity: dict[str, object] | None = None) -> tuple[dict[str, object], Path]:
     record = _execution_record()
+    record["source_identity"] = dict(source_identity or producer_identity())
     identity = json.dumps(record, sort_keys=True, separators=(",", ":"))
     execution_id = hashlib.sha256(f"{time.time_ns()}:{identity}".encode("utf-8")).hexdigest()[:20]
     record["execution_id"] = execution_id
@@ -137,6 +138,7 @@ def _geometry_audit(case: DeviceCase) -> tuple[dict[str, object], list[tuple[str
             }
             for port in layout.ports
         ],
+        "added_port_leads": path_port_lead_records(case, layout),
         "canonical_geometry": layout.canonical_geometry,
         "plot_polygons": polygons,
         "path_count": len(case.geometry.paths),
@@ -263,16 +265,9 @@ def _forward_coupler_metrics(multiport_metrics: dict[str, object]) -> dict[str, 
     }
 
 
-def _result_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str]) -> str:
-    identity = {
-        "generator_version": GENERATOR_VERSION,
-        "input": case.canonical_record(),
-        "resolution": resolution,
-        "solver_versions": dict(versions),
-        "study_id": None,
-        "parent_case": None,
-    }
-    return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+def _result_fingerprint(case: DeviceCase, resolution: int, versions: dict[str, str], source_identity: dict[str, object] | None = None) -> str:
+    return result_fingerprint(case=case, resolution=resolution, solver_versions=versions,
+                              source_identity=source_identity or producer_identity(), study_id=None, parent_case=None)
 
 
 def _existing_result(output: Path, case: DeviceCase, resolution: int, versions: dict[str, str]) -> dict[str, object] | None:
@@ -294,7 +289,10 @@ def _existing_result(output: Path, case: DeviceCase, resolution: int, versions: 
         if json.loads(input_path.read_text(encoding="utf-8")) != case.canonical_record():
             raise ValueError(f"input does not match requested case: {root}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if manifest.get("fingerprint") != _result_fingerprint(case, resolution, versions):
+        source = record.get("source_identity")
+        if not isinstance(source, dict) or source.get("git_clean") is not True:
+            raise ValueError(f"source identity is missing or unverified: {root}")
+        if manifest.get("source_identity") != source or manifest.get("fingerprint") != _result_fingerprint(case, resolution, versions, source):
             raise ValueError(f"fingerprint does not match requested case and solver: {root}")
         files = manifest.get("files")
         if not isinstance(files, list):
@@ -346,6 +344,9 @@ def _write_geometry_plot(output: Path, execution_id: str, plotted: dict[str, dic
         axis.add_patch(Rectangle((-0.5 * field_x, -0.5 * field_y), field_x, field_y, fill=False, linestyle=":", color="black", linewidth=0.9, label="inner PML edge"))
         for item in audit["plot_polygons"]:
             axis.add_patch(Polygon(item["vertices_shifted_um"], closed=True, alpha=0.28, linewidth=0.7, label=item["name"]))
+        for lead in audit["added_port_leads"]:
+            center, size = lead["center"], lead["size"]
+            axis.add_patch(Rectangle((center[0] - size[0] / 2, center[1] - size[1] / 2), size[0], size[1], alpha=0.18, color="tab:green"))
         for port in audit["ports"]:
             x, y = port["position_shifted_um"]
             nx, ny = port["outward_tangent"]
@@ -411,6 +412,7 @@ def _write_campaign_manifest(output: Path, execution_id: str) -> Path:
 
 
 def main() -> int:
+    source_identity = producer_identity(require_clean=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
@@ -427,7 +429,7 @@ def main() -> int:
     arguments = parser.parse_args()
     output = arguments.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    execution, execution_path = _start_execution(output)
+    execution, execution_path = _start_execution(output, source_identity)
     versions = solver_versions()
     audits, plotted, audit_by_case = [], {}, {}
     for path in (*ORIGINAL_CASES, *SUPERSEDED_CASES, *RETAINED_CASES):

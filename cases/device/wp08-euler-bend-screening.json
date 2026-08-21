@@ -10,8 +10,8 @@
     {"kind": "straight", "name": "output_lead", "start": [3.1216212078674985, 1.7530343858900137], "end": [3.1216212078674985, 7.753034385890014], "width_um": 1, "samples": 9}
   ], "polygons": []},
   "ports": [
-    {"name": "in", "kind": "input", "position_um": [-6, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
-    {"name": "out", "kind": "output", "position_um": [3.1216212078674985, 6.253034385890014], "tangent": [0, 1], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
+    {"name": "in", "kind": "input", "position_um": [-6, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "role": "active_input", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
+    {"name": "out", "kind": "output", "position_um": [3.1216212078674985, 6.253034385890014], "tangent": [0, 1], "width_um": 1, "direction": "away_from_device", "role": "forward_output", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
   ],
   "materials": {"core_epsilon": 4, "cladding_epsilon": 2.0736},
   "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1},

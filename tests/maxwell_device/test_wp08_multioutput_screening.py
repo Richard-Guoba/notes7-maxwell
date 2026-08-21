@@ -15,14 +15,15 @@ from scripts import run_wp08_multioutput_screening as campaign
 def _write_reusable_bundle(tmp_path: Path, *, resolution: int = 10, execution_id: str = "producer"):
     case = load_case(campaign.PROJECT_ROOT / "cases/device/wp08-mmi-1x2-candidate.json")
     run_case = case.model_copy(update={"solver": case.solver.model_copy(update={"resolution": resolution})})
-    root = tmp_path / case.case_id / campaign._result_fingerprint(run_case, resolution, {"meep": "test"})
+    source = {"producer_schema_version": 2, "git_commit": "a" * 40, "git_clean": True, "solver_source_files": {"solver.py": "b" * 64}, "solver_source_digest": "a7b6457aea2fba53203a3f1b087e2f08f4fba9a4570f987d7b6807b55693f11c"}
+    root = tmp_path / case.case_id / campaign._result_fingerprint(run_case, resolution, {"meep": "test"}, source)
     root.mkdir(parents=True)
     execution = {"execution_id": execution_id}
     (tmp_path / "execution-history").mkdir(exist_ok=True)
     (tmp_path / "execution-history" / f"{execution_id}.json").write_text(json.dumps(execution), encoding="utf-8")
     files = {
         "input.json": json.dumps(run_case.canonical_record()),
-        "result.json": json.dumps({"case_id": case.case_id, "resolution": resolution, "execution": execution, "metrics": {"accepted": False, "total_transmission": 0.8}, "incident_power": 1.0, "reflected_power": 0.1, "total_transmitted_power": 0.8, "desired_mode_power": 0.7, "power_checks": {}, "s_parameters": {}, "multiport_metrics": {}}),
+        "result.json": json.dumps({"case_id": case.case_id, "resolution": resolution, "solver_versions": {"meep": "test"}, "source_identity": source, "execution": execution, "metrics": {"accepted": False, "total_transmission": 0.8}, "incident_power": 1.0, "reflected_power": 0.1, "total_transmitted_power": 0.8, "desired_mode_power": 0.7, "power_checks": {}, "s_parameters": {}, "multiport_metrics": {}}),
         "fields.npz": "fields",
         "permittivity.png": "permittivity",
         "field_ez_magnitude.png": "field",
@@ -35,7 +36,7 @@ def _write_reusable_bundle(tmp_path: Path, *, resolution: int = 10, execution_id
         {"path": name, "bytes": len(contents.encode()), "sha256": hashlib.sha256(contents.encode()).hexdigest()}
         for name, contents in files.items()
     ]
-    (root / "manifest.json").write_text(json.dumps({"fingerprint": campaign._result_fingerprint(run_case, resolution, {"meep": "test"}), "execution": execution, "files": manifest_files}), encoding="utf-8")
+    (root / "manifest.json").write_text(json.dumps({"fingerprint": root.name, "source_identity": source, "execution": execution, "files": manifest_files}), encoding="utf-8")
     return case, run_case, root
 
 
@@ -135,6 +136,7 @@ def test_normal_rerun_records_existing_fingerprint_producer_not_attempt(monkeypa
     _write_reusable_bundle(tmp_path, resolution=18)
     monkeypatch.setattr(campaign, "RETAINED_CASES", (campaign.PROJECT_ROOT / "cases/device/wp08-mmi-1x2-candidate.json",))
     monkeypatch.setattr(campaign, "solver_versions", lambda: {"meep": "test"})
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: {"git_clean": True})
     monkeypatch.setattr(campaign, "solve_device", lambda _case, resolution: SimpleNamespace(resolution=resolution))
     monkeypatch.setattr(campaign, "publish_result", lambda **kwargs: Path(campaign._existing_result(tmp_path, kwargs["case"], kwargs["result"].resolution, {"meep": "test"})["result_path"]))
     monkeypatch.setattr(sys, "argv", ["campaign", "--output", str(tmp_path)])

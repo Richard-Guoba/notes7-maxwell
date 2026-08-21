@@ -10,8 +10,8 @@
     {"kind": "straight", "name": "output_lead", "start": [6, 2], "end": [12, 2], "width_um": 1, "samples": 9}
   ], "polygons": []},
   "ports": [
-    {"name": "in", "kind": "input", "position_um": [-10.5, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
-    {"name": "out", "kind": "output", "position_um": [10.5, 2], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
+    {"name": "in", "kind": "input", "position_um": [-10.5, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "role": "active_input", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
+    {"name": "out", "kind": "output", "position_um": [10.5, 2], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "role": "forward_output", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
   ],
   "materials": {"core_epsilon": 4, "cladding_epsilon": 2.0736}, "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1}, "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2}, "boundaries": {"pml_um": 1, "padding_um": 1.5},
   "solver": {"backend": "meep", "profile": "qualification", "resolution": 18, "convergence_resolutions": [10, 14, 18], "decay_check_time": 4, "decay_by": 0.001}, "outputs": {"fields": true, "plots": true}, "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0.95},
