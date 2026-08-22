@@ -46,26 +46,46 @@ PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-convergence-mpl \
   --output /home/guoba/projects/summer-research/maxwell-results/wp08d-directional-coupler/recovery-complete-preflight-v5
 ```
 
-The pinned interpreter resolved Pydantic `2.13.4` and `field_validator`, and
-the attempt reached the official R10 setup.  It then ended without a solver
-completion, result bundle, convergence summary, campaign manifest, or
-`convergence/` stage directory.  The only new immutable artifacts are:
+The pinned interpreter resolved Pydantic `2.13.4` and `field_validator`.
+Its asynchronous solver execution completed the exact official R10/R14/R18
+triplet and sealed one convergence stage.  The same clean source identity was
+bound to every raw bundle: commit `b1e7fd0a8c6b5ec8d75f609497a72b12de3902c9`,
+solver-source digest
+`2399f69a05d22aad5a1fe7e3a177b18dd92a9225feddd1fc6bf42e56c9e29d77`.
 
-- execution history
-  `execution-history/1bb0797f3e36f5bda30f.json`, SHA-256
-  `d524a4ae8daf72f38fa72e95f17073a9465172a28e0caf3936c7cd5e7f9e3705`;
-- truncated R10 captured log
-  `captured-solver-output/1bb0797f3e36f5bda30f/convergence-convergence-r10-r10-cccbae9c0008.log`,
-  107957 bytes / 3508 lines, SHA-256
-  `454b9cdec50177cce74af122b65534b5e67ad6512aae85e51e6b96dd470c1e6c`.
+- R10 bundle `cccbae9c0008bda2742c71d27dea3c66d69b7148c881d61a327a3ac206789c1a`
+  passed with imbalance `0.0011201230635607326` and absolute residual
+  `0.013352794336072699`.
+- R14 bundle `e7c15de208c7892144b3f2d0395a20702a9d35a0dbbc01ea084140c793ac8225`
+  failed only the right-output imbalance: `0.0859115149198543`.
+- R18 bundle `70357d0b861817af6bb3636fe1e8b26738434106e4d709e016ea85f97f2930ae`
+  failed only the right-output imbalance: `0.11607717440581994`.
 
-Its last record is an MPB mode-solve line rather than a completed device result;
-there is no bundle for fingerprint prefix `cccbae9c0008`.  This is a concrete
-execution interruption, not a converged or rejected physical result.  No
-`sensitivity/` stage directory exists and sensitivity was not invoked.  There
-are consequently no complete R10/R14/R18 metrics, R14-to-R18 drift, or
-sensitivity deltas to validate.  The Task 6 stop-on-defect rule prohibits a
-retry after this started physical attempt.
+All three bundles had matching hashes for every manifest-listed artifact,
+complete four-port/right-modal evidence, purity `1.0` at both right outputs,
+accepted coverage, and no overshoot.  R14-to-R18 forward-transmission drift
+was `0.000015421334850884705`, below `0.02`.  Nonetheless the convergence
+classification is `rejected_convergence` because R14 and R18 exceed the
+literal `0.02` imbalance gate.  The convergence summary is
+`convergence/9d1984159c2622e0c43e/summary.json`, SHA-256
+`89c5797c52f76bc09094cfb57ea5f410217f4a8ae1a5ce897a7d1c2b258e4092`.
+
+The supported no-physical-call follow-up was published with:
+
+```text
+PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-sensitivity-mpl \
+/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python \
+  scripts/run_wp08d_directional_coupler.py sensitivity \
+  --output /home/guoba/projects/summer-research/maxwell-results/wp08d-directional-coupler/recovery-complete-preflight-v5
+```
+
+It sealed `not_run_parent_rejected`, with zero sensitivity records and parent
+failure `right-output imbalance exceeds 0.02`.  Its summary is
+`sensitivity/8c9ea99f421dd14f94cb/summary.json`, SHA-256
+`b431cd5a3f19d970c514b3aeabc551218ddb3163f9101374ec331a51757c2990`.
+No sensitivity raw bundle, declared delta, or physical sensitivity solver call
+exists.
 
 The v5 predecessor evidence and its 15 + 19 screening raw bundles remain
 unchanged.  No fallback finalist, re-screening, geometry change, 3D work,
@@ -74,5 +94,5 @@ tests, dependency installation, or source-code edit was performed.
 ## Cleanup
 
 The worktree was restored to branch `feature/wp-08d-directional-coupler` at
-the prior report head `ad93d35aea6c353f546394b6a28b08d9ef18120c` before this
+the prior report head `66ace1fc81aeaa3509059dc2a80039bbcf0de247` before this
 report-only correction.
