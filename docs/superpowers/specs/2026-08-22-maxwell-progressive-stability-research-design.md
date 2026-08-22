@@ -146,7 +146,7 @@ S1 不扩展前一个冻结 adapter，也不新增 FEM geometry backend。circle
 ### 5.2 互斥结果状态
 
 - `accepted`：该案例在声明的证据等级通过全部适用门槛；
-- `rejected-physics`：求解和测量有效，但一个或多个预注册物理门（如 residual、purity 或器件功能）未通过；
+- `rejected-physics`：求解和测量有效，但一个或多个预注册物理门（如有限器件的 power residual、purity 或器件功能）未通过；S1 的 eigenpair residual 和 normalization error 是数值质量门，不是负物理门；
 - `grid-sensitive`：增加一个允许的精细等级后仍不收敛；
 - `sensitivity-failed`：边界、监视面、停止条件或几何离散改变了结论；
 - `measurement-invalid`：功率、方向、参考面、模态分母或 S 参数定义不成立，或 raw overshoot/decay/non-finite data 使性能量不可依赖；
@@ -270,7 +270,9 @@ S1 只使用稳定提交中的独立入口 `bin/notes7-modes` 和 `maxwell-2d` �
 - effective-area relative drift `<= 1%`；
 - confinement drift 和 TE-fraction drift 各 `<= 0.01`。
 
-若没有 bound mode，但求解完整稳定，则是有效负物理结果。若几何 unsupported，不得替换。一个额外数值等级后仍不稳定则停止该几何。isolated hybrid components 的模式不得被误写成单一连接波导的模式。
+跨形状 equal-area 差异一律用所有 case 共有的 `d6-fine` tracked-principal `Re(n_eff)` 作为中心值；每侧经验 sensitivity envelope 至少为 `1e-4`，并取该 track 所有适用原始 mesh/domain/order 比较和任何 rescue 比较中 `abs(Delta n_eff)` 的最大值。被 rescue 取代的原失败 pair 仍进入 envelope，不得只保留 rescue 后的小漂移。该 envelope 是保守的经验分辨率，不是严格误差上界。
+
+固定 `mode_count=8,n_guess=1.7` 是局部 shift-invert 搜索窗，不是全谱扫描。因此，若返回的八个本征对中没有 bound mode，只能记录 `no-bound-found-in-requested-eight`；在没有额外谱覆盖证明时，该案例为 `unsupported`、reason=`spectral-coverage-insufficient-for-no-bound`，相关“无 bound mode”与完整模式数问题均为 `inconclusive`，不能称为有效负物理结果。若返回 bound mode，则稳定性资格只覆盖这次返回的 bound tracks，并必须写 `modal_coverage=search-window-limited`，不得声称物理总模式数。S1 的有限但越门 eigenpair residual、`Im(n_eff)` 或 power-normalization error 归为 `measurement-invalid`，不得归为 `rejected-physics`。若几何 unsupported，不得替换。一个额外数值等级后仍不稳定则停止该几何。isolated hybrid components 的模式不得被误写成单一连接波导的模式。
 
 永久目录：`/home/guoba/projects/summer-research/maxwell-results/progressive-s1-cross-sections/`
 
@@ -579,6 +581,8 @@ S9 不运行模拟。它建立追加式总结，不覆盖 `final-2d-summary`。
 
 ## 16. 全局失败决策树
 
+下列 `power residual/purity/器件功能` 分支适用于 S2 以后有限器件；S1 截面本征问题的 eigenpair residual、normalization 和有限谱窗状态严格按第 7.5 节分类，不套用有限器件的 `rejected-physics` 分支。
+
 ```text
 配置、端口、模式账本和源码身份是否完整？
   否 -> measurement-invalid 或 unsupported；不运行或停止
@@ -670,7 +674,7 @@ S1–S7 的长期理论新模拟上限为 `34+41+60+54+24+30+26=269`。若某个
 - 中文阶段报告；
 - `next-stage-decision.json`，值只能是 `advance`、`stop-complete` 或 `blocked`，并列出证据。
 
-结果 bundle 不覆盖、不原地修订。报告发现错误时产生带 lineage 的新报告版本；原始数据保留。总指挥窗口收到执行结果后，先按第 5.2 节分类，只能提出是否提交下一阶段的证据化建议。只有用户能够书面授权运行、改变预算/门槛、选择下一阶段或解除停止；本规格的批准不能推定任何阶段已获运行许可。
+结果 bundle 不覆盖、不原地修订。报告发现错误时产生带 lineage 的新报告版本；原始数据保留。S1 采用单次原子 authoritative finalize，因此其终局 campaign 永不再写入：若终局报告发现错误，必须由用户另行批准一个 solver 预算为 0 的 report-correction campaign，显式引用原 terminal authority、analysis、raw bundles 和错误说明，发布新报告而不重开原 campaign 或新增 eigensolve。总指挥窗口收到执行结果后，先按第 5.2 节分类，只能提出是否提交下一阶段的证据化建议。只有用户能够书面授权运行、改变预算/门槛、选择下一阶段或解除停止；本规格的批准不能推定任何阶段已获运行许可。
 
 ## 19. 明确不做的事情
 
