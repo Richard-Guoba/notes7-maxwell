@@ -348,14 +348,17 @@ Commit as `feat: gate WP-08D convergence and sensitivity`.
 - [ ] **Step 1: Verify the clean producer and prepare complete preflight evidence**
 
 Run `git status --short` and require no output. Choose a new, absent package
-directory and the exact new v4 campaign output, both outside every prior root:
+directory and the exact new v5 campaign output, both outside every prior root.
+Preserve the rejected v4 inputs, including their real raw log, unchanged:
 
 ```bash
 WP08D_RESULTS=/home/guoba/projects/summer-research/maxwell-results/wp08d-directional-coupler
-WP08D_PREFLIGHT_INPUTS="$WP08D_RESULTS/recovery-complete-preflight-v4-inputs"
-WP08D_V4_OUTPUT="$WP08D_RESULTS/recovery-complete-preflight-v4"
-test ! -e "$WP08D_PREFLIGHT_INPUTS"
-test ! -e "$WP08D_V4_OUTPUT"
+WP08D_V4_INPUTS="$WP08D_RESULTS/recovery-complete-preflight-v4-inputs"
+WP08D_V5_INPUTS="$WP08D_RESULTS/recovery-complete-preflight-v5-inputs"
+WP08D_V5_OUTPUT="$WP08D_RESULTS/recovery-complete-preflight-v5"
+test -f "$WP08D_V4_INPUTS/focused-tests.raw.log"
+test ! -e "$WP08D_V5_INPUTS"
+test ! -e "$WP08D_V5_OUTPUT"
 ```
 
 Run the preparation subcommand once. It launches the following exact pinned
@@ -388,31 +391,32 @@ The operator command is only:
 env PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-preflight-mpl \
   /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
   scripts/run_wp08d_directional_coupler.py prepare-preflight-evidence \
-  --output "$WP08D_V4_OUTPUT" \
-  --evidence-output "$WP08D_PREFLIGHT_INPUTS"
+  --output "$WP08D_V5_OUTPUT" \
+  --evidence-output "$WP08D_V5_INPUTS"
 ```
 
 The subcommand derives, rather than accepts, the exact eight named prior roots
 under `$WP08D_RESULTS`: original preflight, Round 1, Round 2, original results,
 execution history, captured solver output, recovery v2, and recovery v3. It
-rejects a missing root or any overlap involving the v4 output or input package.
+rejects a missing root or any overlap involving the v5 output or input package.
 It must exit zero and create exactly `focused-tests.raw.log`,
 `focused-test-record.json`, and `prior-evidence-inventory.json`. Then run
-preflight with all three explicit inputs and the same exact v4 output:
+preflight with all three explicit inputs and the same exact v5 output:
 
 ```bash
 env PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-preflight-mpl \
   /home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python \
   scripts/run_wp08d_directional_coupler.py preflight \
-  --output "$WP08D_V4_OUTPUT" \
-  --focused-test-record "$WP08D_PREFLIGHT_INPUTS/focused-test-record.json" \
-  --focused-test-log "$WP08D_PREFLIGHT_INPUTS/focused-tests.raw.log" \
-  --prior-evidence-inventory "$WP08D_PREFLIGHT_INPUTS/prior-evidence-inventory.json"
+  --output "$WP08D_V5_OUTPUT" \
+  --focused-test-record "$WP08D_V5_INPUTS/focused-test-record.json" \
+  --focused-test-log "$WP08D_V5_INPUTS/focused-tests.raw.log" \
+  --prior-evidence-inventory "$WP08D_V5_INPUTS/prior-evidence-inventory.json"
 ```
 
 Stop if source identity is dirty or changes, the exact argv/environment/files
-differ, the anchored terminal pytest summary is incomplete, pytest exits
-nonzero, passed is zero, failed/errors/warnings are nonzero, raw-log
+differ, the pytest summary is neither final nor followed immediately by exactly
+one canonical `Elapsed run time = <finite nonnegative decimal> s` Meep footer,
+pytest exits nonzero, passed is zero, failed/errors/warnings are nonzero, raw-log
 bytes/hash/outcome do not agree, the exact prior roots/files/aggregate are
 missing or stale, any output overlaps prior evidence, either geometry/reference
 audit fails, or the preflight manifest does not cover all three evidence files.

@@ -1893,7 +1893,19 @@ def _pytest_outcome(raw_log: bytes) -> dict[str, int]:
         raise ValueError("focused test raw log must be UTF-8") from error
     if not text.strip():
         raise ValueError("focused test raw log must be nonempty")
-    terminal = text.rstrip("\r\n").splitlines()[-1]
+    terminal_lines = text.rstrip("\r\n").splitlines()
+    terminal = terminal_lines[-1]
+    footer = re.fullmatch(
+        r"Elapsed run time = (?P<seconds>(?:0|[1-9]\d*)\.\d+) s",
+        terminal,
+    )
+    if footer is not None:
+        seconds = float(footer.group("seconds"))
+        if not math.isfinite(seconds) or seconds < 0.0 or len(terminal_lines) < 2:
+            raise ValueError(
+                "focused test raw log lacks a complete terminal pytest summary"
+            )
+        terminal = terminal_lines[-2]
     component = (
         r"\d+\s+(?:passed|failed|errors?|warnings?|skipped|deselected|xfailed|xpassed)"
     )

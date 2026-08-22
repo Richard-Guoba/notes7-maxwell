@@ -393,8 +393,12 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
 ) -> None:
     """Preparation must run the pinned matrix and derive every authoritative root."""
     source = _source_identity()
-    raw_log_bytes = b"." * 238 + b"\n238 passed in 797.12s (0:13:17)\n"
-    output = tmp_path / "recovery-complete-preflight-v4"
+    raw_log_bytes = (
+        b"." * 238
+        + b"\n238 passed in 797.12s (0:13:17)\n"
+        + b"Elapsed run time = 713.7601 s\n"
+    )
+    output = tmp_path / "recovery-complete-preflight-v5"
     expected_roots, expected_files = _authoritative_inventory_fixture(output)
     package = tmp_path / "prepared"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
@@ -460,6 +464,24 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
         (b"1 failed, 1 passed in 1.00s\n", 1, "successful"),
         (b"1 error, 1 passed in 1.00s\n", 1, "successful"),
         (b"1 passed, 1 warning in 1.00s\n", 0, "successful"),
+        (b"1 passed in 1.00s\narbitrary trailing output\n", 0, "terminal"),
+        (
+            b"1 passed in 1.00s\nElapsed run time = 1.0 s\n"
+            b"Elapsed run time = 2.0 s\n",
+            0,
+            "terminal",
+        ),
+        (b"1 passed in 1.00s\nElapsed run time = NaN s\n", 0, "terminal"),
+        (b"1 passed in 1.00s\nElapsed run time = inf s\n", 0, "terminal"),
+        (b"1 passed in 1.00s\nElapsed run time = -1.0 s\n", 0, "terminal"),
+        (b"1 passed in 1.00s\nElapsed run time = 1.0 seconds\n", 0, "terminal"),
+        (b"1 passed in 1.00s\n\nElapsed run time = 1.0 s\n", 0, "terminal"),
+        (
+            b"1 passed in 1.00s\nintervening content\n"
+            b"Elapsed run time = 1.0 s\n",
+            0,
+            "terminal",
+        ),
     ],
 )
 def test_prepare_preflight_evidence_rejects_unusable_test_results(
@@ -470,7 +492,7 @@ def test_prepare_preflight_evidence_rejects_unusable_test_results(
     match: str,
 ) -> None:
     """Preparation cannot turn an unusable run into accepted evidence."""
-    output = tmp_path / "recovery-complete-preflight-v4"
+    output = tmp_path / "recovery-complete-preflight-v5"
     _authoritative_inventory_fixture(output)
     monkeypatch.setattr(
         campaign, "producer_identity", lambda **_: _source_identity()
@@ -501,12 +523,12 @@ def test_prepare_preflight_evidence_rejects_prior_root_overlap(
     tmp_path: Path, monkeypatch, nested_kind: str
 ) -> None:
     """Neither new campaign state nor its input package may enter prior evidence."""
-    canonical_output = tmp_path / "recovery-complete-preflight-v4"
+    canonical_output = tmp_path / "recovery-complete-preflight-v5"
     _authoritative_inventory_fixture(canonical_output)
     output = canonical_output
     package = tmp_path / "prepared"
     if nested_kind == "campaign-output":
-        output = tmp_path / "preflight" / "recovery-complete-preflight-v4"
+        output = tmp_path / "preflight" / "recovery-complete-preflight-v5"
     else:
         package = tmp_path / "preflight" / "prepared"
     monkeypatch.setattr(
@@ -535,7 +557,7 @@ def test_prepare_preflight_cli_rejects_caller_supplied_test_or_root_evidence(
     tmp_path: Path, monkeypatch
 ) -> None:
     """The preparation interface must expose no caller-controlled trust input."""
-    output = tmp_path / "recovery-complete-preflight-v4"
+    output = tmp_path / "recovery-complete-preflight-v5"
     roots, _ = _authoritative_inventory_fixture(output)
     raw_log = tmp_path / "caller.log"
     raw_log.write_text("1 passed in 0.01s\n", encoding="utf-8")

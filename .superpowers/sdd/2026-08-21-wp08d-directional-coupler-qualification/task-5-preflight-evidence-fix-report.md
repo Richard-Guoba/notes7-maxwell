@@ -184,10 +184,13 @@ itself through the current `sys.executable`, under an exact three-variable
 environment, with combined stdout/stderr written directly to the package log
 and flushed with `fsync`. Focused-test record schema v2 retains the actual
 argv, exact environment, working directory, exit code, clean source identity,
-selected files, parsed outcome, and raw-log bytes/hash. The parser accepts only
-a complete final pytest summary line with a duration; exit zero, at least one
-pass, and zero failures, errors, and warnings are mandatory. Caller log,
-exit-code, and root arguments were removed.
+selected files, parsed outcome, and raw-log bytes/hash. The round-2 parser
+accepted only a complete final pytest summary line with a duration; exit zero,
+at least one pass, and zero failures, errors, and warnings were mandatory.
+Caller log, exit-code, and root arguments were removed. A subsequent real v4
+preparation exposed one omitted valid form: Meep appended its canonical
+`Elapsed run time = 713.7601 s` atexit footer immediately after pytest's valid
+summary, so v4 correctly failed closed but could not publish prepared evidence.
 
 The fixed eight-root layout is now derived from the nearest complete campaign
 root above the requested output. Both preparation and preflight require the
@@ -222,5 +225,41 @@ process inherited 65 unrelated variables, then passed after the runner switched
 to the exact recorded environment (`1 passed in 0.47s`). The exact minimal
 environment also ran all artifact tests successfully (`6 passed in 0.86s`).
 The final combined campaign/backend/artifact verification passed all 108 tests
-in 159.99 seconds.
-No simulation, permanent-result write, or repository-wide pytest was performed.
+in 159.99 seconds. No simulation, permanent-result write, or repository-wide
+pytest was performed during round-2 development verification. The later
+authorized real v4 preparation wrote the durable v4 raw-log input before the
+footer mismatch stopped preparation; that rejected v4 input is retained.
+
+## Review fix round 3 — canonical Meep atexit footer
+
+The retained real v4 raw log confirmed that pytest's valid terminal summary
+was followed immediately by exactly one Meep atexit line:
+
+```text
+Elapsed run time = 713.7601 s
+```
+
+The parser now accepts either the complete pytest summary as the final line or
+that summary followed immediately by one canonical anchored Meep footer whose
+decimal seconds are finite and nonnegative. It examines only the final line,
+or the immediately preceding line after recognizing the footer; it never scans
+backward for an arbitrary earlier summary. Arbitrary trailing content, repeated
+footers, `NaN`, infinity, negative or malformed seconds, and blank or nonblank
+intervening lines all remain fail-closed.
+
+Both authoritative Task 5 workflows now preserve the rejected
+`recovery-complete-preflight-v4-inputs` raw evidence and use the new namespaces
+`recovery-complete-preflight-v5-inputs` and
+`recovery-complete-preflight-v5`. The eight prior roots, geometry, stage chain,
+gates, schedules, and selection logic are unchanged.
+
+The focused RED/Green and preflight verification was:
+
+```text
+1 failed, 14 passed, 64 deselected in 0.70s
+15 passed, 64 deselected in 0.71s
+48 passed, 31 deselected in 7.72s
+```
+
+No simulation, permanent-result write, full nine-file matrix, or repository-wide
+pytest was performed for this round.
