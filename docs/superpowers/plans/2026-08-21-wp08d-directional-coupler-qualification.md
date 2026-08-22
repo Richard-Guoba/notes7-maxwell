@@ -414,9 +414,10 @@ env PYTHONPATH=notes/07_photon_modes_waveguides_and_loss PYTHONDONTWRITEBYTECODE
 ```
 
 Stop if source identity is dirty or changes, the exact argv/environment/files
-differ, the pytest summary is neither final nor followed immediately by exactly
-one canonical `Elapsed run time = <finite nonnegative decimal> s` Meep footer,
-pytest exits nonzero, passed is zero, failed/errors/warnings are nonzero, raw-log
+differ, the pytest summary is neither final nor followed by exactly one
+canonical `Elapsed run time = <finite nonnegative decimal> s` Meep footer,
+either immediately or after exactly one empty separator line, pytest exits
+nonzero, passed is zero, failed/errors/warnings are nonzero, raw-log
 bytes/hash/outcome do not agree, the exact prior roots/files/aggregate are
 missing or stale, any output overlaps prior evidence, either geometry/reference
 audit fails, or the preflight manifest does not cover all three evidence files.

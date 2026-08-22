@@ -1906,6 +1906,12 @@ def _pytest_outcome(raw_log: bytes) -> dict[str, int]:
                 "focused test raw log lacks a complete terminal pytest summary"
             )
         terminal = terminal_lines[-2]
+        if terminal == "":
+            if len(terminal_lines) < 3:
+                raise ValueError(
+                    "focused test raw log lacks a complete terminal pytest summary"
+                )
+            terminal = terminal_lines[-3]
     component = (
         r"\d+\s+(?:passed|failed|errors?|warnings?|skipped|deselected|xfailed|xpassed)"
     )

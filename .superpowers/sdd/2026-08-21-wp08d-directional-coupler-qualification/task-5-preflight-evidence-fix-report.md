@@ -188,9 +188,10 @@ selected files, parsed outcome, and raw-log bytes/hash. The round-2 parser
 accepted only a complete final pytest summary line with a duration; exit zero,
 at least one pass, and zero failures, errors, and warnings were mandatory.
 Caller log, exit-code, and root arguments were removed. A subsequent real v4
-preparation exposed one omitted valid form: Meep appended its canonical
-`Elapsed run time = 713.7601 s` atexit footer immediately after pytest's valid
-summary, so v4 correctly failed closed but could not publish prepared evidence.
+preparation exposed one omitted valid form: Meep appended one empty separator
+line and its canonical `Elapsed run time = 713.7601 s` atexit footer after
+pytest's valid summary, so v4 correctly failed closed but could not publish
+prepared evidence.
 
 The fixed eight-root layout is now derived from the nearest complete campaign
 root above the requested output. Both preparation and preflight require the
@@ -233,19 +234,17 @@ footer mismatch stopped preparation; that rejected v4 input is retained.
 ## Review fix round 3 — canonical Meep atexit footer
 
 The retained real v4 raw log confirmed that pytest's valid terminal summary
-was followed immediately by exactly one Meep atexit line:
+was followed by exactly one empty separator line and one Meep atexit line:
 
 ```text
 Elapsed run time = 713.7601 s
 ```
 
-The parser now accepts either the complete pytest summary as the final line or
-that summary followed immediately by one canonical anchored Meep footer whose
-decimal seconds are finite and nonnegative. It examines only the final line,
-or the immediately preceding line after recognizing the footer; it never scans
-backward for an arbitrary earlier summary. Arbitrary trailing content, repeated
-footers, `NaN`, infinity, negative or malformed seconds, and blank or nonblank
-intervening lines all remain fail-closed.
+The round-3 parser accepted either the complete pytest summary as the final
+line or that summary followed immediately by one canonical anchored Meep
+footer whose decimal seconds were finite and nonnegative. It did not accept
+the observed empty separator, so the real v4 form still failed closed. It did
+not reverse-scan arbitrary earlier output.
 
 Both authoritative Task 5 workflows now preserve the rejected
 `recovery-complete-preflight-v4-inputs` raw evidence and use the new namespaces
@@ -263,3 +262,36 @@ The focused RED/Green and preflight verification was:
 
 No simulation, permanent-result write, full nine-file matrix, or repository-wide
 pytest was performed for this round.
+
+## Review fix round 4 — exact retained-v4 separator
+
+Byte inspection of the retained v4 log established the exact terminal suffix:
+
+```text
+266 passed in 811.43s (0:13:31)
+
+Elapsed run time = 713.7601 s
+```
+
+The preparation regression fixture now uses those exact terminal bytes. The
+parser accepts the summary as final, the footer immediately after the summary,
+or the footer after exactly one empty line as observed. Recognition remains
+bounded to the last one, two, or three lines. Two or more empty lines,
+whitespace on the separator, arbitrary intervening or trailing content,
+multiple footers, and malformed footer values remain rejected; there is no
+reverse scan.
+
+The plan and authoritative Task 5 brief state the same corrected suffix
+contract and continue to preserve v4 inputs while directing the next attempt
+to the v5 namespaces. Inventory roots, geometry, stages, gates, schedules, and
+selection were not changed.
+
+Focused RED/Green and preflight verification was:
+
+```text
+2 failed, 17 passed, 64 deselected in 1.12s
+19 passed, 64 deselected in 0.66s
+49 passed, 34 deselected in 7.60s
+```
+
+No simulation, result write, full matrix, or repository-wide pytest was run.

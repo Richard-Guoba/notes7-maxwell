@@ -394,9 +394,8 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
     """Preparation must run the pinned matrix and derive every authoritative root."""
     source = _source_identity()
     raw_log_bytes = (
-        b"." * 238
-        + b"\n238 passed in 797.12s (0:13:17)\n"
-        + b"Elapsed run time = 713.7601 s\n"
+        b"266 passed in 811.43s (0:13:31)\n\n"
+        b"Elapsed run time = 713.7601 s\n"
     )
     output = tmp_path / "recovery-complete-preflight-v5"
     expected_roots, expected_files = _authoritative_inventory_fixture(output)
@@ -438,7 +437,7 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
         "working_directory": str(campaign.PROJECT_ROOT),
         "selected_test_files": EXPECTED_FOCUSED_TEST_FILES,
         "exit_code": 0,
-        "outcome": {"passed": 238, "failed": 0, "errors": 0, "warnings": 0},
+        "outcome": {"passed": 266, "failed": 0, "errors": 0, "warnings": 0},
         "raw_log": {
             "path": "focused-tests.raw.log",
             "bytes": len(raw_log_bytes),
@@ -453,6 +452,26 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
     assert inventory["aggregate_sha256"] == artifacts._fingerprint(
         {"roots": inventory["roots"], "files": inventory["files"]}
     )
+
+
+@pytest.mark.parametrize(
+    "raw_log_bytes",
+    [
+        b"1 passed in 1.00s\n",
+        b"1 passed in 1.00s\nElapsed run time = 1.0 s\n",
+        b"1 passed in 1.00s\n\nElapsed run time = 1.0 s\n",
+    ],
+)
+def test_pytest_outcome_accepts_only_the_three_terminal_forms(
+    raw_log_bytes: bytes,
+) -> None:
+    """The footer contract permits no footer, adjacency, or one empty separator."""
+    assert campaign._pytest_outcome(raw_log_bytes) == {
+        "passed": 1,
+        "failed": 0,
+        "errors": 0,
+        "warnings": 0,
+    }
 
 
 @pytest.mark.parametrize(
@@ -475,7 +494,8 @@ def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
         (b"1 passed in 1.00s\nElapsed run time = inf s\n", 0, "terminal"),
         (b"1 passed in 1.00s\nElapsed run time = -1.0 s\n", 0, "terminal"),
         (b"1 passed in 1.00s\nElapsed run time = 1.0 seconds\n", 0, "terminal"),
-        (b"1 passed in 1.00s\n\nElapsed run time = 1.0 s\n", 0, "terminal"),
+        (b"1 passed in 1.00s\n\n\nElapsed run time = 1.0 s\n", 0, "terminal"),
+        (b"1 passed in 1.00s\n \nElapsed run time = 1.0 s\n", 0, "terminal"),
         (
             b"1 passed in 1.00s\nintervening content\n"
             b"Elapsed run time = 1.0 s\n",
