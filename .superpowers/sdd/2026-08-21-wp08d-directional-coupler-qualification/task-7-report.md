@@ -271,3 +271,79 @@ historical source set correctly contains the runner but not the later
 assembler. This is not relaxed: the assembler parses the exact declaration
 from that historical commit and rejects coherent omissions or additions. New
 producer identities include both scripts through the current source ledger.
+
+## Fix round 2 — full carrier, artifact, modal, and selection authentication (2026-08-22)
+
+Fix round 1 remains **NEEDS FIXES** under review `74e8e8d`: two Critical and
+four Important findings were confirmed against the code and immutable v6
+schema. Fix round 2 addresses those findings without modifying permanent
+evidence, changing any physical gate, or running a simulation.
+
+### RED/GREEN record
+
+The first isolated round-2 selection exercised the missing behavior and
+reported `21 failed, 4 passed, 48 deselected in 12.88s`. Failures included
+right-ledger port/direction/amplitude and legacy fields, omitted raw identities,
+negative runtime, metadata execution mismatch, a structurally valid but wrong
+field grid, fragmented/trailing focused-test output, unauthenticated candidate
+selection, and non-exact rejection parent failures. Subsequent isolated tests
+covered a coherently rehashed full convergence parent, all exact PML/padding
+variants, physical-failure finalist exclusion, and completed Round 2 with no
+passing candidate. The final scoped report suite, including the four
+schema-carrier omission regressions, passed:
+
+```text
+79 passed in 36.44s
+```
+
+The exact ten-file Task 7 matrix passed:
+
+```text
+358 passed in 809.81s (0:13:29)
+Elapsed run time = 739.5796 s
+```
+
+### Independent validation added
+
+- Convergence is now bound to the selected Round 2 canonical input with only
+  `solver.resolution` removed. Physics, wavelength, material, source, complete
+  path geometry, fixed boundaries, ports, path/sample identity, and
+  monitor/PML clearances are recomputed rather than inferred from booleans.
+- Every v6-declared source/stage/condition/candidate identity is mandatory and
+  cross-bound across result, manifest, record, and execution history. Historical
+  v6 campaign manifests do not declare aggregation/history fields; no fields
+  are invented. Their authenticated substitutes are the enclosing wrapper's
+  `aggregation_execution_id`, each non-preflight `summary.producer_execution`,
+  and exact predecessor aggregation/history path and hash.
+- Runtime and decay are finite and nonnegative; metadata execution and runtime
+  match the result; solver completion lines are structurally valid; PNGs decode
+  as nonempty PNG images; and NPZ coordinates/shapes match the canonical
+  interior cell and resolution. True orphan bundles or histories are rejected.
+- Right modal ledgers authenticate port names, outward direction semantics,
+  amplitude/power equality, legacy ratio, minimum purity, invalidity fields,
+  coverage, and usability/acceptance fields. Left ledgers remain diagnostic.
+- Candidate audits, failure-class exclusion, tie-break ordering/evidence, and
+  finalist selection are recomputed. Honest no-basin and completed-R2/no-pass
+  rejections both require exact zero-call descendants.
+- Convergence declarations and sensitivity `parent_failures` exactly equal the
+  recomputed gates. Boundary sensitivity values are exactly `0.75/1.25 um` PML
+  and `1.25/1.75 um` padding with their dependent cell changes.
+- Focused-test logs require exactly one terminal pytest summary and permit only
+  the canonical optional Meep elapsed-time footer.
+
+Fresh assembly from unchanged permanent v6 evidence remained
+`rejected_convergence`, with only `R14` and `R18` imbalance above `0.02` and
+37 authenticated raw bundles. A fresh `/tmp` assembly was byte-identical to all
+four tracked report outputs. Permanent summary hashes remain
+`be1924bc...`, `59d81cfb...`, `2c08ffe...`, `e7327eed...`, and `5619daff...`.
+
+Current tracked hashes before commit:
+
+```text
+assembler       78b2f63c9a81b2085a14f98323d977233304a40e3a500ab35f3e8de5114af155
+report tests    1d61d76ee5f69ad2dee31494fb1f44e0eb1887dff3d4cde4337090ddceea8394
+Markdown report d8ea783f4269983f11b2438f20faee53cec83e5914cc647984ae6b66cfa87df2
+evidence JSON   91d044df6c4a749c39c134f400ad5417bd8d9e4917d30130bc4478edefccb073
+result CSV      3ecbf94b1b35dac4196062a05162becda5d15a27986b560811a6837ed339d241
+plot CSV        cf2c1eb1424ca2b0c5ccf6af9d3cce63254167717e6200b92eeb456bef2bd84b
+```

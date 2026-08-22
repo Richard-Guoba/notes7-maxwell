@@ -4,12 +4,15 @@ import ast
 from copy import deepcopy
 from functools import lru_cache
 import hashlib
+import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from scripts.assemble_wp08d_directional_coupler_report import assemble_wp08d, write_outputs
 
@@ -67,6 +70,7 @@ def _execution(
     condition: str | None = None,
     candidate: str | None = None,
     resolution: int | None = None,
+    nonce: str = "",
 ) -> dict[str, object]:
     command_stage = "converge" if stage == "convergence" else stage
     argv = ["scripts/run_wp08d_directional_coupler.py", command_stage, "--output", str(root)]
@@ -79,7 +83,7 @@ def _execution(
         ])
     record: dict[str, object] = {
         "argv": argv,
-        "created_ns": int(hashlib.sha256(f"{stage}:{condition}".encode()).hexdigest()[:12], 16),
+        "created_ns": int(hashlib.sha256(f"{stage}:{condition}:{nonce}".encode()).hexdigest()[:12], 16),
         "cwd": "/tmp/wp08d-fixture-producer",
         "interpreter": "/fixture/python3.11",
         "source_identity": source,
@@ -123,15 +127,16 @@ def _manifest(directory: Path, *, stage: str | None = None, source: dict[str, ob
         )
     else:
         result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        previous = json.loads((directory / "manifest.json").read_text(encoding="utf-8")) if (directory / "manifest.json").exists() else {}
         record.update(
             fingerprint=directory.name,
             source_identity=result["source_identity"],
             source_identity_sha256=_fingerprint(result["source_identity"]),
             case_id=result["case_id"],
             resolution=result["resolution"],
-            stage=result["stage"],
-            condition=result["condition"],
-            candidate_fingerprint=result["candidate_fingerprint"],
+            stage=result.get("stage", previous.get("stage")),
+            condition=result.get("condition", previous.get("condition")),
+            candidate_fingerprint=result.get("candidate_fingerprint", previous.get("candidate_fingerprint")),
             study_id=result["study_id"],
             parent_case=result["parent_case"],
             execution=result["execution"],
@@ -141,6 +146,8 @@ def _manifest(directory: Path, *, stage: str | None = None, source: dict[str, ob
 
 
 def _ledger(port: str, flux: float) -> dict[str, object]:
+    forward = flux * 0.99
+    backward = flux * 0.001
     return {
         "port_name": port,
         "configured_bands": [1],
@@ -151,15 +158,15 @@ def _ledger(port: str, flux: float) -> dict[str, object]:
         "band_records": [{
             "band_index": 1,
             "classification": "propagating",
-            "forward_amplitude": {"real": flux ** 0.5, "imag": 0.0},
-            "backward_amplitude": {"real": (flux * 0.001) ** 0.5, "imag": 0.0},
+            "forward_amplitude": {"real": forward ** 0.5, "imag": 0.0},
+            "backward_amplitude": {"real": backward ** 0.5, "imag": 0.0},
             "group_velocity": 1.0,
             "kpoint": [1.0, 0.0, 0.0],
             "dominant_kpoint": [1.0, 0.0, 0.0],
             "incoming_direction_index": 1,
             "outgoing_direction_index": 0,
-            "forward_power": flux * 0.99,
-            "backward_power": flux * 0.001,
+            "forward_power": forward,
+            "backward_power": backward,
         }],
         "forward_modal_total": flux * 0.99,
         "backward_modal_total": flux * 0.001,
@@ -169,11 +176,13 @@ def _ledger(port: str, flux: float) -> dict[str, object]:
         "modal_coverage_fraction": 0.989,
         "unrepresented_signed_monitor_flux": flux * 0.011,
         "purity": 1.0,
-        # Deliberately false: assembly must derive validity from operands.
-        "purity_usable": False,
-        "purity_accepted": False,
-        "search_complete": False,
-        "coverage_consistent": False,
+        "legacy_forward_mode_over_signed_flux_ratio": forward / flux,
+        "minimum_purity": 0.95,
+        "invalidity_reasons": [],
+        "purity_usable": True,
+        "purity_accepted": True,
+        "search_complete": True,
+        "coverage_consistent": True,
     }
 
 
@@ -266,11 +275,18 @@ def _canonical_case(
     by_name["bar_coupling"].update(start=[-half, -coupled_y], end=[half, -coupled_y])
     by_name["active_departure"].update(start=[half, -coupled_y], length_um=transition_length_um, offset_um=-(2.53 - coupled_y))
     by_name["bar_right_lead"]["start"] = [right, -2.53]
-    by_name["passive_left_lead"]["end"] = [left, 2.53]
+    by_name["passive_left_lead"]["start"] = [left, 2.53]
     by_name["passive_approach"].update(start=[left, 2.53], length_um=transition_length_um, offset_um=-(2.53 - coupled_y))
     by_name["cross_coupling"].update(start=[-half, coupled_y], end=[half, coupled_y])
     by_name["passive_departure"].update(start=[half, coupled_y], length_um=transition_length_um, offset_um=2.53 - coupled_y)
     by_name["cross_right_lead"]["start"] = [right, 2.53]
+    for port in case["ports"]:
+        path = by_name[port["path_name"]]
+        fraction = (port["position_um"][0] - path["start"][0]) / (
+            path["end"][0] - path["start"][0]
+        )
+        port["sample_index"] = round(fraction * (path["samples"] - 1))
+    case["canonical_geometry"] = {"paths": deepcopy(case["geometry"]["paths"])}
     return case
 
 
@@ -327,22 +343,34 @@ def _bundle(root: Path, name: str, source: dict[str, object], *, stage: str, con
         "condition": condition,
         "candidate_fingerprint": candidate,
         "geometry_audit": _geometry_audit(factors),
+        "geometry": {"canonical_geometry": input_record["canonical_geometry"]},
         "execution": execution,
         "execution_history_sha256": execution_history_sha256,
     }
     _write_json(directory / "result.json", result)
     _write_json(directory / "input.json", input_record)
-    np.savez(
+    boundaries = input_record["boundaries"]
+    spans = [value - 2.0 * boundaries["pml_um"] for value in boundaries["cell_size_um"]]
+    x = np.linspace(-spans[0] / 2.0, spans[0] / 2.0, round(spans[0] * resolution) + 2)
+    y = np.linspace(-spans[1] / 2.0, spans[1] / 2.0, round(spans[1] * resolution) + 2)
+    np.savez_compressed(
         directory / "fields.npz",
-        x=np.array([0.0, 1.0]),
-        y=np.array([0.0, 1.0]),
-        epsilon=np.ones((2, 2)),
-        ez=np.ones((2, 2)),
+        x=x,
+        y=y,
+        epsilon=np.ones((x.size, y.size)),
+        ez=np.ones((x.size, y.size), dtype=np.complex128),
     )
-    png = b"\x89PNG\r\n\x1a\nfixture"
+    png_buffer = io.BytesIO()
+    Image.new("RGB", (4, 3), "white").save(png_buffer, format="PNG")
+    png = png_buffer.getvalue()
     (directory / "permittivity.png").write_bytes(png)
     (directory / "field_ez_magnitude.png").write_bytes(png)
-    (directory / "solver.log").write_text("run 0 finished at t = 1\n", encoding="utf-8")
+    cell = input_record["boundaries"]["cell_size_um"]
+    (directory / "solver.log").write_text(
+        f"Computational cell is {cell[0]:g} x {cell[1]:g} x 0 with resolution "
+        f"{resolution}\nrun 0 finished at t = 1 (20 timesteps)\n",
+        encoding="utf-8",
+    )
     (directory / "run-metadata.log").write_text(
         "\n".join((
             "case_id=wp08d-directional-coupler",
@@ -415,6 +443,59 @@ def _factor_key_for_test(factors: dict[str, float]) -> tuple[float, float, float
     )
 
 
+def _candidate_audit_for_test(record: dict[str, object]) -> dict[str, object]:
+    result = json.loads((Path(record["result_path"]) / "result.json").read_text())
+    metrics = result["metrics"]
+    incident = metrics["incident_flux_power"]
+    fluxes = metrics["physical_port_fluxes"]
+    normalized = {name: value / incident for name, value in fluxes.items()}
+    total = sum(fluxes.values()) / incident
+    forward = (fluxes["bar_right"] + fluxes["cross_right"]) / incident
+    imbalance = abs(fluxes["bar_right"] - fluxes["cross_right"]) / (
+        fluxes["bar_right"] + fluxes["cross_right"]
+    )
+    residual = 1.0 - total
+    failures = []
+    if abs(residual) > 0.02:
+        failures.append("power residual exceeds 0.02")
+    if max(0.0, total - 1.0, forward - 1.0) > 0.0:
+        failures.append("outgoing power overshoot")
+    if imbalance > 0.02:
+        failures.append("right-output imbalance exceeds 0.02")
+    factors = record["factors"]
+    return {
+        "accepted": not failures,
+        "exclusion_reasons": failures,
+        "factors": factors,
+        "left_port_modal_diagnostics": metrics["left_port_modal_diagnostics"],
+        "normalized_physical_port_fluxes": normalized,
+        "physical_port_fluxes": fluxes,
+        "physical_signed_residual": residual,
+        "signed_residual": residual,
+        "signed_split_error": normalized["bar_right"] - normalized["cross_right"],
+        "score_operands": {
+            "absolute_signed_residual": abs(residual),
+            "aggregate_purity": 1.0,
+            "coupling_length_um": factors["coupling_length_um"],
+            "forward_transmission": forward,
+            "gap_um": factors["gap_um"],
+            "imbalance": imbalance,
+            "minimum_right_purity": 1.0,
+            "transition_length_um": factors["transition_length_um"],
+        },
+    }
+
+
+def _candidate_score_for_test(audit: dict[str, object]) -> list[float]:
+    score = audit["score_operands"]
+    return [
+        score["imbalance"], score["absolute_signed_residual"],
+        -score["minimum_right_purity"], -score["aggregate_purity"],
+        -score["forward_transmission"], score["transition_length_um"],
+        score["coupling_length_um"], -score["gap_um"],
+    ]
+
+
 def _round2_factors() -> list[dict[str, float]]:
     result = [
         {"gap_um": gap, "coupling_length_um": length, "transition_length_um": 12.0}
@@ -430,6 +511,7 @@ def _round2_factors() -> list[dict[str, float]]:
 
 
 def _stage(root: Path, source: dict[str, object], name: str, summary: dict[str, object], predecessor: Path | None = None) -> Path:
+    summary["producer_execution"] = _execution(root, source, name, nonce="producer")
     execution = _execution(root, source, name)
     directory = root / name / str(execution["execution_id"])
     wrapper = {
@@ -447,10 +529,16 @@ def _stage(root: Path, source: dict[str, object], name: str, summary: dict[str, 
     }
     if predecessor is not None:
         predecessor_path = predecessor / "summary.json"
+        predecessor_wrapper = json.loads(predecessor_path.read_text(encoding="utf-8"))
+        predecessor_execution = predecessor_wrapper["execution"]
+        history = Path(predecessor_execution["execution_history_path"])
         wrapper["predecessor_summary"] = {
-            "stage": json.loads(predecessor_path.read_text(encoding="utf-8"))["stage"],
+            "stage": predecessor_wrapper["stage"],
             "path": str(predecessor_path),
             "sha256": hashlib.sha256(predecessor_path.read_bytes()).hexdigest(),
+            "aggregation_execution_id": predecessor_execution["execution_id"],
+            "history_path": str(history),
+            "history_sha256": hashlib.sha256(history.read_bytes()).hexdigest(),
         }
     _write_json(directory / "summary.json", wrapper)
     _manifest(directory, stage=name, source=source)
@@ -480,7 +568,7 @@ def evidence_fixture(tmp_path: Path, *, qualifying: bool = True) -> Path:
         files.append({"root": name, "path": "evidence.json", "bytes": prior_file.stat().st_size, "sha256": hashlib.sha256(prior_file.read_bytes()).hexdigest()})
     preflight_execution = _execution(root, source, "preflight")
     preflight = root / "preflight" / str(preflight_execution["execution_id"])
-    raw_log = b"278 passed in 1.23s\n"
+    raw_log = b"278 passed in 1.23s\n\nElapsed run time = 1.0000 s\n"
     (preflight / "focused-tests.raw.log").parent.mkdir(parents=True, exist_ok=True)
     (preflight / "focused-tests.raw.log").write_bytes(raw_log)
     focused_files = [
@@ -584,6 +672,8 @@ def evidence_fixture(tmp_path: Path, *, qualifying: bool = True) -> Path:
         _record(root, source, stage="screen-round2", condition=f"r2-{index}", factors=factors, resolution=10, metrics=_metrics() if factors == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0} else _metrics(bar=49.5, cross=48.5))
         for index, factors in enumerate(_round2_factors())
     ]
+    for record in round2:
+        record["candidate_audit"] = _candidate_audit_for_test(record)
     finalist = next(item for item in round2 if item["factors"] == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0})
     finalist_fingerprint = finalist["candidate_fingerprint"]
     round2_summary = round_summary(round2, "round2")
@@ -598,7 +688,32 @@ def evidence_fixture(tmp_path: Path, *, qualifying: bool = True) -> Path:
             "ranking_score": [basin_imbalance, 0.0, -1.0, -1.0, -0.98, 0.4, 8.0],
         },
         "finalist": finalist,
-        "finalist_selection": {"finalist": finalist},
+        "candidate_audits": [item["candidate_audit"] for item in round2],
+        "finalist_selection": {
+            "accepted": True,
+            "classification": "screening_candidate_selected",
+            "finalist": finalist,
+            "tie_break_order": [
+                "imbalance", "absolute_signed_residual", "minimum_right_purity_desc",
+                "aggregate_purity_desc", "forward_transmission_desc",
+                "transition_length", "coupling_length", "gap_desc",
+            ],
+            "tie_break_evidence": [
+                {"fingerprint": item["candidate_fingerprint"], "score": _candidate_score_for_test(item["candidate_audit"])}
+                for item in sorted(
+                    (item for item in round2 if item["candidate_audit"]["accepted"]),
+                    key=lambda item: _candidate_score_for_test(item["candidate_audit"]),
+                )
+            ],
+            "candidate_audits": [
+                {
+                    "fingerprint": item["candidate_fingerprint"],
+                    "factors": item["factors"],
+                    "audit": item["candidate_audit"],
+                }
+                for item in round2
+            ],
+        },
     })
     round2_stage = _stage(root, source, "screen-round2", round2_summary, round1_stage)
 
@@ -636,8 +751,12 @@ def evidence_fixture(tmp_path: Path, *, qualifying: bool = True) -> Path:
         "screening_finalist_fingerprint": finalist_fingerprint,
         "records": convergence,
         "convergence_identity": convergence_identity,
-        "r14_to_r18_transmission_drift": 999.0,
-        "failures": [] if qualifying else ["upstream text is not authoritative"],
+        "r14_to_r18_transmission_drift": 0.0,
+        "eligible_for_sensitivity": qualifying,
+        "failures": [] if qualifying else [
+            "R14: right-output imbalance exceeds 0.02",
+            "R18: right-output imbalance exceeds 0.02",
+        ],
     }, round2_stage)
 
     sensitivities = []
@@ -732,8 +851,11 @@ def early_screening_fixture(tmp_path: Path) -> Path:
         if item["factors"]["gap_um"] == 0.4 and item["factors"]["coupling_length_um"] == 10.0
     )
     _rewrite_bundle(record, lambda result: result.update(metrics=_metrics(bar=54.0, cross=44.0)))
-    _rewrite_stage(root, "screen-round2", lambda wrapper: wrapper["summary"].clear())
-    _rewrite_stage(root, "screen-round2", lambda wrapper: wrapper["summary"].update({
+    def reset_summary(wrapper, values):
+        producer = wrapper["summary"]["producer_execution"]
+        wrapper["summary"].clear()
+        wrapper["summary"].update(producer_execution=producer, **values)
+    _rewrite_stage(root, "screen-round2", lambda wrapper: reset_summary(wrapper, {
         "classification": "not_run_no_valid_broad_bracket",
         "round": "round2",
         "records": [],
@@ -745,20 +867,53 @@ def early_screening_fixture(tmp_path: Path) -> Path:
         "finalist": None,
         "finalist_selection": {"accepted": False},
     }))
-    _rewrite_stage(root, "convergence", lambda wrapper: wrapper["summary"].clear())
-    _rewrite_stage(root, "convergence", lambda wrapper: wrapper["summary"].update({
+    _rewrite_stage(root, "convergence", lambda wrapper: reset_summary(wrapper, {
         "classification": "not_run_screen_rejected",
         "records": [],
         "failures": ["screening does not contain one selected authenticated finalist"],
         "solver_invocation_count": 0,
     }))
-    _rewrite_stage(root, "sensitivity", lambda wrapper: wrapper["summary"].clear())
-    _rewrite_stage(root, "sensitivity", lambda wrapper: wrapper["summary"].update({
+    _rewrite_stage(root, "sensitivity", lambda wrapper: reset_summary(wrapper, {
         "classification": "not_run_parent_rejected",
         "records": [],
         "parent_failures": ["convergence has no verified R18 parent"],
         "solver_invocation_count": 0,
     }))
+    _prune_unreferenced_campaign(root)
+    return root
+
+
+def completed_no_passing_round2_fixture(tmp_path: Path) -> Path:
+    root = evidence_fixture(tmp_path)
+    summary_path = next((root / "screen-round2").glob("*/summary.json"))
+    wrapper = json.loads(summary_path.read_text(encoding="utf-8"))
+    for record in wrapper["summary"]["records"]:
+        _rewrite_bundle(record, lambda result: result.update(metrics=_metrics(bar=54.0, cross=44.0)))
+        record["candidate_audit"] = _candidate_audit_for_test(record)
+    summary = wrapper["summary"]
+    summary["candidate_audits"] = [item["candidate_audit"] for item in summary["records"]]
+    summary.update(classification="rejected_no_passing_candidate", finalist=None)
+    summary["finalist_selection"] = {
+        "accepted": False, "classification": "rejected_no_passing_candidate",
+        "finalist": None, "tie_break_evidence": [],
+        "candidate_audits": [
+            {"fingerprint": item["candidate_fingerprint"], "factors": item["factors"], "audit": item["candidate_audit"]}
+            for item in summary["records"]
+        ],
+    }
+    _write_json(summary_path, wrapper)
+    _manifest(summary_path.parent, stage="screen-round2", source=wrapper["source_identity"])
+    _rewrite_stage(root, "screen-round2", lambda value: None)
+    reason = "completed Round 2 has no passing candidate"
+    def reset(stage, values):
+        def mutate(item):
+            producer = item["summary"]["producer_execution"]
+            item["summary"].clear()
+            item["summary"].update(producer_execution=producer, **values)
+        _rewrite_stage(root, stage, mutate)
+    reset("convergence", {"classification": "not_run_screen_rejected", "records": [], "failures": [reason], "solver_invocation_count": 0})
+    reset("sensitivity", {"classification": "not_run_parent_rejected", "records": [], "parent_failures": [reason], "solver_invocation_count": 0})
+    _prune_unreferenced_campaign(root)
     return root
 
 
@@ -825,6 +980,77 @@ def _rewrite_bundle_execution(record: dict[str, object], mutate) -> None:
     ) + "\n"
     (directory / "run-metadata.log").write_text(metadata, encoding="utf-8")
     _manifest(directory)
+
+
+def _prune_unreferenced_campaign(root: Path) -> None:
+    referenced_paths: set[Path] = set()
+    execution_ids: set[str] = set()
+    for summary_path in root.glob("*/*/summary.json"):
+        wrapper = json.loads(summary_path.read_text(encoding="utf-8"))
+        execution_ids.add(wrapper["execution"]["execution_id"])
+        summary = wrapper.get("summary", {})
+        if isinstance(summary.get("producer_execution"), dict):
+            execution_ids.add(summary["producer_execution"]["execution_id"])
+        for item in summary.get("records", []):
+            record = item.get("result") if isinstance(item, dict) and isinstance(item.get("result"), dict) else item
+            if isinstance(record, dict) and isinstance(record.get("result_path"), str):
+                referenced_paths.add(Path(record["result_path"]).resolve())
+    bundle_root = root / "wp08d-directional-coupler"
+    for directory in list(bundle_root.iterdir()):
+        if directory.resolve() not in referenced_paths:
+            shutil.rmtree(directory)
+        else:
+            result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+            execution_ids.add(result["execution"]["execution_id"])
+    for history in list((root / "execution-history").glob("*.json")):
+        if history.stem not in execution_ids:
+            history.unlink()
+
+
+def _coherently_mutate_all_convergence_parents(root: Path) -> None:
+    summary_path = next((root / "convergence").glob("*/summary.json"))
+    wrapper = json.loads(summary_path.read_text(encoding="utf-8"))
+    records = wrapper["summary"]["records"]
+    source = wrapper["source_identity"]
+    cases = []
+    for record in records:
+        directory = Path(record["result_path"])
+        case = json.loads((directory / "input.json").read_text(encoding="utf-8"))
+        case["limitations"] = [*case["limitations"], "coherent forged parent"]
+        cases.append(case)
+    parent = deepcopy(cases[0])
+    del parent["solver"]["resolution"]
+    parent_fingerprint = _fingerprint({"parent_case": parent, "source_identity": source})
+    runs = []
+    for record, case in zip(records, cases):
+        old = Path(record["result_path"])
+        result = json.loads((old / "result.json").read_text(encoding="utf-8"))
+        result["parent_case"] = parent_fingerprint
+        fingerprint = _fingerprint({
+            "generator_version": 2, "input": case,
+            "resolution": result["resolution"], "solver_versions": result["solver_versions"],
+            "source_identity": source, "study_id": result["study_id"],
+            "parent_case": parent_fingerprint,
+        })
+        _write_json(old / "input.json", case)
+        _write_json(old / "result.json", result)
+        new = old.with_name(fingerprint)
+        old.rename(new)
+        record.update(result_path=str(new), result_fingerprint=fingerprint)
+        run_fingerprint = _fingerprint({"case": case, "source_identity": source})
+        record["run_fingerprint"] = run_fingerprint
+        _manifest(new)
+        runs.append({
+            "resolution": record["resolution"], "run_fingerprint": run_fingerprint,
+            "parent_fingerprint": parent_fingerprint,
+            "source_identity": json.dumps(source, sort_keys=True, separators=(",", ":")),
+        })
+    wrapper["summary"]["convergence_identity"].update(
+        parent_fingerprint=parent_fingerprint, parent_record=parent, runs=runs,
+    )
+    _write_json(summary_path, wrapper)
+    _manifest(summary_path.parent, stage="convergence", source=source)
+    _rewrite_stage(root, "convergence", lambda value: None)
 
 
 def _stage_record(root: Path, stage: str, index: int = 0) -> dict[str, object]:
@@ -1022,10 +1248,93 @@ def test_assembler_rejects_coherently_rehashed_invalid_modal_ledger(
         assemble_wp08d(root)
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda ledger: ledger.update(port_name="cross_right"),
+        lambda ledger: ledger["band_records"][0].update(outgoing_direction_index=1),
+        lambda ledger: ledger["band_records"][0]["forward_amplitude"].update(real=0.0),
+        lambda ledger: ledger.update(legacy_forward_mode_over_signed_flux_ratio=0.0),
+        lambda ledger: ledger.update(minimum_purity=0.5),
+        lambda ledger: ledger.update(invalidity_reasons=["hidden failure"]),
+        lambda ledger: ledger.update(purity_usable=False),
+    ],
+)
+def test_assembler_authenticates_every_right_modal_identity_and_operand(
+    tmp_path: Path, mutation
+) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_bundle(
+        _stage_record(root, "convergence"),
+        lambda result: mutation(result["metrics"]["output_modal_ledgers"]["bar_right"]),
+    )
+    with pytest.raises(ValueError, match="right modal coverage"):
+        assemble_wp08d(root)
+
+
+@pytest.mark.parametrize("field", ["stage", "condition", "candidate_fingerprint", "source_identity_sha256"])
+def test_assembler_rejects_omitted_declared_raw_identity(tmp_path: Path, field: str) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_bundle(_stage_record(root, "convergence"), lambda result: result.pop(field))
+    with pytest.raises(ValueError, match="identity|source|mismatch"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_negative_runtime_or_decay(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_bundle(
+        _stage_record(root, "convergence"),
+        lambda result: result.update(runtime_seconds=-1.0),
+    )
+    with pytest.raises(ValueError, match="runtime"):
+        assemble_wp08d(root)
+
+    root = evidence_fixture(tmp_path / "decay")
+    _rewrite_bundle(
+        _stage_record(root, "convergence"),
+        lambda result: result["metrics"].update(field_decay_ratio=-1.0),
+    )
+    with pytest.raises(ValueError, match="decay"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_metadata_execution_id_mismatch(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    directory = Path(str(_stage_record(root, "convergence")["result_path"]))
+    metadata = (directory / "run-metadata.log").read_text(encoding="utf-8")
+    (directory / "run-metadata.log").write_text(
+        metadata.replace("execution_id=", "execution_id=wrong-"), encoding="utf-8"
+    )
+    _manifest(directory)
+    with pytest.raises(ValueError, match="metadata identity"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_decodable_but_wrong_grid_archive(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    directory = Path(str(_stage_record(root, "convergence")["result_path"]))
+    np.savez_compressed(
+        directory / "fields.npz", x=np.arange(2.0), y=np.arange(2.0),
+        epsilon=np.ones((2, 2)), ez=np.ones((2, 2)),
+    )
+    _manifest(directory)
+    with pytest.raises(ValueError, match="field archive grid"):
+        assemble_wp08d(root)
+
+
 def test_assembler_reports_raw_overshoot_as_numerical_rejection(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     _rewrite_bundle(_stage_record(root, "convergence"), lambda result: result.update(metrics=_metrics(bar=51.0, cross=49.0)))
-    _rewrite_stage(root, "sensitivity", lambda record: record["summary"].update(classification="not_run_parent_rejected", records=[], parent_failures=["outgoing power overshoot"]))
+    _rewrite_stage(root, "convergence", lambda record: record["summary"].update(
+        classification="rejected_convergence", eligible_for_sensitivity=False,
+        failures=["R10: power residual exceeds 0.02", "R10: outgoing power overshoot"],
+        r14_to_r18_transmission_drift=0.0,
+    ))
+    _rewrite_stage(root, "sensitivity", lambda record: record["summary"].update(
+        classification="not_run_parent_rejected", records=[],
+        parent_failures=["power residual exceeds 0.02", "outgoing power overshoot"],
+    ))
+    _prune_unreferenced_campaign(root)
     report = assemble_wp08d(root)
     assert report["qualified"] is False
     assert "R10: outgoing power overshoot" in report["rejection_reasons"]
@@ -1049,6 +1358,13 @@ def test_assembler_rejects_coherently_rehashed_convergence_lineage_tampering(tmp
         assemble_wp08d(root)
 
 
+def test_assembler_rejects_coherent_full_convergence_parent_mutation(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _coherently_mutate_all_convergence_parents(root)
+    with pytest.raises(ValueError, match="selected R2 input"):
+        assemble_wp08d(root)
+
+
 def test_assembler_rejects_transmission_drift_above_limit(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     _rewrite_bundle(_stage_record(root, "convergence", 1), lambda result: result.update(metrics=_metrics(bar=48.5, cross=48.5)))
@@ -1058,7 +1374,13 @@ def test_assembler_rejects_transmission_drift_above_limit(tmp_path: Path) -> Non
         metrics["physical_port_fluxes"].update(active_left=0.0, passive_left=0.0)
         result.update(metrics=metrics)
     _rewrite_bundle(record, r18_metrics)
+    _rewrite_stage(root, "convergence", lambda item: item["summary"].update(
+        classification="rejected_convergence", eligible_for_sensitivity=False,
+        failures=["R14-to-R18 forward-transmission drift exceeds 0.02"],
+        r14_to_r18_transmission_drift=0.03,
+    ))
     _rewrite_stage(root, "sensitivity", lambda record: record["summary"].update(classification="not_run_parent_rejected", records=[], parent_failures=["R14-to-R18 forward-transmission drift exceeds 0.02"]))
+    _prune_unreferenced_campaign(root)
     report = assemble_wp08d(root)
     assert "R14-to-R18 forward-transmission drift exceeds 0.02" in report["rejection_reasons"]
 
@@ -1172,6 +1494,24 @@ def test_assembler_rejects_predecessor_summary_hash_mismatch(tmp_path: Path) -> 
         assemble_wp08d(root)
 
 
+@pytest.mark.parametrize(
+    ("stage", "mutation", "message"),
+    [
+        ("convergence", lambda wrapper: wrapper.pop("aggregation_execution_id"), "identities"),
+        ("convergence", lambda wrapper: wrapper.pop("source_identity_sha256"), "source identity"),
+        ("convergence", lambda wrapper: wrapper["predecessor_summary"].pop("history_sha256"), "predecessor summary lineage"),
+        ("convergence", lambda wrapper: wrapper["summary"].pop("producer_execution"), "producer execution identity"),
+    ],
+)
+def test_assembler_rejects_omitted_authoritative_stage_identity_carriers(
+    tmp_path: Path, stage: str, mutation, message: str
+) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_stage(root, stage, mutation)
+    with pytest.raises(ValueError, match=message):
+        assemble_wp08d(root)
+
+
 def test_assembler_rejects_incomplete_raw_artifact_bundle(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     directory = Path(str(_stage_record(root, "convergence")["result_path"]))
@@ -1188,6 +1528,108 @@ def test_assembler_rejects_coherently_rehashed_focused_argv_tampering(tmp_path: 
         lambda record: record["argv"].append("tests/unapproved.py"),
     )
     with pytest.raises(ValueError, match="focused test evidence is not exact"):
+        assemble_wp08d(root)
+
+
+@pytest.mark.parametrize(
+    "raw_log",
+    [
+        b"278 passed in 1.23s\n278 passed in 1.24s\n",
+        b"278 passed in 1.23s\ntrailing untrusted text\n",
+        b"prefix 278 passed in 1.23s suffix\n",
+        b"278 passed in 1.23s\n\nElapsed run time = 1.0 s\nextra\n",
+    ],
+)
+def test_assembler_requires_one_terminal_pytest_summary_and_canonical_footer(
+    tmp_path: Path, raw_log: bytes
+) -> None:
+    root = evidence_fixture(tmp_path)
+    directory = next((root / "preflight").iterdir())
+    (directory / "focused-tests.raw.log").write_bytes(raw_log)
+    record_path = directory / "focused-test-record.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["raw_log"] = {
+        "path": "focused-tests.raw.log", "bytes": len(raw_log),
+        "sha256": hashlib.sha256(raw_log).hexdigest(),
+    }
+    _write_json(record_path, record)
+    wrapper_path = directory / "summary.json"
+    wrapper = json.loads(wrapper_path.read_text(encoding="utf-8"))
+    wrapper["summary"]["focused_test_log"] = record["raw_log"]
+    data = record_path.read_bytes()
+    wrapper["summary"]["focused_test_record"] = {
+        "path": "focused-test-record.json", "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    _write_json(wrapper_path, wrapper)
+    _manifest(directory, stage="preflight", source=wrapper["source_identity"])
+    _rewrite_stage(root, "preflight", lambda value: None)
+    with pytest.raises(ValueError, match="focused test raw log"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_tampered_candidate_audits_and_selection(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_stage(
+        root, "screen-round2",
+        lambda wrapper: wrapper["summary"]["finalist_selection"].update(accepted=False),
+    )
+    with pytest.raises(ValueError, match="candidate audit|finalist selection"):
+        assemble_wp08d(root)
+
+
+def test_assembler_excludes_physical_failure_from_finalist_selection(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    def mark_selected_physical(wrapper):
+        summary = wrapper["summary"]
+        selected = summary["finalist"]["candidate_fingerprint"]
+        index = next(
+            index for index, record in enumerate(summary["records"])
+            if record["candidate_fingerprint"] == selected
+        )
+        record = summary["records"][index]
+        record["failure_class"] = "physical"
+        summary["invocation_ledger"][index]["failure_class"] = "physical"
+        audit = record["candidate_audit"]
+        audit.update(accepted=False, exclusion_reasons=["physical solver failure"])
+        summary["candidate_audits"][index] = deepcopy(audit)
+        summary["finalist_selection"]["candidate_audits"][index]["audit"] = deepcopy(audit)
+    _rewrite_stage(
+        root, "screen-round2", mark_selected_physical,
+    )
+    with pytest.raises(ValueError, match="candidate audit|finalist"):
+        assemble_wp08d(root)
+
+
+@pytest.mark.parametrize(
+    ("condition", "wrong"),
+    [("pml_low", 0.8), ("pml_high", 1.2), ("padding_low", 1.3), ("padding_high", 1.7)],
+)
+def test_assembler_requires_exact_declared_boundary_sensitivity_values(
+    tmp_path: Path, condition: str, wrong: float
+) -> None:
+    root = evidence_fixture(tmp_path)
+    summary = json.loads(next((root / "sensitivity").glob("*/summary.json")).read_text())
+    outer = next(item for item in summary["summary"]["records"] if item["condition"] == condition)
+    record = outer["result"]
+    field = "pml_um" if condition.startswith("pml") else "padding_um"
+    parent = 1.0 if field == "pml_um" else 1.5
+    def mutation(case):
+        case["boundaries"][field] = wrong
+        delta = wrong - parent
+        case["boundaries"]["cell_size_um"] = [60.0 + 2 * delta, 12.0 + 2 * delta]
+    _rewrite_input(record, mutation)
+    with pytest.raises(ValueError, match="sensitivity"):
+        assemble_wp08d(root)
+
+
+def test_assembler_requires_exact_recomputed_parent_failures(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path, qualifying=False)
+    _rewrite_stage(
+        root, "sensitivity",
+        lambda wrapper: wrapper["summary"].update(parent_failures=["invented"]),
+    )
+    with pytest.raises(ValueError, match="parent failures"):
         assemble_wp08d(root)
 
 
@@ -1210,8 +1652,11 @@ def test_assembler_reports_operand_derived_right_purity_failure(tmp_path: Path) 
         ledger = metrics["output_modal_ledgers"]["bar_right"]
         band1 = deepcopy(ledger["band_records"][0])
         band1.update(forward_power=45.0, backward_power=0.0)
+        band1["forward_amplitude"] = {"real": 45.0 ** 0.5, "imag": 0.0}
+        band1["backward_amplitude"] = {"real": 0.0, "imag": 0.0}
         band2 = deepcopy(band1)
         band2.update(band_index=2, forward_power=4.0)
+        band2["forward_amplitude"] = {"real": 2.0, "imag": 0.0}
         ledger.update(
             configured_bands=[1, 2],
             band_classifications={"1": "propagating", "2": "propagating"},
@@ -1226,10 +1671,18 @@ def test_assembler_reports_operand_derived_right_purity_failure(tmp_path: Path) 
             modal_coverage_fraction=1.0,
             unrepresented_signed_monitor_flux=0.0,
             purity=45.0 / 49.0,
+            legacy_forward_mode_over_signed_flux_ratio=45.0 / 49.0,
+            purity_accepted=False,
         )
         result.update(metrics=metrics)
     _rewrite_bundle(record, lower_purity)
+    _rewrite_stage(root, "convergence", lambda item: item["summary"].update(
+        classification="rejected_convergence", eligible_for_sensitivity=False,
+        failures=["R10: right-output purity below 0.95"],
+        r14_to_r18_transmission_drift=0.0,
+    ))
     _rewrite_stage(root, "sensitivity", lambda item: item["summary"].update(classification="not_run_parent_rejected", records=[], parent_failures=["right-output purity below 0.95"]))
+    _prune_unreferenced_campaign(root)
     report = assemble_wp08d(root)
     assert "R10: right-output purity below 0.95" in report["rejection_reasons"]
 
@@ -1255,6 +1708,14 @@ def test_assembler_accepts_honest_early_screening_rejection(tmp_path: Path) -> N
     assert report["screening"]["round2_solver_invocations"] == 0
     assert report["convergence"]["solver_invocation_count"] == 0
     assert report["sensitivity"]["solver_invocation_count"] == 0
+
+
+def test_assembler_accepts_honest_completed_round2_no_passing_rejection(tmp_path: Path) -> None:
+    report = assemble_wp08d(completed_no_passing_round2_fixture(tmp_path))
+    assert report["classification"] == "rejected_screening"
+    assert report["rejection_reasons"] == ["completed Round 2 has no passing candidate"]
+    assert report["screening"]["round2_solver_invocations"] == 19
+    assert report["convergence"]["solver_invocation_count"] == 0
 
 
 def test_report_csv_inventories_use_lf_line_endings(tmp_path: Path) -> None:
