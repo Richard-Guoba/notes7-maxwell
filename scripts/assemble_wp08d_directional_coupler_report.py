@@ -32,6 +32,10 @@ POWER_TOLERANCE = 0.02
 PURITY_MINIMUM = 0.95
 DECAY_MAXIMUM = 0.001
 OFFICIAL_RESOLUTIONS = (10, 14, 18)
+PRODUCER_CWD = "/tmp/wp08d-v6-producer"
+PRODUCER_INTERPRETER = (
+    "/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python3.11"
+)
 FOCUSED_TEST_FILES = (
     "tests/maxwell_device/test_wp08d_case.py",
     "tests/maxwell_device/test_wp08d_four_port.py",
@@ -200,7 +204,9 @@ def _close(first: float, second: float, *, tolerance: float = 1e-9) -> bool:
     return math.isclose(first, second, rel_tol=tolerance, abs_tol=tolerance)
 
 
-def _reference_audit(raw: object, *, physical: bool) -> dict[str, object]:
+def _reference_audit(
+    raw: object, *, physical: bool, case: Mapping[str, object] | None = None
+) -> dict[str, object]:
     if not isinstance(raw, dict):
         raise ValueError("reference equivalence audit is missing")
     pairs = (
@@ -217,6 +223,71 @@ def _reference_audit(raw: object, *, physical: bool) -> dict[str, object]:
             raise ValueError(f"reference equivalence mismatch: {first}")
     if raw.get("reference_port_names") != ["active_left", "passive_left"]:
         raise ValueError("reference equivalence lacks the exact two access guides")
+    boundaries = case.get("boundaries") if isinstance(case, Mapping) else {
+        "pml_um": 1.0, "padding_um": 1.5, "cell_size_um": [60.0, 12.0]
+    }
+    materials = case.get("materials") if isinstance(case, Mapping) else {
+        "core_epsilon": 4.0, "cladding_epsilon": 2.0736
+    }
+    ports = case.get("ports") if isinstance(case, Mapping) else [
+        {"name": "active_left", "position_um": [-25.5, -2.53]},
+        {"name": "passive_left", "position_um": [-25.5, 2.53]},
+    ]
+    solver = case.get("solver") if isinstance(case, Mapping) else {}
+    if not all(isinstance(value, Mapping) for value in (boundaries, materials, solver)) or not isinstance(ports, list):
+        raise ValueError("reference equivalence canonical case is incomplete")
+    port_map = {
+        port.get("name"): port for port in ports
+        if isinstance(port, Mapping) and port.get("name") in {"active_left", "passive_left"}
+    }
+    offsets = solver.get("monitor_displacements_um", {})
+    if set(port_map) != {"active_left", "passive_left"} or not isinstance(offsets, Mapping):
+        raise ValueError("reference equivalence canonical ports are incomplete")
+    expected_monitors = {}
+    for name in ("active_left", "passive_left"):
+        position = port_map[name].get("position_um")
+        if not isinstance(position, list) or len(position) != 2:
+            raise ValueError("reference equivalence canonical ports are incomplete")
+        expected_monitors[name] = [
+            _finite(position[0], "reference monitor x")
+            + _finite(offsets.get(name, 0.0), "reference monitor displacement"),
+            _finite(position[1], "reference monitor y"),
+        ]
+    expected_cross_sections = [
+        {
+            "port_name": name,
+            "width_um": 0.66,
+            "transverse_center_um": expected_monitors[name][1],
+            "core_epsilon": _finite(materials.get("core_epsilon"), "reference core epsilon"),
+            "geometry_type": "Block",
+        }
+        for name in ("active_left", "passive_left")
+    ]
+    expected_materials = {
+        "core_epsilon": _finite(materials.get("core_epsilon"), "reference core epsilon"),
+        "cladding_epsilon": _finite(materials.get("cladding_epsilon"), "reference cladding epsilon"),
+    }
+    expected_boundaries = {
+        "pml_um": _finite(boundaries.get("pml_um"), "reference PML"),
+        "padding_um": _finite(boundaries.get("padding_um"), "reference padding"),
+    }
+    expected_cell = boundaries.get("cell_size_um")
+    expected_values = {
+        "reference_cross_sections": expected_cross_sections,
+        "device_input_cross_sections": expected_cross_sections,
+        "reference_material_context": expected_materials,
+        "device_material_context": expected_materials,
+        "reference_source_plane_um": [-26.0, -2.53],
+        "device_source_plane_um": [-26.0, -2.53],
+        "reference_monitor_planes_um": expected_monitors,
+        "device_monitor_planes_um": expected_monitors,
+        "reference_boundaries": expected_boundaries,
+        "device_boundaries": expected_boundaries,
+        "reference_cell_size_um": expected_cell,
+        "device_cell_size_um": expected_cell,
+    }
+    if any(raw.get(name) != expected for name, expected in expected_values.items()):
+        raise ValueError("reference equivalence does not match the canonical case")
     ratios = raw.get("passive_reference_excitation_ratios")
     if physical:
         if not isinstance(ratios, dict) or set(ratios) != {"passive_left"}:
@@ -250,21 +321,37 @@ def _modal_audit(raw: object, port: str, signed_flux: float) -> dict[str, float]
     if len(by_band) != len(records) or set(by_band) != set(bands) or desired_band not in by_band or by_band[desired_band].get("classification") != "propagating":
         raise ValueError(f"right modal coverage is incomplete: {port}")
     allowed = {"propagating", "evanescent"}
+    record_fields = {
+        "band_index", "classification", "forward_amplitude",
+        "backward_amplitude", "forward_power", "backward_power",
+        "group_velocity", "kpoint", "dominant_kpoint",
+        "outgoing_direction_index", "incoming_direction_index",
+    }
     for item in records:
-        if item.get("classification") not in allowed:
+        if set(item) != record_fields or item.get("classification") not in allowed:
             raise ValueError(f"right modal coverage classification is invalid: {port}")
+        if (
+            item.get("incoming_direction_index") != 1
+            or item.get("outgoing_direction_index") != 0
+        ):
+            raise ValueError(f"right modal coverage direction semantics are invalid: {port}")
+        if item.get("classification") == "evanescent":
+            if any(
+                item.get(name) is not None
+                for name in (
+                    "forward_amplitude", "backward_amplitude", "forward_power",
+                    "backward_power", "group_velocity", "kpoint",
+                    "dominant_kpoint",
+                )
+            ):
+                raise ValueError(f"right modal coverage evanescent operands are invalid: {port}")
+            continue
         for amplitude_name in ("forward_amplitude", "backward_amplitude"):
             amplitude = item.get(amplitude_name)
             if not isinstance(amplitude, dict) or set(amplitude) != {"real", "imag"}:
                 raise ValueError(f"right modal coverage amplitude is invalid: {port}")
             _finite(amplitude["real"], f"{port} {amplitude_name} real")
             _finite(amplitude["imag"], f"{port} {amplitude_name} imag")
-        expected_directions = (1, 0)
-        if (
-            item.get("incoming_direction_index") != expected_directions[0]
-            or item.get("outgoing_direction_index") != expected_directions[1]
-        ):
-            raise ValueError(f"right modal coverage direction semantics are invalid: {port}")
         try:
             if _finite(item.get("group_velocity"), f"{port} group velocity") <= 0.0:
                 raise ValueError
@@ -340,7 +427,7 @@ def _modal_audit(raw: object, port: str, signed_flux: float) -> dict[str, float]
     return {"purity": purity, "coverage_fraction": coverage, "forward_modal_power": forward, "backward_modal_power": backward, "desired_forward_modal_power": desired}
 
 
-def _metric_audit(metrics: object) -> dict[str, object]:
+def _metric_audit(metrics: object, case: Mapping[str, object]) -> dict[str, object]:
     if not isinstance(metrics, dict):
         raise ValueError("raw result metrics are missing")
     incident = _finite(metrics.get("incident_flux_power"), "incident flux")
@@ -364,7 +451,9 @@ def _metric_audit(metrics: object) -> dict[str, object]:
     aggregate_forward = sum(item["forward_modal_power"] for item in modal.values())
     aggregate_desired = sum(item["desired_forward_modal_power"] for item in modal.values())
     aggregate_purity = aggregate_desired / aggregate_forward
-    _reference_audit(metrics.get("reference_equivalence_audit"), physical=True)
+    _reference_audit(
+        metrics.get("reference_equivalence_audit"), physical=True, case=case
+    )
     decay = _finite(metrics.get("field_decay_ratio"), "field decay ratio")
     if decay < 0.0:
         raise ValueError("field decay ratio must be nonnegative")
@@ -440,6 +529,169 @@ def _case_factors(case: Mapping[str, object]) -> dict[str, float]:
     if gap <= 0.0 or transition <= 0.0:
         raise ValueError("canonical case factors are invalid")
     return {"gap_um": gap, "coupling_length_um": length, "transition_length_um": transition}
+
+
+def _expected_high_level_geometry(factors: Mapping[str, float]) -> dict[str, object]:
+    gap = float(factors["gap_um"])
+    length = float(factors["coupling_length_um"])
+    transition = float(factors["transition_length_um"])
+    half = length / 2.0
+    coupled_y = (0.66 + gap) / 2.0
+    offset = 2.53 - coupled_y
+    left = -half - transition
+    right = half + transition
+    lead_samples = int(round(4.0 * (27.0 + left))) + 1
+    coupling_samples = int(round(2.0 * length)) + 1
+
+    def straight(name: str, start: list[float], end: list[float], samples: int) -> dict[str, object]:
+        return {
+            "kind": "straight", "name": name, "start": start, "end": end,
+            "width_um": 0.66, "samples": samples, "minimum_radius_um": None,
+        }
+
+    def bend(name: str, start: list[float], displacement: float) -> dict[str, object]:
+        return {
+            "kind": "s_bend", "name": name, "start": start,
+            "length_um": transition, "offset_um": displacement,
+            "angle_rad": 0.0, "width_um": 0.66, "samples": 385,
+            "minimum_radius_um": 12.0,
+        }
+
+    return {
+        "kind": "path_layout",
+        "paths": [
+            straight("active_left_lead", [-27.0, -2.53], [left, -2.53], lead_samples),
+            bend("active_approach", [left, -2.53], offset),
+            straight("bar_coupling", [-half, -coupled_y], [half, -coupled_y], coupling_samples),
+            bend("active_departure", [half, -coupled_y], -offset),
+            straight("bar_right_lead", [right, -2.53], [27.0, -2.53], lead_samples),
+            straight("passive_left_lead", [left, 2.53], [-27.0, 2.53], lead_samples),
+            bend("passive_approach", [left, 2.53], -offset),
+            straight("cross_coupling", [-half, coupled_y], [half, coupled_y], coupling_samples),
+            bend("passive_departure", [half, coupled_y], offset),
+            straight("cross_right_lead", [right, 2.53], [27.0, 2.53], lead_samples),
+        ],
+        "polygons": [],
+        "geometric_tolerance_um": 1e-6,
+        "sampling_density": 385,
+    }
+
+
+def _unit_vector(x: float, y: float) -> tuple[float, float]:
+    magnitude = math.hypot(x, y)
+    if magnitude <= 0.0:
+        raise ValueError("canonical geometry contains a zero-length segment")
+    return x / magnitude, y / magnitude
+
+
+def _canonical_path_record(path: Mapping[str, object]) -> dict[str, object]:
+    samples = path.get("samples")
+    start = path.get("start")
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 2 or not isinstance(start, list) or len(start) != 2:
+        raise ValueError("canonical high-level path samples are invalid")
+    start_x, start_y = (_finite(value, "canonical path start") for value in start)
+    points: list[list[float]] = []
+    if path.get("kind") == "straight":
+        end = path.get("end")
+        if not isinstance(end, list) or len(end) != 2:
+            raise ValueError("canonical straight path end is invalid")
+        end_x, end_y = (_finite(value, "canonical path end") for value in end)
+        tangent = _unit_vector(end_x - start_x, end_y - start_y)
+        for index in range(samples):
+            fraction = index / (samples - 1)
+            points.append([
+                start_x + fraction * (end_x - start_x),
+                start_y + fraction * (end_y - start_y),
+            ])
+    elif path.get("kind") == "s_bend":
+        length = _finite(path.get("length_um"), "canonical bend length")
+        offset = _finite(path.get("offset_um"), "canonical bend offset")
+        angle = _finite(path.get("angle_rad"), "canonical bend angle")
+        cosine, sine = math.cos(angle), math.sin(angle)
+        for index in range(samples):
+            fraction = index / (samples - 1)
+            smooth = 10.0 * fraction**3 - 15.0 * fraction**4 + 6.0 * fraction**5
+            local_x, local_y = length * fraction, offset * smooth
+            points.append([
+                start_x + local_x * cosine - local_y * sine,
+                start_y + local_x * sine + local_y * cosine,
+            ])
+        tangent = (cosine, sine)
+    else:
+        raise ValueError("canonical high-level path kind is invalid")
+    directions = [
+        _unit_vector(right[0] - left[0], right[1] - left[1])
+        for left, right in zip(points, points[1:])
+    ]
+    half_width = _finite(path.get("width_um"), "canonical path width") / 2.0
+    left_offsets: list[list[float]] = []
+    right_offsets: list[list[float]] = []
+    for index, point in enumerate(points):
+        if index in (0, len(points) - 1):
+            direction = tangent
+            normal = (-direction[1], direction[0])
+            scale = half_width
+        else:
+            before, after = directions[index - 1], directions[index]
+            before_normal = (-before[1], before[0])
+            after_normal = (-after[1], after[0])
+            normal = _unit_vector(
+                before_normal[0] + after_normal[0],
+                before_normal[1] + after_normal[1],
+            )
+            projection = normal[0] * before_normal[0] + normal[1] * before_normal[1]
+            if projection <= 0.0:
+                raise ValueError("canonical path polygon offset is invalid")
+            scale = half_width / projection
+        dx, dy = normal[0] * scale, normal[1] * scale
+        left_offsets.append([point[0] + dx, point[1] + dy])
+        right_offsets.append([point[0] - dx, point[1] - dy])
+    polygon = [*right_offsets, *reversed(left_offsets)]
+    area = 0.5 * sum(
+        first[0] * second[1] - second[0] * first[1]
+        for first, second in zip(polygon, polygon[1:] + polygon[:1])
+    )
+    if area < 0.0:
+        polygon.reverse()
+    first_index = min(range(len(polygon)), key=lambda index: tuple(polygon[index]))
+    polygon = polygon[first_index:] + polygon[:first_index]
+    return {
+        "name": path["name"],
+        "centerline": {
+            "points": points,
+            "start_tangent": list(tangent),
+            "end_tangent": list(tangent),
+        },
+        "widths": [float(path["width_um"])] * samples,
+        "polygon": polygon,
+    }
+
+
+def _numeric_structure_matches(actual: object, expected: object) -> bool:
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and set(actual) == set(expected) and all(
+            _numeric_structure_matches(actual[key], value) for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) == len(expected) and all(
+            _numeric_structure_matches(left, right) for left, right in zip(actual, expected)
+        )
+    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+        return isinstance(actual, (int, float)) and not isinstance(actual, bool) and _close(float(actual), float(expected))
+    return actual == expected
+
+
+def _expected_canonical_geometry(geometry: Mapping[str, object]) -> dict[str, object]:
+    paths = geometry.get("paths")
+    if not isinstance(paths, list):
+        raise ValueError("canonical high-level paths are invalid")
+    canonical_paths = sorted(
+        (_canonical_path_record(path) for path in paths if isinstance(path, Mapping)),
+        key=lambda path: str(path["name"]),
+    )
+    if len(canonical_paths) != len(paths):
+        raise ValueError("canonical high-level paths are invalid")
+    return {"schema_version": 1, "paths": canonical_paths, "polygons": []}
 
 
 def _canonical_case_audit(case: object, record: Mapping[str, object]) -> dict[str, float]:
@@ -528,14 +780,14 @@ def _canonical_case_audit(case: object, record: Mapping[str, object]) -> dict[st
             raise ValueError("canonical case four-port monitor geometry is invalid")
     factors = _case_factors(case)
     geometry = case.get("geometry")
+    expected_geometry = _expected_high_level_geometry(factors)
     if (
         not isinstance(geometry, dict)
-        or geometry.get("geometric_tolerance_um") != 1e-6
-        or geometry.get("sampling_density") != 385
-        or geometry.get("polygons") != []
-        or not isinstance(case.get("canonical_geometry"), dict)
-        or not isinstance(case["canonical_geometry"].get("paths"), list)
-        or len(case["canonical_geometry"]["paths"]) != 10
+        or not _numeric_structure_matches(geometry, expected_geometry)
+        or not _numeric_structure_matches(
+            case.get("canonical_geometry"),
+            _expected_canonical_geometry(expected_geometry),
+        )
     ):
         raise ValueError("canonical case complete geometry is invalid")
     declared = record.get("factors")
@@ -624,8 +876,26 @@ def _validate_raw_files(
                 or not _close(float(y[-1]), spans[1] / 2.0)
                 or np.any(np.diff(x) <= 0.0)
                 or np.any(np.diff(y) <= 0.0)
+                or not np.allclose(np.diff(x), spans[0] / (x.size - 1), rtol=1e-9, atol=1e-12)
+                or not np.allclose(np.diff(y), spans[1] / (y.size - 1), rtol=1e-9, atol=1e-12)
             ):
                 raise ValueError("field archive grid does not match canonical cell/resolution")
+            materials = case.get("materials")
+            if not isinstance(materials, dict):
+                raise ValueError("field archive material identity is invalid")
+            cladding = _finite(materials.get("cladding_epsilon"), "field cladding epsilon")
+            core = _finite(materials.get("core_epsilon"), "field core epsilon")
+            epsilon_tolerance = 1e-9
+            if (
+                core <= cladding
+                or np.any(epsilon < cladding - epsilon_tolerance)
+                or np.any(epsilon > core + epsilon_tolerance)
+                or not np.any(np.isclose(epsilon, cladding, rtol=0.0, atol=epsilon_tolerance))
+                or not np.any(np.isclose(epsilon, core, rtol=0.0, atol=epsilon_tolerance))
+                or float(np.ptp(epsilon)) <= epsilon_tolerance
+                or not np.any(np.abs(ez) > 0.0)
+            ):
+                raise ValueError("field archive has no physically meaningful epsilon/Ez evidence")
     except (OSError, ValueError, EOFError) as error:
         if isinstance(error, ValueError) and "field archive" in str(error):
             raise
@@ -643,10 +913,10 @@ def _validate_raw_files(
         solver_log = (directory / "solver.log").read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         raise ValueError("solver completion log is invalid") from error
-    completions = re.findall(
-        r"(?m)^run 0 finished at t = ([0-9]+(?:\.[0-9]+)?) \(([0-9]+) timesteps\)$",
-        solver_log,
+    completion_pattern = re.compile(
+        r"(?m)^run 0 finished at t = ([0-9]+(?:\.[0-9]+)?) \(([0-9]+) timesteps\)$"
     )
+    completions = list(completion_pattern.finditer(solver_log))
     resolution = result.get("resolution")
     raw_cell = case.get("boundaries", {}).get("cell_size_um") if isinstance(case.get("boundaries"), dict) else None
     expected_cell_line = None if not isinstance(raw_cell, list) or len(raw_cell) != 2 else (
@@ -654,12 +924,21 @@ def _validate_raw_files(
         f"with resolution {resolution}"
     )
     if (
-        not completions
-        or any(float(time) < 0.0 or int(steps) <= 0 for time, steps in completions)
+        len(completions) != 2
+        or any(float(match.group(1)) < 0.0 or int(match.group(2)) <= 0 for match in completions)
         or expected_cell_line is None
-        or expected_cell_line not in solver_log.splitlines()
+        or solver_log.splitlines().count(expected_cell_line) != 2
     ):
         raise ValueError("solver completion log is invalid")
+    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
+    benign_suffix = re.compile(
+        rf"(?:\n(?:"
+        rf"MPB solved for frequency_\d+\({number},{number},{number}\) = {number} after \d+ iters"
+        rf"|Dominant planewave for band \d+: \({number},{number},{number}\)"
+        rf"))*\n?"
+    )
+    if benign_suffix.fullmatch(solver_log[completions[-1].end():]) is None:
+        raise ValueError("solver completion log has non-canonical trailing content")
     metadata_lines = (directory / "run-metadata.log").read_text(encoding="utf-8").splitlines()
     if len(metadata_lines) != 6 or any("=" not in line for line in metadata_lines):
         raise ValueError("run metadata is invalid")
@@ -738,10 +1017,8 @@ def _execution_audit(
         isinstance(execution.get("created_ns"), bool)
         or not isinstance(execution.get("created_ns"), int)
         or execution["created_ns"] < 0
-        or not isinstance(execution.get("cwd"), str)
-        or not Path(execution["cwd"]).is_absolute()
-        or not isinstance(execution.get("interpreter"), str)
-        or not Path(execution["interpreter"]).is_absolute()
+        or execution.get("cwd") != PRODUCER_CWD
+        or execution.get("interpreter") != PRODUCER_INTERPRETER
     ):
         raise ValueError("producer execution operands are invalid")
     execution_id = execution.get("execution_id")
@@ -876,7 +1153,7 @@ def _bundle_record(result_root: Path, record: object, source: Mapping[str, objec
         directory, expected_fingerprint, result, input_record, execution_id
     )
     raw_gates["execution_id"] = execution_id
-    audit = _metric_audit(result.get("metrics"))
+    audit = _metric_audit(result.get("metrics"), input_record)
     audit["raw_artifact_gates"] = raw_gates
     return result, audit, verified
 
@@ -1509,10 +1786,10 @@ def _no_orphan_campaign_artifacts(
 ) -> None:
     expected_bundles = {Path(str(item["result_path"])).resolve() for item in result_inventory}
     bundle_root = _regular_directory(result_root / CASE_ID, "raw bundle root")
-    actual_bundles = {
-        path.resolve() for path in bundle_root.iterdir()
-        if path.is_dir() and not path.is_symlink()
-    }
+    bundle_entries = list(bundle_root.iterdir())
+    if any(not path.is_dir() or path.is_symlink() for path in bundle_entries):
+        raise ValueError("campaign contains unexpected raw bundle entries")
+    actual_bundles = {path.resolve() for path in bundle_entries}
     if actual_bundles != expected_bundles:
         raise ValueError("campaign contains orphan or missing raw result bundles")
     execution_ids = {
@@ -1534,10 +1811,13 @@ def _no_orphan_campaign_artifacts(
             raise ValueError("raw execution identity is missing")
         execution_ids.add(str(execution.get("execution_id")))
     history_root = _regular_directory(result_root / "execution-history", "execution history")
-    actual_histories = {
-        path.stem for path in history_root.iterdir()
-        if path.is_file() and not path.is_symlink() and path.suffix == ".json"
-    }
+    history_entries = list(history_root.iterdir())
+    if any(
+        not path.is_file() or path.is_symlink() or path.suffix != ".json"
+        for path in history_entries
+    ):
+        raise ValueError("campaign contains unexpected execution-history entries")
+    actual_histories = {path.stem for path in history_entries}
     if actual_histories != execution_ids:
         raise ValueError("campaign contains orphan or missing execution histories")
 
@@ -1607,6 +1887,7 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
     result_inventory: list[dict[str, object]] = []
     verified_bundle_files: list[dict[str, object]] = []
     round1_audited = []
+    recomputed_round1_candidate_audits = []
     solver_versions: dict[str, object] = {}
     for record in round1_records:
         if not isinstance(record, dict) or record.get("stage") != "screen-round1" or record.get("resolution") != 10:
@@ -1616,8 +1897,15 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
             solver_versions = dict(raw_result["solver_versions"])
         verified_bundle_files.extend(verified)
         factors = _factor_key(record)
+        if not _candidate_audit_matches(
+            record.get("candidate_audit"), record, audit, raw_result
+        ):
+            raise ValueError("Round 1 candidate audit does not match raw evidence")
+        recomputed_round1_candidate_audits.append(record["candidate_audit"])
         round1_audited.append((record, audit, factors))
         result_inventory.append(_inventory_row("screen-round1", record, audit))
+    if round1.get("candidate_audits") != recomputed_round1_candidate_audits:
+        raise ValueError("Round 1 candidate audit summary does not match raw evidence")
     recomputed_basin = _crossing_basin(round1_audited)
 
     early_screening = round2.get("classification") == "not_run_no_valid_broad_bracket"
@@ -1823,6 +2111,7 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
     )
     if (
         round2.get("candidate_audits") != recomputed_candidate_audits
+        or round2.get("classification") != "screening_candidate_selected"
         or not isinstance(selection, dict)
         or selection.get("accepted") is not True
         or selection.get("classification") != "screening_candidate_selected"
@@ -1956,13 +2245,20 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
                 )
             ):
                 raise ValueError("sensitivity comparison deltas do not match raw values")
-            sensitivity_failures.extend(
-                f"{condition}: sensitivity delta {name} exceeds 0.02"
+            item_failures = [
+                f"sensitivity delta {name} exceeds 0.02"
                 for name, value in deltas.items()
                 if value > POWER_TOLERANCE
-            )
+            ]
+            item_failures.extend(str(failure) for failure in audit["failures"])
+            if (
+                not isinstance(comparison, dict)
+                or comparison.get("failures") != item_failures
+                or comparison.get("accepted") is not (not item_failures)
+            ):
+                raise ValueError("sensitivity comparison decision does not match raw values")
             sensitivity_failures.extend(
-                f"{condition}: {failure}" for failure in audit["failures"]
+                f"{condition}: {failure}" for failure in item_failures
             )
             lineage = outer["lineage"]
             assert isinstance(lineage, dict)
@@ -1970,6 +2266,16 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
             result_inventory.append(_inventory_row("sensitivity", record, audit))
         if declared != set(SENSITIVITY_CONDITIONS):
             raise ValueError("sensitivity records do not match exact six sensitivity variants")
+        expected_sensitivity_classification = (
+            "qualified" if not sensitivity_failures else "rejected_sensitivity"
+        )
+        if (
+            sensitivity_summary.get("classification") != expected_sensitivity_classification
+            or sensitivity_summary.get("solver_invocation_count") != 6
+            or sensitivity_summary.get("failures") != sensitivity_failures
+            or sensitivity_summary.get("parent_failures") != []
+        ):
+            raise ValueError("sensitivity summary does not match recomputed variants")
 
     qualified = convergence_passed and not sensitivity_failures
     classification = "qualified" if qualified else ("rejected_sensitivity" if convergence_passed else "rejected_convergence")

@@ -156,6 +156,119 @@ result CSV      3ecbf94b1b35dac4196062a05162becda5d15a27986b560811a6837ed339d241
 plot CSV        cf2c1eb1424ca2b0c5ccf6af9d3cce63254167717e6200b92eeb456bef2bd84b
 ```
 
+## Fix round 3 — canonical physical identity and terminal evidence (2026-08-22)
+
+Fix round 2 at `e3b20c9` remained **NEEDS FIXES** under re-review: two
+Critical, three Important, and one Minor finding were reproduced against the
+assembler and immutable v6 schema. The user then authorized completion of only
+the preserved round-3 RED set. No further test cases or fix round were added.
+
+### RED/GREEN record
+
+The isolated round-3 selection initially reported:
+
+```text
+31 failed, 2 passed, 79 deselected in 159.20s (0:02:39)
+```
+
+The failures demonstrated self-consistent but noncanonical geometry/reference
+rewrites, relocated execution operands, semantic-empty fields, trailing solver
+fatal text, missing Round 1 audit authentication, loose Round 2/sensitivity
+classifications, and ignored filesystem entries. The two passes were existing
+fail-closed checks for invalid evanescent variants. After the minimum fixes, the
+preserved round-3 selection passed:
+
+```text
+33 passed, 79 deselected in 160.08s (0:02:40)
+```
+
+Seven older fixtures affected by the new mandatory carriers were corrected
+without adding tests. Their targeted verification completed as `6 passed, 105
+deselected in 63.87s`, followed by the final sensitivity case at `1 passed in
+40.87s`.
+
+### Independent validation added
+
+- The full three-factor physical geometry is independently reconstructed:
+  exact high-level path defaults/sample counts, schema-versioned sorted
+  canonical paths, every centerline point/tangent/width, every path polygon,
+  and the empty arbitrary-polygon inventory. A coherently rehashed selected-R2
+  plus all-convergence-descendant rewrite is rejected.
+- Reference/device cross-sections, material context, source plane, monitor
+  planes including sensitivity displacements, PML/padding, and cell size are
+  bound to the canonical case rather than merely compared with each other.
+- All 46 historical v6 execution records use the one literal authorized
+  operand pair: cwd `/tmp/wp08d-v6-producer` and interpreter
+  `/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python3.11`.
+  Relative runner argv and source identity remain exact.
+- Propagating modal operands retain all prior checks; canonical evanescent
+  records retain the complete band identity with `None` non-direction operands
+  and are excluded from power sums exactly as the evaluator specifies.
+- NPZ grids are uniform and canonical-resolution-sized. Epsilon is finite,
+  nonconstant, bounded by and contains both `2.0736` cladding and `4.0` core;
+  Ez is finite and nonzero. Exactly two completed solves are required, followed
+  only by canonical MPB mode-solver lines.
+- Round 1 per-record and top-level candidate audits, exact successful Round 2
+  classification, accepted-convergence sensitivity decisions, and unexpected
+  bundle/history entries are authenticated fail-closed.
+
+### Physical result, preservation, and limitations
+
+Tracked outputs regenerated from the unchanged read-only v6 root are
+byte-identical to their previous versions. The result remains
+`rejected_convergence`, only because R14 imbalance is
+`0.08591151491985427` and R18 imbalance is `0.11607717440581991`, above
+`0.02`. R10 imbalance is `0.0011201230635607478`; R14-to-R18 forward
+transmission drift is `1.5421334850884705e-05`. Sensitivity remains the honest
+zero-call `not_run_parent_rejected` stage. No simulation or permanent-result
+write occurred.
+
+The five permanent summary hashes remain `be1924bc...`, `59d81cfb...`,
+`2c08ffe...`, `e7327eed...`, and `5619daff...`. The tracked Markdown, JSON,
+result CSV, and plot CSV hashes remain `d8ea783f...`, `91d044df...`,
+`3ecbf94b...`, and `cf2c1eb1...`.
+
+Known limitation: authoritative v6 contains no physical sensitivity runs
+because convergence rejected first. Qualified and rejected-sensitivity
+declaration behavior is therefore validated with the complete production-shaped
+fixture, while the authoritative decision correctly selects no sensitivity
+record.
+
+Current pre-commit implementation hashes:
+
+```text
+assembler    b18711aa688a9cddc38b3b6adac16097e5dc9f8092a885d19c0be8c9352f1f44
+report tests 6cfb54f62eac7d3ee281b83df9a4d709b445d863d18cedcaafe6e97a14cc1aef
+```
+
+The single authorized final ten-file matrix was run exactly once on the final
+tree and passed:
+
+```text
+391 passed in 1235.15s (0:20:35)
+Elapsed run time = 1165.0271 s
+```
+
+Its command was:
+
+```text
+env PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-task7-fix3-matrix \
+  PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  /home/guoba/projects/summer-research/.environments/maxwell-device/bin/python \
+  -m pytest -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_case.py \
+  tests/maxwell_device/test_wp08d_four_port.py \
+  tests/maxwell_device/test_wp08d_screening.py \
+  tests/maxwell_device/test_wp08d_campaign.py \
+  tests/maxwell_device/test_wp08d_report.py \
+  tests/maxwell_device/test_wp08b_identity.py \
+  tests/maxwell_device/test_wp08b_campaign.py \
+  tests/maxwell_device/test_wp08c_campaign.py \
+  tests/maxwell_device/test_wp08_power_accounting.py \
+  tests/maxwell_device/test_artifacts.py -q \
+  --junitxml=/tmp/wp08d-task7-fix3-matrix.xml
+```
+
 ## Files
 
 - `scripts/assemble_wp08d_directional_coupler_report.py`
