@@ -154,6 +154,15 @@ def test_source_identity_covers_wp08d_screening_campaign():
     assert "scripts/run_wp08d_directional_coupler.py" in artifacts_module.SOLVER_SOURCE_FILES
 
 
+def test_source_identity_covers_wp08d_report_assembler():
+    _, _, artifacts_module = _modules()
+
+    assert (
+        "scripts/assemble_wp08d_directional_coupler_report.py"
+        in artifacts_module.SOLVER_SOURCE_FILES
+    )
+
+
 def test_clean_producer_check_includes_untracked_files(tmp_path: Path, monkeypatch):
     _, _, artifacts_module = _modules()
     for relative in artifacts_module.SOLVER_SOURCE_FILES:
