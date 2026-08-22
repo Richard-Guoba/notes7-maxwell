@@ -115,3 +115,59 @@ The files were:
 `git diff --check` also exited zero before the implementation commit.  No
 repository-wide pytest, campaign simulation, convergence run, sensitivity run,
 or write below `maxwell-results` was performed.
+
+## Review fix round 1 — operator workflow and source-bound test evidence
+
+Review found that the first fix accepted arbitrary focused-log bytes and that
+the authoritative Task 5 instructions still showed a preflight invocation
+without the new evidence arguments.  The prior inventory also validated entry
+shapes but did not bind a named root set to a recomputed aggregate.
+
+The runner now exposes `prepare-preflight-evidence`.  Given one durable raw
+pytest log, pytest's captured exit code, and one or more canonical
+`NAME=PATH` prior roots, it creates a new three-file package:
+
+- `focused-tests.raw.log`, copied byte-for-byte;
+- `focused-test-record.json`, bound to the exact clean producer identity and
+  identity SHA-256, the prescribed nine selected test files, the exact pinned
+  command, exit code, parsed pass/fail/error counts, and raw-log bytes/hash;
+- `prior-evidence-inventory.json`, containing the sorted named root set, every
+  canonical relative file path with bytes/hash, and a recomputed aggregate
+  over roots plus files.
+
+Preparation rejects empty, arbitrary, non-UTF-8, failed, or errored pytest
+logs before creating its destination.  Preflight independently revalidates the
+structured record against the current clean producer and raw log, and
+re-enumerates every named prior root to verify the exact file set, hashes, and
+aggregate.  It retains and manifests the raw log, structured record, and
+inventory.  A source, command, selected-file, outcome, byte count, hash, root,
+file, or aggregate mismatch fails before native geometry audit or any solve.
+
+Both authoritative operator sources now contain the same complete workflow:
+
+- `docs/superpowers/plans/2026-08-21-wp08d-directional-coupler-qualification.md`;
+- `.superpowers/sdd/2026-08-21-wp08d-directional-coupler-qualification/task-5-brief.md`.
+
+They show the exact pinned nine-file command, durable `tee` capture,
+`PIPESTATUS[0]` handling and mandatory stop on failure, canonical preparation
+with the complete prior root set, and the preflight invocation with all three
+explicit evidence arguments.
+
+The isolated review RED produced 15 expected failures because the preparation
+subcommand and structured-record argument did not exist.  Review GREEN and
+focused regression evidence was:
+
+```text
+15 passed, 45 deselected in 3.25s
+29 passed, 31 deselected in 6.48s
+60 passed in 141.11s (0:02:21)
+37 passed in 20.36s
+31 passed, 66 deselected in 8.61s
+```
+
+The cases cover successful preparation, canonical root sorting and aggregate,
+empty/arbitrary/non-UTF-8/failed preparation, successful three-artifact
+preflight publication, mismatched source/files/command/outcome, tampered raw
+logs, stale prior-root bytes, invalid aggregate, and existing backend/artifact
+compatibility.  No simulation, permanent-result write, or repository-wide
+pytest was performed.

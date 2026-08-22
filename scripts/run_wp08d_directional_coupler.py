@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path, PurePosixPath
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -77,6 +78,30 @@ SENSITIVITY_METRICS = (
     "aggregate_purity",
     "bar_right_modal_coverage_fraction",
     "cross_right_modal_coverage_fraction",
+)
+FOCUSED_TEST_FILES = (
+    "tests/maxwell_device/test_wp08d_case.py",
+    "tests/maxwell_device/test_wp08d_four_port.py",
+    "tests/maxwell_device/test_wp08d_screening.py",
+    "tests/maxwell_device/test_wp08d_campaign.py",
+    "tests/maxwell_device/test_wp08b_identity.py",
+    "tests/maxwell_device/test_wp08b_campaign.py",
+    "tests/maxwell_device/test_wp08c_campaign.py",
+    "tests/maxwell_device/test_wp08_power_accounting.py",
+    "tests/maxwell_device/test_artifacts.py",
+)
+FOCUSED_TEST_COMMAND = (
+    "env",
+    "PYTHONPATH=notes/07_photon_modes_waveguides_and_loss",
+    "PYTHONDONTWRITEBYTECODE=1",
+    "MPLCONFIGDIR=/tmp/wp08d-preflight-mpl",
+    "/home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python",
+    "-m",
+    "pytest",
+    "-p",
+    "no:cacheprovider",
+    *FOCUSED_TEST_FILES,
+    "-q",
 )
 
 
@@ -1692,19 +1717,17 @@ def _read_regular_evidence(path: Path, label: str) -> bytes:
     return evidence
 
 
-def _validate_prior_evidence_inventory(evidence: bytes) -> None:
-    """Require a finite JSON file inventory with canonical path/hash records."""
+def _finite_json_record(evidence: bytes, label: str) -> object:
+    """Decode strict finite UTF-8 JSON for retained evidence contracts."""
     def reject_constant(value: str) -> object:
-        raise ValueError(
-            f"prior evidence inventory must contain finite JSON, not {value}"
-        )
+        raise ValueError(f"{label} must contain finite JSON, not {value}")
 
     try:
         record = json.loads(evidence.decode("utf-8"), parse_constant=reject_constant)
     except UnicodeDecodeError as error:
-        raise ValueError("prior evidence inventory must be UTF-8 JSON") from error
+        raise ValueError(f"{label} must be UTF-8 JSON") from error
     except json.JSONDecodeError as error:
-        raise ValueError("prior evidence inventory is invalid JSON") from error
+        raise ValueError(f"{label} is invalid JSON") from error
 
     def finite(value: object) -> bool:
         if isinstance(value, float):
@@ -1716,45 +1739,231 @@ def _validate_prior_evidence_inventory(evidence: bytes) -> None:
         return True
 
     if not finite(record):
-        raise ValueError("prior evidence inventory must contain finite JSON")
-    if not isinstance(record, Mapping) or not isinstance(record.get("files"), list):
-        raise ValueError("prior evidence inventory must contain a files list")
-    files = record["files"]
+        raise ValueError(f"{label} must contain finite JSON")
+    return record
+
+
+def _canonical_inventory_relative(value: object) -> bool:
+    if not isinstance(value, str) or not value or "\\" in value:
+        return False
+    relative = PurePosixPath(value)
+    return (
+        not relative.is_absolute()
+        and all(part not in {"", ".", ".."} for part in relative.parts)
+        and relative.as_posix() == value
+    )
+
+
+def _prior_root_records(specifications: Sequence[str]) -> list[dict[str, str]]:
+    roots: list[dict[str, str]] = []
+    names: set[str] = set()
+    paths: set[Path] = set()
+    for specification in specifications:
+        name, separator, raw_path = specification.partition("=")
+        if (
+            not separator
+            or re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) is None
+            or name in names
+        ):
+            raise ValueError("prior root must use a unique canonical NAME=PATH")
+        path = _absolute_path(raw_path)
+        _require_symlink_free(path, f"prior root {name}")
+        if not path.is_dir() or path in paths:
+            raise ValueError(f"prior root {name} must be a unique existing directory")
+        names.add(name)
+        paths.add(path)
+        roots.append({"name": name, "path": str(path)})
+    if not roots:
+        raise ValueError("at least one prior root is required")
+    return sorted(roots, key=lambda item: item["name"])
+
+
+def _prior_inventory_files(
+    roots: Sequence[Mapping[str, str]],
+) -> list[dict[str, object]]:
+    files: list[dict[str, object]] = []
+    for root in roots:
+        name = root["name"]
+        path = _absolute_path(root["path"])
+        _require_symlink_free(path, f"prior root {name}")
+        if not path.is_dir():
+            raise ValueError(f"prior root {name} is no longer a directory")
+        for candidate in sorted(path.rglob("*")):
+            _require_symlink_free(candidate, f"prior root {name} inventory path")
+            if not candidate.is_file():
+                continue
+            relative = candidate.relative_to(path).as_posix()
+            if not _canonical_inventory_relative(relative):
+                raise ValueError("prior evidence inventory path is invalid")
+            contents = candidate.read_bytes()
+            files.append(
+                {
+                    "root": name,
+                    "path": relative,
+                    "bytes": len(contents),
+                    "sha256": hashlib.sha256(contents).hexdigest(),
+                }
+            )
     if not files:
         raise ValueError("prior evidence inventory files list must not be empty")
-    seen: set[str] = set()
-    for item in files:
-        if not isinstance(item, Mapping):
-            raise ValueError("prior evidence inventory file entry is invalid")
-        relative = item.get("path")
-        size = item.get("bytes")
-        sha256 = item.get("sha256")
-        if not isinstance(relative, str) or not relative or "\\" in relative:
-            raise ValueError("prior evidence inventory path is invalid")
-        pure = PurePosixPath(relative)
-        if (
-            pure.is_absolute()
-            or any(part in {"", ".", ".."} for part in pure.parts)
-            or pure.as_posix() != relative
-            or relative in seen
-        ):
-            raise ValueError("prior evidence inventory path is invalid")
-        if type(size) is not int or size < 0:
-            raise ValueError("prior evidence inventory byte count is invalid")
-        if (
-            not isinstance(sha256, str)
-            or len(sha256) != 64
-            or any(character not in "0123456789abcdef" for character in sha256)
-        ):
-            raise ValueError("prior evidence inventory SHA-256 is invalid")
-        seen.add(relative)
-    aggregate = record.get("aggregate_sha256")
-    if aggregate is not None and (
-        not isinstance(aggregate, str)
-        or len(aggregate) != 64
-        or any(character not in "0123456789abcdef" for character in aggregate)
+    return files
+
+
+def _prior_evidence_inventory(specifications: Sequence[str]) -> dict[str, object]:
+    roots = _prior_root_records(specifications)
+    files = _prior_inventory_files(roots)
+    return {
+        "schema_version": 1,
+        "evidence_kind": "wp08d-prior-evidence-inventory",
+        "roots": roots,
+        "files": files,
+        "aggregate_sha256": _fingerprint({"roots": roots, "files": files}),
+    }
+
+
+def _validate_prior_evidence_inventory(evidence: bytes) -> dict[str, object]:
+    """Authenticate the declared named roots, exact file set, and aggregate."""
+    record = _finite_json_record(evidence, "prior evidence inventory")
+    if not isinstance(record, Mapping):
+        raise ValueError("prior evidence inventory must be an object")
+    if (
+        type(record.get("schema_version")) is not int
+        or record.get("schema_version") != 1
+        or record.get("evidence_kind") != "wp08d-prior-evidence-inventory"
     ):
-        raise ValueError("prior evidence inventory aggregate SHA-256 is invalid")
+        raise ValueError("prior evidence inventory schema is invalid")
+    raw_roots = record.get("roots")
+    if not isinstance(raw_roots, list) or not raw_roots:
+        raise ValueError("prior evidence inventory roots are invalid")
+    specifications: list[str] = []
+    for root in raw_roots:
+        if not isinstance(root, Mapping):
+            raise ValueError("prior evidence inventory root is invalid")
+        name, path = root.get("name"), root.get("path")
+        if not isinstance(name, str) or not isinstance(path, str):
+            raise ValueError("prior evidence inventory root is invalid")
+        specifications.append(f"{name}={path}")
+    expected = _prior_evidence_inventory(specifications)
+    if record.get("roots") != expected["roots"]:
+        raise ValueError("prior evidence inventory roots are not canonical")
+    if record.get("files") != expected["files"]:
+        raise ValueError("prior evidence inventory file set or hash is stale")
+    if record.get("aggregate_sha256") != expected["aggregate_sha256"]:
+        raise ValueError("prior evidence inventory aggregate is invalid")
+    if set(record) != {
+        "schema_version",
+        "evidence_kind",
+        "roots",
+        "files",
+        "aggregate_sha256",
+    }:
+        raise ValueError("prior evidence inventory contains unsupported fields")
+    return dict(record)
+
+
+def _pytest_outcome(raw_log: bytes) -> dict[str, int]:
+    if not raw_log:
+        raise ValueError("focused test raw log must be nonempty")
+    try:
+        text = raw_log.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("focused test raw log must be UTF-8") from error
+    if not text.strip():
+        raise ValueError("focused test raw log must be nonempty")
+    for line in reversed(text.splitlines()):
+        counts = {
+            label: int(count)
+            for count, label in re.findall(r"\b(\d+)\s+(passed|failed|errors?)\b", line)
+        }
+        if "passed" in counts:
+            return {
+                "passed": counts["passed"],
+                "failed": counts.get("failed", 0),
+                "errors": counts.get("error", counts.get("errors", 0)),
+            }
+    raise ValueError("focused test raw log lacks a pytest outcome")
+
+
+def _focused_test_record(
+    raw_log: bytes, exit_code: int, source: Mapping[str, object]
+) -> dict[str, object]:
+    outcome = _pytest_outcome(raw_log)
+    if (
+        type(exit_code) is not int
+        or exit_code != 0
+        or outcome["passed"] <= 0
+        or outcome["failed"] != 0
+        or outcome["errors"] != 0
+    ):
+        raise ValueError("focused test evidence must record a successful run")
+    source_record = dict(source)
+    return {
+        "schema_version": 1,
+        "evidence_kind": "wp08d-focused-test-result",
+        "source_identity": source_record,
+        "source_identity_sha256": _fingerprint(source_record),
+        "command": list(FOCUSED_TEST_COMMAND),
+        "selected_test_files": list(FOCUSED_TEST_FILES),
+        "exit_code": exit_code,
+        "outcome": outcome,
+        "raw_log": _evidence_metadata("focused-tests.raw.log", raw_log),
+    }
+
+
+def _validate_focused_test_evidence(
+    record_bytes: bytes,
+    raw_log: bytes,
+    source: Mapping[str, object],
+) -> dict[str, object]:
+    record = _finite_json_record(record_bytes, "focused test record")
+    if not isinstance(record, Mapping):
+        raise ValueError("focused test record must be an object")
+    expected_fields = {
+        "schema_version",
+        "evidence_kind",
+        "source_identity",
+        "source_identity_sha256",
+        "command",
+        "selected_test_files",
+        "exit_code",
+        "outcome",
+        "raw_log",
+    }
+    if set(record) != expected_fields:
+        raise ValueError("focused test record fields are invalid")
+    if (
+        type(record.get("schema_version")) is not int
+        or record.get("schema_version") != 1
+        or record.get("evidence_kind") != "wp08d-focused-test-result"
+    ):
+        raise ValueError("focused test record schema is invalid")
+    source_record = dict(source)
+    if (
+        record.get("source_identity") != source_record
+        or record.get("source_identity_sha256") != _fingerprint(source_record)
+        or source_record.get("git_clean") is not True
+    ):
+        raise ValueError("focused test source identity does not match clean producer")
+    if record.get("selected_test_files") != list(FOCUSED_TEST_FILES):
+        raise ValueError("focused test selected test files are invalid")
+    if record.get("command") != list(FOCUSED_TEST_COMMAND):
+        raise ValueError("focused test command is invalid")
+    outcome = _pytest_outcome(raw_log)
+    if record.get("outcome") != outcome:
+        raise ValueError("focused test outcome is inconsistent with raw log")
+    if (
+        type(record.get("exit_code")) is not int
+        or record.get("exit_code") != 0
+        or outcome["passed"] <= 0
+        or outcome["failed"] != 0
+        or outcome["errors"] != 0
+    ):
+        raise ValueError("focused test evidence must record a successful run")
+    if record.get("raw_log") != _evidence_metadata(
+        "focused-tests.raw.log", raw_log
+    ):
+        raise ValueError("focused test raw log hash or byte count is invalid")
+    return dict(record)
 
 
 def _evidence_metadata(relative: str, evidence: bytes) -> dict[str, object]:
@@ -1763,6 +1972,33 @@ def _evidence_metadata(relative: str, evidence: bytes) -> dict[str, object]:
         "bytes": len(evidence),
         "sha256": hashlib.sha256(evidence).hexdigest(),
     }
+
+
+def _prepare_preflight_evidence(
+    evidence_output: Path,
+    raw_test_log: Path,
+    test_exit_code: int,
+    prior_roots: Sequence[str],
+) -> int:
+    """Create one source-bound, canonical preflight input package."""
+    raw_log = _read_regular_evidence(raw_test_log, "focused test raw log")
+    source = producer_identity(require_clean=True)
+    focused_record = _focused_test_record(raw_log, test_exit_code, source)
+    inventory = _prior_evidence_inventory(prior_roots)
+    destination = _absolute_path(evidence_output)
+    _require_symlink_free(destination, "preflight evidence output")
+    if destination.exists():
+        raise ValueError("preflight evidence output must not already exist")
+    for root in inventory["roots"]:
+        assert isinstance(root, Mapping)
+        prior = _absolute_path(str(root["path"]))
+        if destination == prior or destination.is_relative_to(prior):
+            raise ValueError("preflight evidence output must be outside prior roots")
+    destination.mkdir(parents=True)
+    (destination / "focused-tests.raw.log").write_bytes(raw_log)
+    _write_json(destination / "focused-test-record.json", focused_record)
+    _write_json(destination / "prior-evidence-inventory.json", inventory)
+    return 0
 
 
 def _execution(
@@ -2023,14 +2259,25 @@ def _bundle_runner(
 
 
 def _run_preflight_stage(
-    output: Path, focused_test_log: Path, prior_evidence_inventory: Path
+    output: Path,
+    focused_test_record: Path,
+    focused_test_log: Path,
+    prior_evidence_inventory: Path,
 ) -> int:
-    focused_evidence = _read_regular_evidence(focused_test_log, "focused test log")
+    focused_record_evidence = _read_regular_evidence(
+        focused_test_record, "focused test record"
+    )
+    focused_log_evidence = _read_regular_evidence(
+        focused_test_log, "focused test log"
+    )
     inventory_evidence = _read_regular_evidence(
         prior_evidence_inventory, "prior evidence inventory"
     )
-    _validate_prior_evidence_inventory(inventory_evidence)
     source = producer_identity(require_clean=True)
+    focused_result = _validate_focused_test_evidence(
+        focused_record_evidence, focused_log_evidence, source
+    )
+    inventory_record = _validate_prior_evidence_inventory(inventory_evidence)
     parent = load_parent()
     audit = coupler_geometry_audit(parent)
     reference_audit = path_reference_structural_audit(parent)
@@ -2041,7 +2288,8 @@ def _run_preflight_stage(
         and reference_audit.get("structural_equivalent") is True
     )
     ready = geometry_accepted and reference_accepted
-    focused_relative = "focused-tests.log"
+    focused_record_relative = "focused-test-record.json"
+    focused_log_relative = "focused-tests.raw.log"
     inventory_relative = "prior-evidence-inventory.json"
     exclusions = []
     if not geometry_accepted:
@@ -2053,14 +2301,23 @@ def _run_preflight_stage(
         "geometry_audit": audit,
         "factor_key": None,
         "reference_audit": reference_audit,
-        "focused_test_log": _evidence_metadata(focused_relative, focused_evidence),
+        "focused_test_record": _evidence_metadata(
+            focused_record_relative, focused_record_evidence
+        ),
+        "focused_test_log": _evidence_metadata(
+            focused_log_relative, focused_log_evidence
+        ),
+        "focused_test_outcome": focused_result["outcome"],
         "prior_evidence_inventory": _evidence_metadata(
             inventory_relative, inventory_evidence
         ),
+        "prior_evidence_roots": inventory_record["roots"],
+        "prior_evidence_aggregate_sha256": inventory_record["aggregate_sha256"],
         "solver_invocation_count": 0,
         "exclusions": exclusions,
     }, retained_files={
-        focused_relative: focused_evidence,
+        focused_record_relative: focused_record_evidence,
+        focused_log_relative: focused_log_evidence,
         inventory_relative: inventory_evidence,
     })
     return 0 if ready else 1
@@ -2230,19 +2487,35 @@ def main(argv: list[str] | None = None) -> int:
     """Expose fail-closed stage names; later execution stages require prior evidence."""
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="stage", required=True)
+    prepare = subparsers.add_parser("prepare-preflight-evidence")
+    prepare.add_argument("--evidence-output", type=Path, required=True)
+    prepare.add_argument("--raw-test-log", type=Path, required=True)
+    prepare.add_argument("--test-exit-code", type=int, required=True)
+    prepare.add_argument("--prior-root", action="append", required=True)
     for stage in ("preflight", "screen-round1", "screen-round2", "converge", "sensitivity"):
         command = subparsers.add_parser(stage)
         command.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
         if stage == "preflight":
+            command.add_argument("--focused-test-record", type=Path, required=True)
             command.add_argument("--focused-test-log", type=Path, required=True)
             command.add_argument(
                 "--prior-evidence-inventory", type=Path, required=True
             )
     arguments = parser.parse_args(argv)
+    if arguments.stage == "prepare-preflight-evidence":
+        return _prepare_preflight_evidence(
+            arguments.evidence_output,
+            arguments.raw_test_log,
+            arguments.test_exit_code,
+            arguments.prior_root,
+        )
     output = arguments.output.resolve()
     if arguments.stage == "preflight":
         return _run_preflight_stage(
-            output, arguments.focused_test_log, arguments.prior_evidence_inventory
+            output,
+            arguments.focused_test_record,
+            arguments.focused_test_log,
+            arguments.prior_evidence_inventory,
         )
     runners = {"screen-round1": _run_round1_stage,
         "screen-round2": _run_round2_stage, "converge": _run_convergence_stage,

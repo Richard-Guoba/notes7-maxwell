@@ -250,27 +250,236 @@ def _publish_stage_chain(output: Path, source: dict[str, object], final_stage: s
     raise AssertionError(f"unknown final stage: {final_stage}")
 
 
-def _write_preflight_inputs(tmp_path: Path) -> tuple[Path, Path, bytes, bytes]:
-    focused_bytes = b"224 passed in 800.36s\n"
-    inventory_bytes = json.dumps(
+EXPECTED_FOCUSED_TEST_FILES = [
+    "tests/maxwell_device/test_wp08d_case.py",
+    "tests/maxwell_device/test_wp08d_four_port.py",
+    "tests/maxwell_device/test_wp08d_screening.py",
+    "tests/maxwell_device/test_wp08d_campaign.py",
+    "tests/maxwell_device/test_wp08b_identity.py",
+    "tests/maxwell_device/test_wp08b_campaign.py",
+    "tests/maxwell_device/test_wp08c_campaign.py",
+    "tests/maxwell_device/test_wp08_power_accounting.py",
+    "tests/maxwell_device/test_artifacts.py",
+]
+EXPECTED_FOCUSED_TEST_COMMAND = [
+    "env",
+    "PYTHONPATH=notes/07_photon_modes_waveguides_and_loss",
+    "PYTHONDONTWRITEBYTECODE=1",
+    "MPLCONFIGDIR=/tmp/wp08d-preflight-mpl",
+    "/home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python",
+    "-m",
+    "pytest",
+    "-p",
+    "no:cacheprovider",
+    *EXPECTED_FOCUSED_TEST_FILES,
+    "-q",
+]
+
+
+def _json_bytes(record: object) -> bytes:
+    return (
+        json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    ).encode("utf-8")
+
+
+def _write_preflight_inputs(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, bytes, bytes, bytes]:
+    source = _source_identity()
+    raw_log_bytes = b"238 passed in 797.12s (0:13:17)\n"
+    focused_record_bytes = _json_bytes(
         {
             "schema_version": 1,
-            "files": [
-                {
-                    "path": "prior/preflight/summary.json",
-                    "bytes": 17,
-                    "sha256": "d" * 64,
-                }
-            ],
-            "aggregate_sha256": "e" * 64,
-        },
-        sort_keys=True,
-    ).encode("utf-8")
-    focused = tmp_path / "focused-tests.log"
+            "evidence_kind": "wp08d-focused-test-result",
+            "source_identity": source,
+            "source_identity_sha256": artifacts._fingerprint(source),
+            "command": EXPECTED_FOCUSED_TEST_COMMAND,
+            "selected_test_files": EXPECTED_FOCUSED_TEST_FILES,
+            "exit_code": 0,
+            "outcome": {"passed": 238, "failed": 0, "errors": 0},
+            "raw_log": {
+                "path": "focused-tests.raw.log",
+                "bytes": len(raw_log_bytes),
+                "sha256": hashlib.sha256(raw_log_bytes).hexdigest(),
+            },
+        }
+    )
+    prior_root = tmp_path / "prior-root"
+    prior_file = prior_root / "preflight" / "summary.json"
+    prior_file.parent.mkdir(parents=True)
+    prior_file.write_bytes(b"prior evidence\n")
+    roots = [{"name": "prior-v3", "path": str(prior_root.resolve())}]
+    files = [
+        {
+            "root": "prior-v3",
+            "path": "preflight/summary.json",
+            "bytes": prior_file.stat().st_size,
+            "sha256": hashlib.sha256(prior_file.read_bytes()).hexdigest(),
+        }
+    ]
+    inventory_bytes = _json_bytes(
+        {
+            "schema_version": 1,
+            "evidence_kind": "wp08d-prior-evidence-inventory",
+            "roots": roots,
+            "files": files,
+            "aggregate_sha256": artifacts._fingerprint(
+                {"roots": roots, "files": files}
+            ),
+        }
+    )
+    focused_record = tmp_path / "focused-test-record.json"
+    raw_log = tmp_path / "focused-tests.raw.log"
     inventory = tmp_path / "prior-inventory.json"
-    focused.write_bytes(focused_bytes)
+    focused_record.write_bytes(focused_record_bytes)
+    raw_log.write_bytes(raw_log_bytes)
     inventory.write_bytes(inventory_bytes)
-    return focused, inventory, focused_bytes, inventory_bytes
+    return (
+        focused_record,
+        raw_log,
+        inventory,
+        focused_record_bytes,
+        raw_log_bytes,
+        inventory_bytes,
+    )
+
+
+def _preflight_argv(
+    output: Path, focused_record: Path, raw_log: Path, inventory: Path
+) -> list[str]:
+    return [
+        "preflight",
+        "--output",
+        str(output),
+        "--focused-test-record",
+        str(focused_record),
+        "--focused-test-log",
+        str(raw_log),
+        "--prior-evidence-inventory",
+        str(inventory),
+    ]
+
+
+def test_prepare_preflight_evidence_packages_source_bound_log_and_prior_roots(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The runner must produce the complete canonical package without a shell script."""
+    source = _source_identity()
+    raw_log_bytes = b"238 passed in 797.12s (0:13:17)\n"
+    raw_log = tmp_path / "pytest.raw.log"
+    raw_log.write_bytes(raw_log_bytes)
+    root_b = tmp_path / "prior-b"
+    root_a = tmp_path / "prior-a"
+    root_b.mkdir()
+    root_a.mkdir()
+    (root_b / "z.json").write_bytes(b"z\n")
+    (root_a / "nested").mkdir()
+    (root_a / "nested" / "a.json").write_bytes(b"a\n")
+    package = tmp_path / "prepared"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+
+    assert campaign.main(
+        [
+            "prepare-preflight-evidence",
+            "--evidence-output",
+            str(package),
+            "--raw-test-log",
+            str(raw_log),
+            "--test-exit-code",
+            "0",
+            "--prior-root",
+            f"prior-b={root_b}",
+            "--prior-root",
+            f"prior-a={root_a}",
+        ]
+    ) == 0
+
+    assert (package / "focused-tests.raw.log").read_bytes() == raw_log_bytes
+    focused = json.loads(
+        (package / "focused-test-record.json").read_text(encoding="utf-8")
+    )
+    assert focused == {
+        "schema_version": 1,
+        "evidence_kind": "wp08d-focused-test-result",
+        "source_identity": source,
+        "source_identity_sha256": artifacts._fingerprint(source),
+        "command": EXPECTED_FOCUSED_TEST_COMMAND,
+        "selected_test_files": EXPECTED_FOCUSED_TEST_FILES,
+        "exit_code": 0,
+        "outcome": {"passed": 238, "failed": 0, "errors": 0},
+        "raw_log": {
+            "path": "focused-tests.raw.log",
+            "bytes": len(raw_log_bytes),
+            "sha256": hashlib.sha256(raw_log_bytes).hexdigest(),
+        },
+    }
+    inventory = json.loads(
+        (package / "prior-evidence-inventory.json").read_text(encoding="utf-8")
+    )
+    assert inventory["roots"] == [
+        {"name": "prior-a", "path": str(root_a.resolve())},
+        {"name": "prior-b", "path": str(root_b.resolve())},
+    ]
+    assert inventory["files"] == [
+        {
+            "root": "prior-a",
+            "path": "nested/a.json",
+            "bytes": 2,
+            "sha256": hashlib.sha256(b"a\n").hexdigest(),
+        },
+        {
+            "root": "prior-b",
+            "path": "z.json",
+            "bytes": 2,
+            "sha256": hashlib.sha256(b"z\n").hexdigest(),
+        },
+    ]
+    assert inventory["aggregate_sha256"] == artifacts._fingerprint(
+        {"roots": inventory["roots"], "files": inventory["files"]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw_log_bytes", "exit_code", "match"),
+    [
+        (b"", 0, "nonempty"),
+        (b"arbitrary text\n", 0, "pytest outcome"),
+        (b"\xff\xfe", 0, "UTF-8"),
+        (b"1 passed, 1 failed in 1.00s\n", 1, "successful"),
+    ],
+)
+def test_prepare_preflight_evidence_rejects_unusable_test_results(
+    tmp_path: Path,
+    monkeypatch,
+    raw_log_bytes: bytes,
+    exit_code: int,
+    match: str,
+) -> None:
+    """Preparation cannot turn an unusable run into accepted evidence."""
+    raw_log = tmp_path / "pytest.raw.log"
+    raw_log.write_bytes(raw_log_bytes)
+    prior = tmp_path / "prior"
+    prior.mkdir()
+    (prior / "evidence.json").write_bytes(b"evidence\n")
+    monkeypatch.setattr(
+        campaign, "producer_identity", lambda **_: _source_identity()
+    )
+
+    with pytest.raises(ValueError, match=match):
+        campaign.main(
+            [
+                "prepare-preflight-evidence",
+                "--evidence-output",
+                str(tmp_path / "prepared"),
+                "--raw-test-log",
+                str(raw_log),
+                "--test-exit-code",
+                str(exit_code),
+                "--prior-root",
+                f"prior={prior}",
+            ]
+        )
+    assert not (tmp_path / "prepared").exists()
 
 
 def test_preflight_seals_complete_reference_and_supplied_evidence_without_solving(
@@ -278,8 +487,8 @@ def test_preflight_seals_complete_reference_and_supplied_evidence_without_solvin
 ) -> None:
     """Ready preflight requires both audits and immutable caller-supplied evidence."""
     source = _source_identity()
-    focused, inventory, focused_bytes, inventory_bytes = _write_preflight_inputs(
-        tmp_path
+    focused_record, raw_log, inventory, record_bytes, log_bytes, inventory_bytes = (
+        _write_preflight_inputs(tmp_path)
     )
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
@@ -290,15 +499,7 @@ def test_preflight_seals_complete_reference_and_supplied_evidence_without_solvin
     )
 
     assert campaign.main(
-        [
-            "preflight",
-            "--output",
-            str(output),
-            "--focused-test-log",
-            str(focused),
-            "--prior-evidence-inventory",
-            str(inventory),
-        ]
+        _preflight_argv(output, focused_record, raw_log, inventory)
     ) == 0
 
     summary_path = next((output / "preflight").glob("*/summary.json"))
@@ -311,7 +512,8 @@ def test_preflight_seals_complete_reference_and_supplied_evidence_without_solvin
     assert summary["reference_audit"]["structural_equivalent"] is True
     assert summary["reference_audit"]["passive_reference_excitation_accepted"] is None
     expected_artifacts = {
-        "focused_test_log": ("focused-tests.log", focused_bytes),
+        "focused_test_record": ("focused-test-record.json", record_bytes),
+        "focused_test_log": ("focused-tests.raw.log", log_bytes),
         "prior_evidence_inventory": (
             "prior-evidence-inventory.json",
             inventory_bytes,
@@ -336,12 +538,84 @@ def test_preflight_seals_complete_reference_and_supplied_evidence_without_solvin
         }
 
 
+@pytest.mark.parametrize(
+    ("mutation", "match"),
+    [
+        ("empty-log", "nonempty"),
+        ("arbitrary-log", "pytest outcome"),
+        ("nonutf8-log", "UTF-8"),
+        ("failed-run", "successful"),
+        ("mismatched-source", "source identity"),
+        ("mismatched-files", "selected test files"),
+        ("mismatched-command", "test command"),
+        ("mismatched-outcome", "outcome"),
+        ("tampered-log", "raw log"),
+    ],
+)
+def test_preflight_rejects_unbound_or_unusable_focused_test_evidence(
+    tmp_path: Path, monkeypatch, mutation: str, match: str
+) -> None:
+    """Only the exact successful source-bound nine-file run can pass preflight."""
+    source = _source_identity()
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    record = json.loads(focused_record.read_text(encoding="utf-8"))
+    if mutation == "empty-log":
+        raw_log.write_bytes(b"")
+        record["raw_log"] = {
+            "path": "focused-tests.raw.log",
+            "bytes": 0,
+            "sha256": hashlib.sha256(b"").hexdigest(),
+        }
+    elif mutation == "arbitrary-log":
+        arbitrary = b"arbitrary text\n"
+        raw_log.write_bytes(arbitrary)
+        record["raw_log"]["bytes"] = len(arbitrary)
+        record["raw_log"]["sha256"] = hashlib.sha256(arbitrary).hexdigest()
+    elif mutation == "nonutf8-log":
+        invalid = b"\xff\xfe"
+        raw_log.write_bytes(invalid)
+        record["raw_log"]["bytes"] = len(invalid)
+        record["raw_log"]["sha256"] = hashlib.sha256(invalid).hexdigest()
+    elif mutation == "failed-run":
+        failed = b"1 passed, 1 failed in 1.00s\n"
+        raw_log.write_bytes(failed)
+        record["raw_log"]["bytes"] = len(failed)
+        record["raw_log"]["sha256"] = hashlib.sha256(failed).hexdigest()
+        record["exit_code"] = 1
+        record["outcome"] = {"passed": 1, "failed": 1, "errors": 0}
+    elif mutation == "mismatched-source":
+        record["source_identity"] = {
+            **record["source_identity"],
+            "git_commit": "f" * 40,
+        }
+        record["source_identity_sha256"] = artifacts._fingerprint(
+            record["source_identity"]
+        )
+    elif mutation == "mismatched-files":
+        record["selected_test_files"] = EXPECTED_FOCUSED_TEST_FILES[:-1]
+    elif mutation == "mismatched-command":
+        record["command"] = [*EXPECTED_FOCUSED_TEST_COMMAND[:-1], "-x", "-q"]
+    elif mutation == "mismatched-outcome":
+        record["outcome"]["passed"] = 239
+    elif mutation == "tampered-log":
+        raw_log.write_bytes(raw_log.read_bytes() + b"tampered\n")
+    else:
+        raise AssertionError(f"unexpected mutation: {mutation}")
+    focused_record.write_bytes(_json_bytes(record))
+
+    with pytest.raises(ValueError, match=match):
+        campaign.main(_preflight_argv(output, focused_record, raw_log, inventory))
+    assert not (output / "preflight").exists()
+
+
 def test_preflight_rejects_a_failed_structural_reference_audit(
     tmp_path: Path, monkeypatch
 ) -> None:
     """A geometry-only success may not publish a ready classification."""
     source = _source_identity()
-    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
     monkeypatch.setattr(
@@ -356,15 +630,7 @@ def test_preflight_rejects_a_failed_structural_reference_audit(
     )
 
     assert campaign.main(
-        [
-            "preflight",
-            "--output",
-            str(output),
-            "--focused-test-log",
-            str(focused),
-            "--prior-evidence-inventory",
-            str(inventory),
-        ]
+        _preflight_argv(output, focused_record, raw_log, inventory)
     ) == 1
     summary_path = next((output / "preflight").glob("*/summary.json"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
@@ -377,7 +643,7 @@ def test_preflight_rejects_a_null_structural_reference_audit(
 ) -> None:
     """A missing backend audit must fail closed instead of becoming ready."""
     source = _source_identity()
-    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
     monkeypatch.setattr(
@@ -385,15 +651,7 @@ def test_preflight_rejects_a_null_structural_reference_audit(
     )
 
     assert campaign.main(
-        [
-            "preflight",
-            "--output",
-            str(output),
-            "--focused-test-log",
-            str(focused),
-            "--prior-evidence-inventory",
-            str(inventory),
-        ]
+        _preflight_argv(output, focused_record, raw_log, inventory)
     ) == 1
     summary_path = next((output / "preflight").glob("*/summary.json"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
@@ -405,7 +663,7 @@ def test_preflight_rejects_a_null_structural_reference_audit(
 def test_preflight_rejects_a_null_geometry_audit(tmp_path: Path, monkeypatch) -> None:
     """A missing geometry audit must also fail closed instead of crashing."""
     source = _source_identity()
-    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
     monkeypatch.setattr(campaign, "coupler_geometry_audit", lambda _case: None)
@@ -416,15 +674,7 @@ def test_preflight_rejects_a_null_geometry_audit(tmp_path: Path, monkeypatch) ->
     )
 
     assert campaign.main(
-        [
-            "preflight",
-            "--output",
-            str(output),
-            "--focused-test-log",
-            str(focused),
-            "--prior-evidence-inventory",
-            str(inventory),
-        ]
+        _preflight_argv(output, focused_record, raw_log, inventory)
     ) == 1
     summary_path = next((output / "preflight").glob("*/summary.json"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
@@ -433,8 +683,8 @@ def test_preflight_rejects_a_null_geometry_audit(tmp_path: Path, monkeypatch) ->
     assert "geometry audit failed" in summary["exclusions"]
 
 
-def test_preflight_cli_requires_both_external_evidence_paths(tmp_path: Path) -> None:
-    """A campaign cannot silently omit either permanent preflight artifact."""
+def test_preflight_cli_requires_all_external_evidence_paths(tmp_path: Path) -> None:
+    """A campaign cannot silently omit any permanent preflight artifact."""
     with pytest.raises(SystemExit) as error:
         campaign.main(["preflight", "--output", str(tmp_path / "campaign")])
 
@@ -451,6 +701,9 @@ def test_preflight_cli_requires_both_external_evidence_paths(tmp_path: Path) -> 
         ("missing-inventory", "prior evidence inventory"),
         ("nonfinite-inventory", "finite JSON"),
         ("invalid-inventory", "inventory"),
+        ("missing-roots", "roots"),
+        ("bad-aggregate", "aggregate"),
+        ("changed-prior-root", "prior evidence inventory file"),
     ],
 )
 def test_preflight_rejects_unsealable_or_invalid_required_evidence(
@@ -458,39 +711,40 @@ def test_preflight_rejects_unsealable_or_invalid_required_evidence(
 ) -> None:
     """External evidence must be regular, unlinked, finite, valid, and explicit."""
     source = _source_identity()
-    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
     if input_kind == "missing-log":
-        focused = tmp_path / "absent.log"
+        raw_log = tmp_path / "absent.log"
     elif input_kind == "directory-log":
-        focused = tmp_path / "log-directory"
-        focused.mkdir()
+        raw_log = tmp_path / "log-directory"
+        raw_log.mkdir()
     elif input_kind == "symlink-log":
         link = tmp_path / "linked.log"
-        link.symlink_to(focused)
-        focused = link
+        link.symlink_to(raw_log)
+        raw_log = link
     elif input_kind == "missing-inventory":
         inventory = tmp_path / "absent.json"
     elif input_kind == "nonfinite-inventory":
         inventory.write_text('{"files": [], "aggregate": NaN}', encoding="utf-8")
     elif input_kind == "invalid-inventory":
         inventory.write_text('{"files": "not-an-inventory"}', encoding="utf-8")
+    elif input_kind == "missing-roots":
+        record = json.loads(inventory.read_text(encoding="utf-8"))
+        record.pop("roots")
+        inventory.write_bytes(_json_bytes(record))
+    elif input_kind == "bad-aggregate":
+        record = json.loads(inventory.read_text(encoding="utf-8"))
+        record["aggregate_sha256"] = "0" * 64
+        inventory.write_bytes(_json_bytes(record))
+    elif input_kind == "changed-prior-root":
+        prior_file = tmp_path / "prior-root" / "preflight" / "summary.json"
+        prior_file.write_bytes(b"changed prior evidence\n")
     else:
         raise AssertionError(f"unexpected input kind: {input_kind}")
 
     with pytest.raises(ValueError, match=match):
-        campaign.main(
-            [
-                "preflight",
-                "--output",
-                str(output),
-                "--focused-test-log",
-                str(focused),
-                "--prior-evidence-inventory",
-                str(inventory),
-            ]
-        )
+        campaign.main(_preflight_argv(output, focused_record, raw_log, inventory))
     assert not (output / "preflight").exists()
 
 
@@ -499,22 +753,14 @@ def test_preflight_reader_rejects_tampered_retained_evidence(
 ) -> None:
     """A retained log changed after sealing must invalidate the stage chain."""
     source = _source_identity()
-    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    focused_record, raw_log, inventory, _, _, _ = _write_preflight_inputs(tmp_path)
     output = tmp_path / "campaign"
     monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
     assert campaign.main(
-        [
-            "preflight",
-            "--output",
-            str(output),
-            "--focused-test-log",
-            str(focused),
-            "--prior-evidence-inventory",
-            str(inventory),
-        ]
+        _preflight_argv(output, focused_record, raw_log, inventory)
     ) == 0
     summary_path = next((output / "preflight").glob("*/summary.json"))
-    (summary_path.parent / "focused-tests.log").write_text(
+    (summary_path.parent / "focused-tests.raw.log").write_text(
         "tampered\n", encoding="utf-8"
     )
 
