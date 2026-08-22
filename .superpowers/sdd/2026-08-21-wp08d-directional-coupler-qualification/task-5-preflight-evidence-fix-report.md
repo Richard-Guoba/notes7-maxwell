@@ -171,3 +171,56 @@ preflight publication, mismatched source/files/command/outcome, tampered raw
 logs, stale prior-root bytes, invalid aggregate, and existing backend/artifact
 compatibility.  No simulation, permanent-result write, or repository-wide
 pytest was performed.
+
+## Review fix round 2 — self-executing tests and authoritative roots
+
+Re-review identified two remaining trust-boundary bypasses. Preparation still
+accepted caller-supplied log bytes and an exit code, while inventory validation
+trusted whichever root set the inventory declared.
+
+`prepare-preflight-evidence` now accepts only the exact v4 campaign output and
+a new evidence-package directory. It executes the pinned nine-file pytest argv
+itself through the current `sys.executable`, under an exact three-variable
+environment, with combined stdout/stderr written directly to the package log
+and flushed with `fsync`. Focused-test record schema v2 retains the actual
+argv, exact environment, working directory, exit code, clean source identity,
+selected files, parsed outcome, and raw-log bytes/hash. The parser accepts only
+a complete final pytest summary line with a duration; exit zero, at least one
+pass, and zero failures, errors, and warnings are mandatory. Caller log,
+exit-code, and root arguments were removed.
+
+The fixed eight-root layout is now derived from the nearest complete campaign
+root above the requested output. Both preparation and preflight require the
+same exact named roots, recompute the live file inventory and aggregate, reject
+omitted, extra, substituted, or stale inventory, and reject either the campaign
+output or evidence-input directory when it overlaps any prior root. Preflight
+also requires the three canonical evidence filenames in one input directory.
+
+The plan and authoritative Task 5 brief now contain the same self-executing
+preparation workflow, the exact internal nine-file argv/environment, the exact
+v4 output, and the explicit three-input preflight invocation. There is no
+external `tee`, `PIPESTATUS`, raw-log argument, exit-code argument, or root
+selection.
+
+The initial review RED was:
+
+```text
+19 failed, 7 passed, 47 deselected in 1.04s
+```
+
+After implementation, focused and affected-suite verification was:
+
+```text
+24 passed, 47 deselected in 0.65s
+40 passed, 31 deselected in 7.07s
+71 passed in 141.43s (0:02:21)
+37 passed in 20.67s
+```
+
+An additional environment-bound RED/Green check failed once when the spawned
+process inherited 65 unrelated variables, then passed after the runner switched
+to the exact recorded environment (`1 passed in 0.47s`). The exact minimal
+environment also ran all artifact tests successfully (`6 passed in 0.86s`).
+The final combined campaign/backend/artifact verification passed all 108 tests
+in 159.99 seconds.
+No simulation, permanent-result write, or repository-wide pytest was performed.

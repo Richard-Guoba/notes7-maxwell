@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -91,17 +92,28 @@ FOCUSED_TEST_FILES = (
     "tests/maxwell_device/test_artifacts.py",
 )
 FOCUSED_TEST_COMMAND = (
-    "env",
-    "PYTHONPATH=notes/07_photon_modes_waveguides_and_loss",
-    "PYTHONDONTWRITEBYTECODE=1",
-    "MPLCONFIGDIR=/tmp/wp08d-preflight-mpl",
-    "/home/guoba/projects/summer-research/.worktrees/maxwell-solver/.environments/maxwell-device/bin/python",
+    sys.executable,
     "-m",
     "pytest",
     "-p",
     "no:cacheprovider",
     *FOCUSED_TEST_FILES,
     "-q",
+)
+FOCUSED_TEST_ENVIRONMENT = {
+    "PYTHONPATH": "notes/07_photon_modes_waveguides_and_loss",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "MPLCONFIGDIR": "/tmp/wp08d-preflight-mpl",
+}
+AUTHORITATIVE_PRIOR_ROOT_LAYOUT = (
+    ("original-captured", "captured-solver-output"),
+    ("original-executions", "execution-history"),
+    ("original-preflight", "preflight"),
+    ("original-results", "wp08d-directional-coupler"),
+    ("original-round1", "screen-round1"),
+    ("original-round2", "screen-round2"),
+    ("recovery-v2", "recovery-native-epsilon-v2"),
+    ("recovery-v3", "recovery-basin-selector-v3"),
 )
 
 
@@ -1754,28 +1766,44 @@ def _canonical_inventory_relative(value: object) -> bool:
     )
 
 
-def _prior_root_records(specifications: Sequence[str]) -> list[dict[str, str]]:
-    roots: list[dict[str, str]] = []
-    names: set[str] = set()
-    paths: set[Path] = set()
-    for specification in specifications:
-        name, separator, raw_path = specification.partition("=")
-        if (
-            not separator
-            or re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) is None
-            or name in names
-        ):
-            raise ValueError("prior root must use a unique canonical NAME=PATH")
-        path = _absolute_path(raw_path)
-        _require_symlink_free(path, f"prior root {name}")
-        if not path.is_dir() or path in paths:
-            raise ValueError(f"prior root {name} must be a unique existing directory")
-        names.add(name)
-        paths.add(path)
-        roots.append({"name": name, "path": str(path)})
-    if not roots:
-        raise ValueError("at least one prior root is required")
-    return sorted(roots, key=lambda item: item["name"])
+def _authoritative_prior_roots(output: Path) -> list[dict[str, str]]:
+    """Derive the one fixed prior-root set from the nearest campaign root."""
+    absolute_output = _absolute_path(output)
+    for campaign_root in (absolute_output.parent, *absolute_output.parent.parents):
+        candidates = [
+            (name, campaign_root / relative)
+            for name, relative in AUTHORITATIVE_PRIOR_ROOT_LAYOUT
+        ]
+        if not all(path.is_dir() for _, path in candidates):
+            continue
+        roots = []
+        for name, path in candidates:
+            _require_symlink_free(path, f"authoritative prior root {name}")
+            roots.append({"name": name, "path": str(path)})
+        return roots
+    raise ValueError(
+        "campaign output does not identify all eight authoritative prior roots"
+    )
+
+
+def _paths_overlap(first: Path, second: Path) -> bool:
+    first = _absolute_path(first)
+    second = _absolute_path(second)
+    return (
+        first == second
+        or first.is_relative_to(second)
+        or second.is_relative_to(first)
+    )
+
+
+def _require_outside_prior_roots(
+    path: Path, roots: Sequence[Mapping[str, str]], label: str
+) -> None:
+    absolute = _absolute_path(path)
+    for root in roots:
+        prior = _absolute_path(root["path"])
+        if _paths_overlap(absolute, prior):
+            raise ValueError(f"{label} must be outside prior roots")
 
 
 def _prior_inventory_files(
@@ -1809,8 +1837,8 @@ def _prior_inventory_files(
     return files
 
 
-def _prior_evidence_inventory(specifications: Sequence[str]) -> dict[str, object]:
-    roots = _prior_root_records(specifications)
+def _prior_evidence_inventory(output: Path) -> dict[str, object]:
+    roots = _authoritative_prior_roots(output)
     files = _prior_inventory_files(roots)
     return {
         "schema_version": 1,
@@ -1821,7 +1849,9 @@ def _prior_evidence_inventory(specifications: Sequence[str]) -> dict[str, object
     }
 
 
-def _validate_prior_evidence_inventory(evidence: bytes) -> dict[str, object]:
+def _validate_prior_evidence_inventory(
+    evidence: bytes, output: Path
+) -> dict[str, object]:
     """Authenticate the declared named roots, exact file set, and aggregate."""
     record = _finite_json_record(evidence, "prior evidence inventory")
     if not isinstance(record, Mapping):
@@ -1835,17 +1865,10 @@ def _validate_prior_evidence_inventory(evidence: bytes) -> dict[str, object]:
     raw_roots = record.get("roots")
     if not isinstance(raw_roots, list) or not raw_roots:
         raise ValueError("prior evidence inventory roots are invalid")
-    specifications: list[str] = []
-    for root in raw_roots:
-        if not isinstance(root, Mapping):
-            raise ValueError("prior evidence inventory root is invalid")
-        name, path = root.get("name"), root.get("path")
-        if not isinstance(name, str) or not isinstance(path, str):
-            raise ValueError("prior evidence inventory root is invalid")
-        specifications.append(f"{name}={path}")
-    expected = _prior_evidence_inventory(specifications)
-    if record.get("roots") != expected["roots"]:
-        raise ValueError("prior evidence inventory roots are not canonical")
+    expected_roots = _authoritative_prior_roots(output)
+    if record.get("roots") != expected_roots:
+        raise ValueError("prior evidence inventory does not name authoritative roots")
+    expected = _prior_evidence_inventory(output)
     if record.get("files") != expected["files"]:
         raise ValueError("prior evidence inventory file set or hash is stale")
     if record.get("aggregate_sha256") != expected["aggregate_sha256"]:
@@ -1870,18 +1893,36 @@ def _pytest_outcome(raw_log: bytes) -> dict[str, int]:
         raise ValueError("focused test raw log must be UTF-8") from error
     if not text.strip():
         raise ValueError("focused test raw log must be nonempty")
-    for line in reversed(text.splitlines()):
-        counts = {
-            label: int(count)
-            for count, label in re.findall(r"\b(\d+)\s+(passed|failed|errors?)\b", line)
-        }
-        if "passed" in counts:
-            return {
-                "passed": counts["passed"],
-                "failed": counts.get("failed", 0),
-                "errors": counts.get("error", counts.get("errors", 0)),
-            }
-    raise ValueError("focused test raw log lacks a pytest outcome")
+    terminal = text.rstrip("\r\n").splitlines()[-1]
+    component = (
+        r"\d+\s+(?:passed|failed|errors?|warnings?|skipped|deselected|xfailed|xpassed)"
+    )
+    match = re.fullmatch(
+        rf"(?P<counts>{component}(?:,\s+{component})*)\s+"
+        r"in\s+\d+(?:\.\d+)?s(?:\s+\([^()\r\n]+\))?",
+        terminal,
+    )
+    if match is None:
+        raise ValueError("focused test raw log lacks a complete terminal pytest summary")
+    labels = {
+        "passed": "passed",
+        "failed": "failed",
+        "error": "error",
+        "errors": "error",
+        "warning": "warning",
+        "warnings": "warning",
+    }
+    counts = {
+        labels[label]: int(count)
+        for count, label in re.findall(r"(\d+)\s+([a-z]+)", match.group("counts"))
+        if label in labels
+    }
+    return {
+        "passed": counts.get("passed", 0),
+        "failed": counts.get("failed", 0),
+        "errors": counts.get("error", 0),
+        "warnings": counts.get("warning", 0),
+    }
 
 
 def _focused_test_record(
@@ -1894,15 +1935,18 @@ def _focused_test_record(
         or outcome["passed"] <= 0
         or outcome["failed"] != 0
         or outcome["errors"] != 0
+        or outcome["warnings"] != 0
     ):
         raise ValueError("focused test evidence must record a successful run")
     source_record = dict(source)
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "evidence_kind": "wp08d-focused-test-result",
         "source_identity": source_record,
         "source_identity_sha256": _fingerprint(source_record),
-        "command": list(FOCUSED_TEST_COMMAND),
+        "argv": list(FOCUSED_TEST_COMMAND),
+        "environment": dict(FOCUSED_TEST_ENVIRONMENT),
+        "working_directory": str(PROJECT_ROOT),
         "selected_test_files": list(FOCUSED_TEST_FILES),
         "exit_code": exit_code,
         "outcome": outcome,
@@ -1923,7 +1967,9 @@ def _validate_focused_test_evidence(
         "evidence_kind",
         "source_identity",
         "source_identity_sha256",
-        "command",
+        "argv",
+        "environment",
+        "working_directory",
         "selected_test_files",
         "exit_code",
         "outcome",
@@ -1933,7 +1979,7 @@ def _validate_focused_test_evidence(
         raise ValueError("focused test record fields are invalid")
     if (
         type(record.get("schema_version")) is not int
-        or record.get("schema_version") != 1
+        or record.get("schema_version") != 2
         or record.get("evidence_kind") != "wp08d-focused-test-result"
     ):
         raise ValueError("focused test record schema is invalid")
@@ -1946,8 +1992,12 @@ def _validate_focused_test_evidence(
         raise ValueError("focused test source identity does not match clean producer")
     if record.get("selected_test_files") != list(FOCUSED_TEST_FILES):
         raise ValueError("focused test selected test files are invalid")
-    if record.get("command") != list(FOCUSED_TEST_COMMAND):
-        raise ValueError("focused test command is invalid")
+    if record.get("argv") != list(FOCUSED_TEST_COMMAND):
+        raise ValueError("focused test argv is invalid")
+    if record.get("environment") != FOCUSED_TEST_ENVIRONMENT:
+        raise ValueError("focused test environment is invalid")
+    if record.get("working_directory") != str(PROJECT_ROOT):
+        raise ValueError("focused test working directory is invalid")
     outcome = _pytest_outcome(raw_log)
     if record.get("outcome") != outcome:
         raise ValueError("focused test outcome is inconsistent with raw log")
@@ -1957,6 +2007,7 @@ def _validate_focused_test_evidence(
         or outcome["passed"] <= 0
         or outcome["failed"] != 0
         or outcome["errors"] != 0
+        or outcome["warnings"] != 0
     ):
         raise ValueError("focused test evidence must record a successful run")
     if record.get("raw_log") != _evidence_metadata(
@@ -1976,26 +2027,38 @@ def _evidence_metadata(relative: str, evidence: bytes) -> dict[str, object]:
 
 def _prepare_preflight_evidence(
     evidence_output: Path,
-    raw_test_log: Path,
-    test_exit_code: int,
-    prior_roots: Sequence[str],
+    output: Path,
 ) -> int:
-    """Create one source-bound, canonical preflight input package."""
-    raw_log = _read_regular_evidence(raw_test_log, "focused test raw log")
-    source = producer_identity(require_clean=True)
-    focused_record = _focused_test_record(raw_log, test_exit_code, source)
-    inventory = _prior_evidence_inventory(prior_roots)
+    """Run the pinned matrix and create one source-bound input package."""
+    campaign_output = _absolute_path(output)
     destination = _absolute_path(evidence_output)
+    _require_symlink_free(campaign_output, "campaign output")
     _require_symlink_free(destination, "preflight evidence output")
     if destination.exists():
         raise ValueError("preflight evidence output must not already exist")
-    for root in inventory["roots"]:
-        assert isinstance(root, Mapping)
-        prior = _absolute_path(str(root["path"]))
-        if destination == prior or destination.is_relative_to(prior):
-            raise ValueError("preflight evidence output must be outside prior roots")
+    inventory = _prior_evidence_inventory(campaign_output)
+    roots = inventory["roots"]
+    assert isinstance(roots, list)
+    _require_outside_prior_roots(campaign_output, roots, "campaign output")
+    _require_outside_prior_roots(destination, roots, "preflight evidence output")
+    source = producer_identity(require_clean=True)
     destination.mkdir(parents=True)
-    (destination / "focused-tests.raw.log").write_bytes(raw_log)
+    raw_path = destination / "focused-tests.raw.log"
+    with raw_path.open("xb") as raw_stream:
+        completed = subprocess.run(
+            FOCUSED_TEST_COMMAND,
+            cwd=PROJECT_ROOT,
+            env=FOCUSED_TEST_ENVIRONMENT,
+            stdout=raw_stream,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        raw_stream.flush()
+        os.fsync(raw_stream.fileno())
+    raw_log = _read_regular_evidence(raw_path, "focused test raw log")
+    if producer_identity(require_clean=True) != source:
+        raise ValueError("focused test source identity changed during execution")
+    focused_record = _focused_test_record(raw_log, completed.returncode, source)
     _write_json(destination / "focused-test-record.json", focused_record)
     _write_json(destination / "prior-evidence-inventory.json", inventory)
     return 0
@@ -2273,11 +2336,27 @@ def _run_preflight_stage(
     inventory_evidence = _read_regular_evidence(
         prior_evidence_inventory, "prior evidence inventory"
     )
+    evidence_paths = {
+        "focused-test-record.json": _absolute_path(focused_test_record),
+        "focused-tests.raw.log": _absolute_path(focused_test_log),
+        "prior-evidence-inventory.json": _absolute_path(prior_evidence_inventory),
+    }
+    if any(path.name != name for name, path in evidence_paths.items()):
+        raise ValueError("preflight evidence inputs must use canonical file names")
+    evidence_directories = {path.parent for path in evidence_paths.values()}
+    if len(evidence_directories) != 1:
+        raise ValueError("preflight evidence inputs must share one input directory")
+    evidence_input = evidence_directories.pop()
+    authoritative_roots = _authoritative_prior_roots(output)
+    _require_outside_prior_roots(output, authoritative_roots, "campaign output")
+    _require_outside_prior_roots(
+        evidence_input, authoritative_roots, "preflight evidence input directory"
+    )
     source = producer_identity(require_clean=True)
     focused_result = _validate_focused_test_evidence(
         focused_record_evidence, focused_log_evidence, source
     )
-    inventory_record = _validate_prior_evidence_inventory(inventory_evidence)
+    inventory_record = _validate_prior_evidence_inventory(inventory_evidence, output)
     parent = load_parent()
     audit = coupler_geometry_audit(parent)
     reference_audit = path_reference_structural_audit(parent)
@@ -2489,9 +2568,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="stage", required=True)
     prepare = subparsers.add_parser("prepare-preflight-evidence")
     prepare.add_argument("--evidence-output", type=Path, required=True)
-    prepare.add_argument("--raw-test-log", type=Path, required=True)
-    prepare.add_argument("--test-exit-code", type=int, required=True)
-    prepare.add_argument("--prior-root", action="append", required=True)
+    prepare.add_argument("--output", type=Path, required=True)
     for stage in ("preflight", "screen-round1", "screen-round2", "converge", "sensitivity"):
         command = subparsers.add_parser(stage)
         command.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
@@ -2505,9 +2582,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.stage == "prepare-preflight-evidence":
         return _prepare_preflight_evidence(
             arguments.evidence_output,
-            arguments.raw_test_log,
-            arguments.test_exit_code,
-            arguments.prior_root,
+            arguments.output,
         )
     output = arguments.output.resolve()
     if arguments.stage == "preflight":
