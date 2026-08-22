@@ -1,0 +1,117 @@
+# WP-08D Task 5 preflight-evidence completeness fix report
+
+## Outcome
+
+The bounded preflight defect is fixed at implementation commit
+`d95480c`.  WP-08D preflight now fails closed unless both the existing
+geometry audit and a native-backend structural reference audit are present and
+accepted.  It also requires, validates, retains, hashes, and manifests an
+explicit focused-test log and prior-evidence inventory before any screening
+stage can consume the preflight.
+
+No geometry, gate, threshold, schedule, basin selection, finalist ordering,
+physical solve path, or later-stage chain was changed.  No simulation or
+permanent-result write was performed.
+
+## Reproduced root cause
+
+At clean base `187aa8cdab0ab5c41a8047304d9e9bcd1c1542fb`, a real preflight command
+published `classification: preflight_ready` while its summary contained
+`reference_audit: null`.  The corresponding immutable stage manifest covered
+only `summary.json`; neither the focused producer-test output nor the retained
+prior-evidence inventory existed in the stage root.
+
+The source was the narrow preflight implementation: `_run_preflight_stage`
+classified solely from `coupler_geometry_audit`, hard-coded the reference audit
+to `None`, and accepted no evidence-file arguments.  The physical solve already
+had the correct `_path_reference_structural_audit`, but there was no no-solve
+entry point that constructed the actual reference/access objects and invoked
+it.
+
+## Implementation
+
+- Added `path_reference_structural_audit(case, meep_module=...)` in the Meep
+  backend.  It builds the native-Meep or FakeMeep path layout, measured ports,
+  two-guide reference blocks, device access leads, and both cladding media,
+  then invokes the same `_path_reference_structural_audit` used by a physical
+  solve.  It never constructs a `Simulation` or calls a solve.
+- The structural helper retains the complete material, cross-section, source
+  plane, monitor plane, boundary, and cell audit.  Its `accepted` value is
+  exactly the boolean `structural_equivalent` result.
+- Passive-reference excitation is not invented during preflight.  The audit
+  records `passive_reference_excitation_status: deferred_to_physical_solve`
+  and serializes passive fluxes, ratios, and acceptance as `null`.
+- `preflight` now requires `--focused-test-log FILE` and
+  `--prior-evidence-inventory FILE`.  Inputs must be existing regular files
+  with no symlink in the file or any existing path component.
+- The inventory must be finite UTF-8 JSON with a nonempty `files` list.  Each
+  entry requires a canonical relative POSIX path, an exact nonnegative integer
+  byte count, and a lowercase 64-character SHA-256; duplicate/escaping paths
+  and malformed optional aggregate hashes are rejected.
+- Exact input bytes are copied as `focused-tests.log` and
+  `prior-evidence-inventory.json` into the immutable preflight execution root
+  before campaign-manifest assembly.  The preflight summary carries each
+  artifact's relative path, byte count, and SHA-256, and the ordinary stage
+  manifest independently covers both files.
+- Preflight is ready only when the geometry mapping is non-null/accepted and
+  the reference mapping is non-null with both `accepted` and
+  `structural_equivalent` exactly true.  Missing or rejected audits publish a
+  finite `preflight_rejected` summary and make zero solver calls.
+
+## Test-first evidence
+
+The initial backend RED contained two expected `AttributeError` failures
+because `path_reference_structural_audit` did not exist.  The initial campaign
+RED contained nine expected failures: argparse rejected the new arguments and
+the campaign module lacked the audit helper.  Additional isolated RED cycles
+proved that deferred passive flux/ratio fields were absent and that null
+reference or geometry audits crashed instead of rejecting.
+
+The focused GREEN set after implementation was:
+
+```text
+14 passed, 60 deselected in 8.94s
+```
+
+It covers real native Meep and FakeMeep constructors, an explicit guard against
+simulation construction/solve calls, accepted/rejected/null audits, required
+arguments, missing/non-file/symlink inputs, non-finite and malformed inventory,
+exact byte retention, summary SHA/byte metadata, manifest inclusion/hashes, and
+post-publication tamper rejection.
+
+The strengthened native no-solve test was rerun after its final assertion:
+
+```text
+1 passed in 1.89s
+```
+
+Native Meep's MPI initialization is terminated by the filesystem/process
+sandbox, so native-containing tests were run through the approved unsandboxed
+test prefix.  They only instantiate geometry/material objects and do not run a
+simulation.
+
+## Prescribed compatibility matrix
+
+The exact nine-file Task 5 matrix completed successfully with the pinned
+Maxwell-device interpreter, explicit `PYTHONPATH`, `PYTHONDONTWRITEBYTECODE=1`,
+an isolated `MPLCONFIGDIR`, and `-p no:cacheprovider`:
+
+```text
+238 passed in 797.12s (0:13:17)
+```
+
+The files were:
+
+- `tests/maxwell_device/test_wp08d_case.py`
+- `tests/maxwell_device/test_wp08d_four_port.py`
+- `tests/maxwell_device/test_wp08d_screening.py`
+- `tests/maxwell_device/test_wp08d_campaign.py`
+- `tests/maxwell_device/test_wp08b_identity.py`
+- `tests/maxwell_device/test_wp08b_campaign.py`
+- `tests/maxwell_device/test_wp08c_campaign.py`
+- `tests/maxwell_device/test_wp08_power_accounting.py`
+- `tests/maxwell_device/test_artifacts.py`
+
+`git diff --check` also exited zero before the implementation commit.  No
+repository-wide pytest, campaign simulation, convergence run, sensitivity run,
+or write below `maxwell-results` was performed.
