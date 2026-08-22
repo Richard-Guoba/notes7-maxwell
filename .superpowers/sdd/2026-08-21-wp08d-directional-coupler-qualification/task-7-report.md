@@ -178,3 +178,96 @@ and non-gating per the fixed design; right-output modal evidence is complete and
 gating. The rejected geometry must not advance to WP-09 without a separately
 authorized new study; this report does not relax gates or select any superseded
 attempt.
+
+## Fix round 1 — independent-evidence hardening (2026-08-22)
+
+### Outcome
+
+All review findings were addressed test-first without changing permanent
+evidence or running a simulation. The assembler now treats producer booleans as
+diagnostic and derives validity from canonical inputs, raw results, files,
+histories, modal operands, and structural lineage. The authoritative v6
+decision remains `rejected_convergence`: R14 imbalance is
+`0.08591151491985427` and R18 imbalance is `0.11607717440581991`, both above
+`0.02`. Drift is `1.5421334850884705e-05`; every other convergence gate passes.
+Sensitivity remains a truthful zero-call `not_run_parent_rejected` stage.
+
+### RED and GREEN evidence
+
+Isolated coherent-rehash tests were first observed failing for:
+
+- omitted or added source files after recomputing the source digest;
+- tampered canonical input, result/manifest identities, solver log, NPZ, PNG,
+  run metadata, execution ID/history, and exact command;
+- incomplete or malformed modal bands, amplitudes, velocities, wavevectors,
+  direction indices, powers, classifications, purity, and coverage;
+- falsified Round 1 basins, invocation/retry/completion accounting, and the old
+  Round 1 finalist fallback;
+- altered convergence fingerprints and sensitivity OFAT/R18 lineage;
+- coherently rewritten focused-test argv and prior-root inventory;
+- honest no-basin screening rejection and sensitivity deltas above `0.02`.
+
+The final Task 7 file passed `48 passed in 8.15s`. The strengthened report plus
+source-identity selection passed `49 passed, 6 deselected in 9.17s`. The exact
+ten-file matrix from the brief passed:
+
+```text
+327 passed in 778.99s (0:12:58)
+Elapsed run time = 709.4766 s
+```
+
+The exact command was:
+
+```text
+env PYTHONPATH=notes/07_photon_modes_waveguides_and_loss \
+  PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/wp08d-task7-mpl \
+  /home/guoba/projects/summer-research/.environments/maxwell-device/bin/python \
+  -m pytest -p no:cacheprovider \
+  tests/maxwell_device/test_wp08d_case.py \
+  tests/maxwell_device/test_wp08d_four_port.py \
+  tests/maxwell_device/test_wp08d_screening.py \
+  tests/maxwell_device/test_wp08d_campaign.py \
+  tests/maxwell_device/test_wp08d_report.py \
+  tests/maxwell_device/test_wp08b_identity.py \
+  tests/maxwell_device/test_wp08b_campaign.py \
+  tests/maxwell_device/test_wp08c_campaign.py \
+  tests/maxwell_device/test_wp08_power_accounting.py \
+  tests/maxwell_device/test_artifacts.py -q
+```
+
+Two sandboxed attempts were infrastructure-terminated at approximately 60
+seconds without a JUnit result or assertion. The identical read-only matrix was
+then run outside that restrictive boundary and completed green as recorded
+above.
+
+### Independent validation added
+
+The assembler now authenticates the exact historical `SOLVER_SOURCE_FILES`
+declaration from the producer commit itself, while current source identity
+continues to include both WP-08D scripts. It recomputes bundle and screening
+fingerprints, convergence identities, execution IDs/history hashes, exact case
+factors, fixed cell/PML/monitors/ports, solver completion, finite fields,
+complete modal ledgers, Round 1 basin interpolation/ranking, strict invocation
+and retry semantics, R2-only finalist ranking, exact six OFAT diffs, and R18
+ancestry. It supports qualified, `rejected_sensitivity`,
+`rejected_convergence`, and honest zero-call `rejected_screening` paths.
+
+Fresh assembly into `/tmp/wp08d-task7-fix-assembly.VsdMJa` was byte-for-byte
+identical to all four tracked artifacts. The result and plot CSV hashes remain
+`3ecbf94b...` and `cf2c1eb1...`; final Git blob hashes are authoritative for
+the expanded assembler, tests, Markdown, JSON, and this report.
+
+### Preservation and concerns
+
+All five v6 summary hashes remain exactly the Task 6 values
+(`be1924bc...`, `59d81cfb...`, `2c08ffe...`, `e7327eed...`, `5619daff...`).
+The invalid v5 lineage also remains byte-preserved, including convergence
+summary `89c5797c...`; it is inventoried only as
+superseded/non-authoritative. The final attempt inventory has 13 roots, with
+only `recovery-lineage-v6` selected. No permanent result was written.
+
+The historical v6 producer predates this assembler, so its authenticated
+historical source set correctly contains the runner but not the later
+assembler. This is not relaxed: the assembler parses the exact declaration
+from that historical commit and rejects coherent omissions or additions. New
+producer identities include both scripts through the current source ledger.

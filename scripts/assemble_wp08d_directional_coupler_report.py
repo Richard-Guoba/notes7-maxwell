@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 from typing import Iterable, Mapping, Sequence
+
+import numpy as np
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -27,14 +31,33 @@ POWER_TOLERANCE = 0.02
 PURITY_MINIMUM = 0.95
 DECAY_MAXIMUM = 0.001
 OFFICIAL_RESOLUTIONS = (10, 14, 18)
-SENSITIVITY_DESIGN = {
-    ("pml_um", 1.0, 0.75),
-    ("pml_um", 1.0, 1.25),
-    ("padding_um", 1.5, 1.25),
-    ("padding_um", 1.5, 1.75),
-    ("monitor_displacement_um", 0.0, 0.25),
-    ("monitor_displacement_um", 0.0, -0.25),
+FOCUSED_TEST_FILES = (
+    "tests/maxwell_device/test_wp08d_case.py",
+    "tests/maxwell_device/test_wp08d_four_port.py",
+    "tests/maxwell_device/test_wp08d_screening.py",
+    "tests/maxwell_device/test_wp08d_campaign.py",
+    "tests/maxwell_device/test_wp08b_identity.py",
+    "tests/maxwell_device/test_wp08b_campaign.py",
+    "tests/maxwell_device/test_wp08c_campaign.py",
+    "tests/maxwell_device/test_wp08_power_accounting.py",
+    "tests/maxwell_device/test_artifacts.py",
+)
+FOCUSED_PYTHON = "/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python"
+FOCUSED_ENVIRONMENT = {
+    "PYTHONPATH": "notes/07_photon_modes_waveguides_and_loss",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "MPLCONFIGDIR": "/tmp/wp08d-preflight-mpl",
 }
+PRIOR_ROOT_LAYOUT = (
+    ("original-captured", "captured-solver-output"),
+    ("original-executions", "execution-history"),
+    ("original-preflight", "preflight"),
+    ("original-results", CASE_ID),
+    ("original-round1", "screen-round1"),
+    ("original-round2", "screen-round2"),
+    ("recovery-v2", "recovery-native-epsilon-v2"),
+    ("recovery-v3", "recovery-basin-selector-v3"),
+)
 
 
 def _canonical_sha256(value: object) -> str:
@@ -105,6 +128,34 @@ def _validate_source_identity(source: object) -> dict[str, object]:
         raise ValueError("producer does not descend from the requested ancestor")
     if source.get("solver_source_digest") != _canonical_sha256(files):
         raise ValueError("solver source digest mismatch")
+    artifacts_path = (
+        "notes/07_photon_modes_waveguides_and_loss/experiments/"
+        "maxwell_device/artifacts.py"
+    )
+    shown_artifacts = subprocess.run(
+        ["git", "show", f"{commit}:{artifacts_path}"],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+    )
+    if shown_artifacts.returncode != 0:
+        raise ValueError("producer source file set cannot be authenticated")
+    try:
+        tree = ast.parse(shown_artifacts.stdout.decode("utf-8"))
+        assignment = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "SOLVER_SOURCE_FILES"
+                for target in node.targets
+            )
+        )
+        expected_files = tuple(ast.literal_eval(assignment.value))
+    except (UnicodeError, SyntaxError, StopIteration, ValueError) as error:
+        raise ValueError("producer source file set cannot be authenticated") from error
+    if set(files) != set(expected_files) or len(files) != len(expected_files):
+        raise ValueError("producer source file set mismatch")
     for relative, expected in files.items():
         if not isinstance(relative, str) or not isinstance(expected, str) or len(expected) != 64:
             raise ValueError("solver source file inventory is invalid")
@@ -125,6 +176,8 @@ def _one_stage(result_root: Path, stage: str) -> tuple[Path, dict[str, object], 
         raise ValueError(f"exactly one {stage} summary is required")
     directory = candidates[0]
     manifest, verified = _verify_manifest(directory, "campaign-manifest.json")
+    if manifest.get("schema_version") != 1 or type(manifest.get("schema_version")) is not int:
+        raise ValueError(f"{stage} campaign manifest schema is invalid")
     summary = _read_json(directory / "summary.json", f"{stage} summary")
     if manifest.get("stage") != stage or summary.get("stage") != stage:
         raise ValueError(f"stage identity mismatch: {stage}")
@@ -179,11 +232,58 @@ def _modal_audit(raw: object, port: str, signed_flux: float) -> dict[str, float]
     bands = raw.get("configured_bands")
     records = raw.get("band_records")
     desired_band = raw.get("desired_band")
-    if not isinstance(bands, list) or not bands or bands != list(range(int(bands[0]), int(bands[-1]) + 1)) or not isinstance(records, list):
+    if (
+        not isinstance(bands, list)
+        or not bands
+        or any(isinstance(band, bool) or not isinstance(band, int) or band <= 0 for band in bands)
+        or bands[0] != 1
+        or bands != list(range(1, bands[-1] + 1))
+        or not isinstance(records, list)
+        or len(records) != len(bands)
+        or desired_band != 1
+    ):
         raise ValueError(f"right modal coverage is incomplete: {port}")
     by_band = {item.get("band_index"): item for item in records if isinstance(item, dict)}
-    if set(by_band) != set(bands) or desired_band not in by_band or by_band[desired_band].get("classification") != "propagating":
+    if len(by_band) != len(records) or set(by_band) != set(bands) or desired_band not in by_band or by_band[desired_band].get("classification") != "propagating":
         raise ValueError(f"right modal coverage is incomplete: {port}")
+    allowed = {"propagating", "evanescent"}
+    for item in records:
+        if item.get("classification") not in allowed:
+            raise ValueError(f"right modal coverage classification is invalid: {port}")
+        for amplitude_name in ("forward_amplitude", "backward_amplitude"):
+            amplitude = item.get(amplitude_name)
+            if not isinstance(amplitude, dict) or set(amplitude) != {"real", "imag"}:
+                raise ValueError(f"right modal coverage amplitude is invalid: {port}")
+            _finite(amplitude["real"], f"{port} {amplitude_name} real")
+            _finite(amplitude["imag"], f"{port} {amplitude_name} imag")
+        try:
+            _finite(item.get("group_velocity"), f"{port} group velocity")
+        except ValueError as error:
+            raise ValueError(f"right modal coverage group velocity is invalid: {port}") from error
+        for vector_name in ("kpoint", "dominant_kpoint"):
+            vector = item.get(vector_name)
+            if not isinstance(vector, list) or len(vector) != 3:
+                raise ValueError(f"right modal coverage wavevector is invalid: {port}")
+            for value in vector:
+                _finite(value, f"{port} {vector_name}")
+        for direction_name in ("incoming_direction_index", "outgoing_direction_index"):
+            direction = item.get(direction_name)
+            if isinstance(direction, bool) or not isinstance(direction, int) or direction < 0:
+                raise ValueError(f"right modal coverage direction index is invalid: {port}")
+        if (
+            _finite(item.get("forward_power"), f"{port} forward modal power") < 0.0
+            or _finite(item.get("backward_power"), f"{port} backward modal power") < 0.0
+        ):
+            raise ValueError(f"right modal coverage operands are invalid: {port}")
+    classifications = {str(band): by_band[band]["classification"] for band in bands}
+    propagating_bands = [band for band in bands if classifications[str(band)] == "propagating"]
+    evanescent_bands = [band for band in bands if classifications[str(band)] == "evanescent"]
+    if (
+        raw.get("band_classifications") != classifications
+        or raw.get("propagating_bands") != propagating_bands
+        or raw.get("evanescent_bands") != evanescent_bands
+    ):
+        raise ValueError(f"right modal coverage classification ledger is inconsistent: {port}")
     propagating = [item for item in records if item.get("classification") == "propagating"]
     forward = sum(_finite(item.get("forward_power"), f"{port} forward modal power") for item in propagating)
     backward = sum(_finite(item.get("backward_power"), f"{port} backward modal power") for item in propagating)
@@ -195,6 +295,8 @@ def _modal_audit(raw: object, port: str, signed_flux: float) -> dict[str, float]
         raise ValueError(f"right modal coverage is inconsistent: {port}")
     purity = desired / forward
     coverage = modal_net / signed_flux
+    if not (0.0 <= purity <= 1.0) or not (0.0 <= coverage <= 1.0):
+        raise ValueError(f"right modal coverage operands are invalid: {port}")
     for field, expected in (
         ("forward_modal_total", forward),
         ("backward_modal_total", backward),
@@ -263,6 +365,238 @@ def _metric_audit(metrics: object) -> dict[str, object]:
     }
 
 
+def _case_factors(case: Mapping[str, object]) -> dict[str, float]:
+    geometry = case.get("geometry")
+    if not isinstance(geometry, dict) or geometry.get("kind") != "path_layout":
+        raise ValueError("canonical case geometry is invalid")
+    paths = geometry.get("paths")
+    if not isinstance(paths, list):
+        raise ValueError("canonical case geometry is invalid")
+    by_name = {
+        item.get("name"): item for item in paths
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    required = {
+        "active_left_lead", "active_approach", "bar_coupling",
+        "active_departure", "bar_right_lead", "passive_left_lead",
+        "passive_approach", "cross_coupling", "passive_departure",
+        "cross_right_lead",
+    }
+    if set(by_name) != required:
+        raise ValueError("canonical case geometry path inventory is invalid")
+    bar = by_name["bar_coupling"]
+    cross = by_name["cross_coupling"]
+    bar_start = bar.get("start")
+    bar_end = bar.get("end")
+    cross_start = cross.get("start")
+    cross_end = cross.get("end")
+    if not all(isinstance(value, list) and len(value) == 2 for value in (bar_start, bar_end, cross_start, cross_end)):
+        raise ValueError("canonical case coupling geometry is invalid")
+    length = _finite(bar_end[0], "coupling end") - _finite(bar_start[0], "coupling start")
+    cross_length = _finite(cross_end[0], "cross coupling end") - _finite(cross_start[0], "cross coupling start")
+    if not _close(length, cross_length) or length <= 0.0:
+        raise ValueError("canonical case coupling geometry is invalid")
+    widths = {_finite(item.get("width_um"), "guide width") for item in by_name.values()}
+    if widths != {0.66}:
+        raise ValueError("canonical case guide width is invalid")
+    gap = _finite(cross_start[1], "cross center") - _finite(bar_start[1], "bar center") - 0.66
+    transition_lengths = {
+        _finite(by_name[name].get("length_um"), "transition length")
+        for name in ("active_approach", "active_departure", "passive_approach", "passive_departure")
+    }
+    if len(transition_lengths) != 1:
+        raise ValueError("canonical case transition geometry is invalid")
+    transition = next(iter(transition_lengths))
+    if gap <= 0.0 or transition <= 0.0:
+        raise ValueError("canonical case factors are invalid")
+    return {"gap_um": gap, "coupling_length_um": length, "transition_length_um": transition}
+
+
+def _canonical_case_audit(case: object, record: Mapping[str, object]) -> dict[str, float]:
+    if not isinstance(case, dict) or case.get("case_id") != CASE_ID:
+        raise ValueError("canonical case input is invalid")
+    fixed = {
+        "analysis_type": "waveguide_device_2d",
+        "dimensional_model": "2d_scalar_ez",
+        "research_experiment": False,
+    }
+    if any(case.get(name) != expected for name, expected in fixed.items()):
+        raise ValueError("canonical case input is invalid")
+    solver = case.get("solver")
+    boundaries = case.get("boundaries")
+    source = case.get("source")
+    materials = case.get("materials")
+    ports = case.get("ports")
+    if (
+        not isinstance(solver, dict)
+        or solver.get("backend") != "meep"
+        or solver.get("profile") != "qualification"
+        or solver.get("resolution") != record.get("resolution")
+        or solver.get("convergence_resolutions") != [10, 14, 18]
+        or solver.get("decay_by") != DECAY_MAXIMUM
+        or not isinstance(boundaries, dict)
+        or (record.get("stage") != "sensitivity" and boundaries.get("cell_size_um") != [60.0, 12.0])
+        or (record.get("stage") != "sensitivity" and boundaries.get("pml_um") != 1.0)
+        or (record.get("stage") != "sensitivity" and boundaries.get("padding_um") != 1.5)
+        or not isinstance(source, dict)
+        or source.get("mode_band") != 1
+        or source.get("polarization") != "Ez"
+        or not isinstance(materials, dict)
+        or materials.get("core_epsilon") != 4.0
+        or materials.get("cladding_epsilon") != 2.0736
+    ):
+        raise ValueError("canonical case input/fixed solver factors are invalid")
+    expected_ports = {
+        "active_left": ("input", "toward_device", [-25.5, -2.53], [1.0, 0.0]),
+        "passive_left": ("output", "away_from_device", [-25.5, 2.53], [-1.0, 0.0]),
+        "bar_right": ("output", "away_from_device", [25.5, -2.53], [1.0, 0.0]),
+        "cross_right": ("output", "away_from_device", [25.5, 2.53], [1.0, 0.0]),
+    }
+    if not isinstance(ports, list) or len(ports) != 4:
+        raise ValueError("canonical case four-port monitor geometry is invalid")
+    port_map = {item.get("name"): item for item in ports if isinstance(item, dict)}
+    if set(port_map) != set(expected_ports):
+        raise ValueError("canonical case four-port monitor geometry is invalid")
+    for name, (kind, direction, position, tangent) in expected_ports.items():
+        port = port_map[name]
+        if (
+            port.get("kind") != kind
+            or port.get("direction") != direction
+            or port.get("position_um") != position
+            or port.get("tangent") != tangent
+            or port.get("width_um") != 0.66
+            or port.get("mode_band") != {"first": 1, "last": 1}
+        ):
+            raise ValueError("canonical case four-port monitor geometry is invalid")
+    factors = _case_factors(case)
+    declared = record.get("factors")
+    if not isinstance(declared, dict) or set(declared) != set(factors) or any(
+        not _close(_finite(declared[name], f"declared {name}"), factors[name])
+        for name in factors
+    ):
+        raise ValueError("canonical case factors do not match campaign record")
+    return factors
+
+
+def _validate_raw_files(directory: Path, fingerprint: str, result: Mapping[str, object]) -> dict[str, object]:
+    try:
+        with np.load(directory / "fields.npz", allow_pickle=False) as fields:
+            if set(fields.files) != {"x", "y", "epsilon", "ez"}:
+                raise ValueError("field archive inventory is invalid")
+            x, y, epsilon, ez = (np.asarray(fields[name]) for name in ("x", "y", "epsilon", "ez"))
+            if (
+                x.ndim != 1 or y.ndim != 1
+                or epsilon.shape != (x.size, y.size)
+                or ez.shape != epsilon.shape
+                or not all(np.isfinite(value).all() for value in (x, y, epsilon, ez))
+            ):
+                raise ValueError("field archive shapes or finite values are invalid")
+    except (OSError, ValueError, EOFError) as error:
+        if isinstance(error, ValueError) and "field archive" in str(error):
+            raise
+        raise ValueError("field archive is invalid") from error
+    for name in ("permittivity.png", "field_ez_magnitude.png"):
+        if not (directory / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError(f"PNG artifact is invalid: {name}")
+    try:
+        solver_log = (directory / "solver.log").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ValueError("solver completion log is invalid") from error
+    if "run 0 finished at t =" not in solver_log:
+        raise ValueError("solver completion sentinel is missing")
+    metadata_lines = (directory / "run-metadata.log").read_text(encoding="utf-8").splitlines()
+    if len(metadata_lines) != 6 or any("=" not in line for line in metadata_lines):
+        raise ValueError("run metadata is invalid")
+    metadata = dict(line.split("=", 1) for line in metadata_lines)
+    if (
+        metadata.get("case_id") != CASE_ID
+        or metadata.get("research_experiment") != "false"
+        or metadata.get("resolution") != str(result.get("resolution"))
+        or metadata.get("fingerprint") != fingerprint
+    ):
+        raise ValueError("run metadata identity is invalid")
+    _finite(float(metadata.get("runtime_seconds", "nan")), "runtime_seconds")
+    return {"solver_completed": True, "fields_finite": True, "plots_valid": True}
+
+
+def _execution_id(execution: Mapping[str, object]) -> str:
+    return _canonical_sha256({
+        key: value for key, value in execution.items()
+        if key not in {"execution_id", "execution_history_path"}
+    })[:20]
+
+
+def _execution_argv(result_root: Path, stage: str) -> list[str]:
+    command_stage = "converge" if stage == "convergence" else stage
+    argv = [
+        "scripts/run_wp08d_directional_coupler.py",
+        command_stage,
+        "--output",
+        str(result_root),
+    ]
+    if stage == "preflight":
+        inputs = result_root.parent / f"{result_root.name}-inputs"
+        argv.extend([
+            "--focused-test-record", str(inputs / "focused-test-record.json"),
+            "--focused-test-log", str(inputs / "focused-tests.raw.log"),
+            "--prior-evidence-inventory", str(inputs / "prior-evidence-inventory.json"),
+        ])
+    return argv
+
+
+def _execution_audit(
+    execution: object,
+    result_root: Path,
+    source: Mapping[str, object],
+    stage: str,
+    *,
+    condition: object = None,
+    candidate_fingerprint: object = None,
+    resolution: object = None,
+) -> tuple[str, str]:
+    if not isinstance(execution, dict):
+        raise ValueError("producer execution identity is missing")
+    if (
+        execution.get("stage") != stage
+        or execution.get("source_identity") != dict(source)
+        or execution.get("source_identity_sha256") != _canonical_sha256(source)
+    ):
+        raise ValueError("producer execution stage/source identity is invalid")
+    expected_optional = {
+        "condition": condition,
+        "candidate_fingerprint": candidate_fingerprint,
+        "resolution": resolution,
+    }
+    for name, expected in expected_optional.items():
+        if expected is not None and execution.get(name) != expected:
+            raise ValueError(f"producer execution {name} is invalid")
+    if condition is not None and execution.get("case_id") != CASE_ID:
+        raise ValueError("producer execution case identity is invalid")
+    if execution.get("argv") != _execution_argv(result_root, stage):
+        raise ValueError("producer execution argv is invalid")
+    if (
+        isinstance(execution.get("created_ns"), bool)
+        or not isinstance(execution.get("created_ns"), int)
+        or execution["created_ns"] < 0
+        or not isinstance(execution.get("cwd"), str)
+        or not Path(execution["cwd"]).is_absolute()
+        or not isinstance(execution.get("interpreter"), str)
+        or not Path(execution["interpreter"]).is_absolute()
+    ):
+        raise ValueError("producer execution operands are invalid")
+    execution_id = execution.get("execution_id")
+    if not isinstance(execution_id, str) or execution_id != _execution_id(execution):
+        raise ValueError("producer execution ID is invalid")
+    history = result_root / "execution-history" / f"{execution_id}.json"
+    if execution.get("execution_history_path") != str(history):
+        raise ValueError("producer execution history path is invalid")
+    history_record = _read_json(history, "producer execution history")
+    if history_record != execution:
+        raise ValueError("producer execution history identity mismatch")
+    history_sha256 = hashlib.sha256(history.read_bytes()).hexdigest()
+    return execution_id, history_sha256
+
+
 def _bundle_record(result_root: Path, record: object, source: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object], list[dict[str, object]]]:
     if not isinstance(record, dict):
         raise ValueError("campaign record is invalid")
@@ -275,6 +609,8 @@ def _bundle_record(result_root: Path, record: object, source: Mapping[str, objec
     except ValueError as error:
         raise ValueError("raw result path escapes the authoritative result root") from error
     manifest, verified = _verify_manifest(directory, "manifest.json")
+    if manifest.get("schema_version") != 3 or type(manifest.get("schema_version")) is not int:
+        raise ValueError("raw manifest schema is invalid")
     required_artifacts = {
         "input.json",
         "result.json",
@@ -286,16 +622,93 @@ def _bundle_record(result_root: Path, record: object, source: Mapping[str, objec
     }
     if {Path(str(item["path"])).name for item in verified} != required_artifacts:
         raise ValueError(f"complete raw artifact bundle is required: {directory}")
+    input_record = _read_json(directory / "input.json", "canonical case input")
     result = _read_json(directory / "result.json", "raw result")
+    versions = result.get("solver_versions")
+    if (
+        isinstance(result.get("resolution"), bool)
+        or not isinstance(result.get("resolution"), int)
+        or not isinstance(versions, dict)
+        or not versions
+        or any(not isinstance(key, str) or not isinstance(value, str) or not value for key, value in versions.items())
+    ):
+        raise ValueError("raw result solver execution operands are invalid")
+    _finite(result.get("runtime_seconds"), "raw result runtime")
     _same_source(result, source, "raw result")
-    if manifest.get("source_identity") is not None:
-        _same_source(manifest, source, "raw manifest")
+    _same_source(manifest, source, "raw manifest")
     if result.get("case_id") != CASE_ID or record.get("result_fingerprint") != directory.name:
         raise ValueError("raw result identity mismatch")
     for field in ("resolution", "stage", "condition", "candidate_fingerprint"):
         if result.get(field) is not None and result.get(field) != record.get(field):
             raise ValueError(f"raw result {field} mismatch")
+    _canonical_case_audit(input_record, record)
+    if str(record.get("stage")).startswith("screen-"):
+        geometry_audit = record.get("geometry_audit")
+        if (
+            not isinstance(geometry_audit, dict)
+            or geometry_audit.get("case_id") != CASE_ID
+            or geometry_audit.get("factor_record") != record.get("factors")
+            or not _close(_finite(geometry_audit.get("guide_width_um"), "geometry guide width"), 0.66)
+            or geometry_audit.get("height_modelled") is not False
+            or _finite(geometry_audit.get("minimum_sampled_radius_um"), "geometry minimum radius") < 12.0
+            or abs(_finite(geometry_audit.get("maximum_join_error_um"), "geometry join error")) > 1e-6
+        ):
+            raise ValueError("screening geometry audit does not match canonical case")
+        expected_candidate = _canonical_sha256({
+            "stage": "wp08d-r10-screening",
+            "case": input_record,
+            "resolution": record.get("resolution"),
+            "factors": dict(record["factors"]),
+            "source_identity": dict(source),
+            "geometry_audit": geometry_audit,
+        })
+        if (
+            record.get("candidate_fingerprint") != expected_candidate
+            or record.get("fingerprint") != expected_candidate
+            or result.get("candidate_fingerprint") != expected_candidate
+        ):
+            raise ValueError("screening candidate fingerprint mismatch")
+    expected_fingerprint = _canonical_sha256({
+        "generator_version": 2,
+        "input": input_record,
+        "resolution": result.get("resolution"),
+        "solver_versions": result.get("solver_versions"),
+        "source_identity": dict(source),
+        "study_id": result.get("study_id"),
+        "parent_case": result.get("parent_case"),
+    })
+    if (
+        directory.name != expected_fingerprint
+        or manifest.get("fingerprint") != expected_fingerprint
+        or manifest.get("case_id") != CASE_ID
+        or manifest.get("resolution") != result.get("resolution")
+        or manifest.get("stage") != result.get("stage")
+        or manifest.get("condition") != result.get("condition")
+        or manifest.get("candidate_fingerprint") != result.get("candidate_fingerprint")
+        or manifest.get("study_id") != result.get("study_id")
+        or manifest.get("parent_case") != result.get("parent_case")
+    ):
+        raise ValueError("result fingerprint or manifest/result identity mismatch")
+    execution_id, history_sha256 = _execution_audit(
+        result.get("execution"),
+        result_root,
+        source,
+        str(record.get("stage")),
+        condition=record.get("condition"),
+        candidate_fingerprint=record.get("candidate_fingerprint"),
+        resolution=record.get("resolution"),
+    )
+    if (
+        result.get("execution_history_sha256") != history_sha256
+        or manifest.get("execution") != result.get("execution")
+        or manifest.get("execution_history_sha256") != history_sha256
+        or record.get("producer_execution") != result.get("execution")
+    ):
+        raise ValueError("manifest/result/execution identities are inconsistent")
+    raw_gates = _validate_raw_files(directory, expected_fingerprint, result)
+    raw_gates["execution_id"] = execution_id
     audit = _metric_audit(result.get("metrics"))
+    audit["raw_artifact_gates"] = raw_gates
     return result, audit, verified
 
 
@@ -326,6 +739,304 @@ def _round2_design(summary: Mapping[str, object]) -> set[tuple[float, float, flo
     return design
 
 
+def _invocation_ledger_audit(
+    summary: Mapping[str, object],
+    records: Sequence[Mapping[str, object]],
+    design: set[tuple[float, float, float]],
+    label: str,
+    *,
+    cap: int | None = None,
+) -> int:
+    count = summary.get("solver_invocation_count")
+    ledger = summary.get("invocation_ledger")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise ValueError(f"{label} invocation ledger is invalid")
+    if cap is not None and count > cap:
+        raise ValueError(f"{label} exceeds 25 additional R10 solver invocations")
+    if not isinstance(ledger, list) or len(ledger) != count:
+        raise ValueError(f"{label} invocation ledger is invalid")
+    record_by_key: dict[tuple[float, float, float], Mapping[str, object]] = {}
+    for record in records:
+        key = _factor_key(record)
+        if key in record_by_key:
+            raise ValueError(f"{label} invocation ledger has duplicate physical records")
+        record_by_key[key] = record
+    completed: set[tuple[float, float, float]] = set()
+    pending_retry: tuple[float, float, float] | None = None
+    for index, entry in enumerate(ledger, 1):
+        if not isinstance(entry, dict) or set(entry) != {
+            "condition", "factor_key", "invocation", "failure_class",
+            "physical_result_present",
+        }:
+            raise ValueError(f"{label} invocation ledger entry is invalid")
+        key_value = entry.get("factor_key")
+        if not isinstance(key_value, list) or len(key_value) != 3:
+            raise ValueError(f"{label} invocation ledger factor key is invalid")
+        key = tuple(_finite(value, f"{label} factor key") for value in key_value)
+        physical = entry.get("physical_result_present")
+        failure = entry.get("failure_class")
+        if (
+            entry.get("invocation") != index
+            or key not in design
+            or key in completed
+            or (pending_retry is not None and key != pending_retry)
+            or type(physical) is not bool
+            or failure not in {None, "physical", "infrastructure"}
+        ):
+            raise ValueError(f"{label} invocation ledger semantics are invalid")
+        if failure == "infrastructure":
+            if physical:
+                raise ValueError(f"{label} invocation ledger retry semantics are invalid")
+            pending_retry = key
+            continue
+        if not physical:
+            raise ValueError(f"{label} invocation ledger physical result is missing")
+        record = record_by_key.get(key)
+        if (
+            record is None
+            or entry.get("condition") != record.get("condition")
+            or record.get("failure_class") != failure
+        ):
+            raise ValueError(f"{label} invocation ledger does not bind its physical record")
+        completed.add(key)
+        pending_retry = None
+    declared_completed = summary.get("completed_factor_keys")
+    declared_unresolved = summary.get("unresolved_factor_keys")
+    if (
+        pending_retry is not None
+        or declared_completed != [list(key) for key in sorted(completed)]
+        or declared_unresolved != [list(key) for key in sorted(design - completed)]
+        or set(record_by_key) != completed
+    ):
+        raise ValueError(f"{label} invocation ledger completion accounting is invalid")
+    return count
+
+
+def _crossing_basin(
+    records: Sequence[tuple[Mapping[str, object], Mapping[str, object], tuple[float, float, float]]]
+) -> dict[str, object] | None:
+    by_gap: dict[float, list[tuple[Mapping[str, object], Mapping[str, object], tuple[float, float, float]]]] = {}
+    for record, audit, factors in records:
+        non_imbalance = [failure for failure in audit["failures"] if failure != "right-output imbalance exceeds 0.02"]
+        if not non_imbalance:
+            by_gap.setdefault(factors[0], []).append((record, audit, factors))
+    basins: list[dict[str, object]] = []
+    for gap, items in by_gap.items():
+        items.sort(key=lambda item: item[2][1])
+        for left, right in zip(items, items[1:]):
+            if right[2][1] - left[2][1] != 2.0:
+                continue
+            left_flux = left[1]["normalized_physical_port_fluxes"]
+            right_flux = right[1]["normalized_physical_port_fluxes"]
+            assert isinstance(left_flux, dict) and isinstance(right_flux, dict)
+            left_error = float(left_flux["bar_right"]) - float(left_flux["cross_right"])
+            right_error = float(right_flux["bar_right"]) - float(right_flux["cross_right"])
+            if left_error * right_error >= 0.0:
+                continue
+            crossing = left[2][1] + (right[2][1] - left[2][1]) * (-left_error) / (right_error - left_error)
+            left_modal = left[1]["right_modal"]
+            right_modal = right[1]["right_modal"]
+            assert isinstance(left_modal, dict) and isinstance(right_modal, dict)
+            score = (
+                max(float(left[1]["imbalance"]), float(right[1]["imbalance"])),
+                max(abs(float(left[1]["signed_residual"])), abs(float(right[1]["signed_residual"]))),
+                -min(*(float(left_modal[name]["purity"]) for name in RIGHT_PORTS), *(float(right_modal[name]["purity"]) for name in RIGHT_PORTS)),
+                -min(float(left[1]["aggregate_purity"]), float(right[1]["aggregate_purity"])),
+                -min(float(left[1]["forward_transmission"]), float(right[1]["forward_transmission"])),
+                gap,
+                left[2][1],
+            )
+            basins.append({
+                "factors": {"gap_um": gap, "coupling_length_um": left[2][1]},
+                "left_factors": dict(left[0]["factors"]),
+                "right_factors": dict(right[0]["factors"]),
+                "interpolated_crossing_length_um": crossing,
+                "ranking_score": list(score),
+            })
+    return min(basins, key=lambda basin: tuple(basin["ranking_score"])) if basins else None
+
+
+def _validate_claimed_basin(claimed: object, computed: dict[str, object] | None) -> None:
+    if computed is None:
+        if claimed is not None:
+            raise ValueError("Round 1 crossing basin is not supported by raw records")
+        return
+    if not isinstance(claimed, dict):
+        raise ValueError("Round 1 crossing basin is missing")
+    for name in ("factors", "left_factors", "right_factors"):
+        if claimed.get(name) != computed[name]:
+            raise ValueError("Round 1 crossing basin does not match raw records")
+    claimed_score = claimed.get("ranking_score")
+    computed_score = computed["ranking_score"]
+    if (
+        not isinstance(claimed_score, list)
+        or not isinstance(computed_score, list)
+        or len(claimed_score) != len(computed_score)
+        or any(
+            not _close(_finite(first, "claimed basin score"), float(second))
+            for first, second in zip(claimed_score, computed_score)
+        )
+    ):
+        raise ValueError("Round 1 crossing basin ranking does not match raw records")
+    if not _close(
+        _finite(claimed.get("interpolated_crossing_length_um"), "claimed crossing"),
+        float(computed["interpolated_crossing_length_um"]),
+    ):
+        raise ValueError("Round 1 crossing basin interpolation does not match raw records")
+
+
+def _structural_diff(first: object, second: object, prefix: str = "") -> list[str]:
+    if isinstance(first, dict) and isinstance(second, dict):
+        changed = []
+        for key in sorted(set(first) | set(second)):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key not in first or key not in second:
+                changed.append(path)
+            else:
+                changed.extend(_structural_diff(first[key], second[key], path))
+        return changed
+    if isinstance(first, list) and isinstance(second, list):
+        changed = []
+        if len(first) != len(second):
+            return [prefix]
+        for index, (left, right) in enumerate(zip(first, second)):
+            changed.extend(_structural_diff(left, right, f"{prefix}[{index}]"))
+        return changed
+    return [] if first == second else [prefix]
+
+
+def _convergence_lineage_audit(
+    result_root: Path,
+    records: Sequence[Mapping[str, object]],
+    source: Mapping[str, object],
+    claimed: object,
+) -> dict[str, object]:
+    cases = [_read_json(Path(str(record["result_path"])) / "input.json", "convergence input") for record in records]
+    parent_records = []
+    for case in cases:
+        parent = json.loads(json.dumps(case))
+        solver = parent.get("solver")
+        if not isinstance(solver, dict) or "resolution" not in solver:
+            raise ValueError("convergence input resolution is missing")
+        del solver["resolution"]
+        parent_records.append(parent)
+    reference = parent_records[0]
+    if any(_structural_diff(reference, parent) for parent in parent_records[1:]):
+        raise ValueError("convergence inputs differ outside solver.resolution")
+    resolutions = [record.get("resolution") for record in records]
+    parent_fingerprint = _canonical_sha256({"parent_case": reference, "source_identity": dict(source)})
+    runs = []
+    for resolution, case, record in zip(resolutions, cases, records):
+        run_fingerprint = _canonical_sha256({"case": case, "source_identity": dict(source)})
+        result = _read_json(Path(str(record["result_path"])) / "result.json", "convergence result")
+        if record.get("run_fingerprint") != run_fingerprint or result.get("parent_case") != parent_fingerprint:
+            raise ValueError("convergence run fingerprint or R18 ancestry is invalid")
+        runs.append({
+            "resolution": resolution,
+            "run_fingerprint": run_fingerprint,
+            "parent_fingerprint": parent_fingerprint,
+            "source_identity": json.dumps(source, sort_keys=True, separators=(",", ":")),
+        })
+    computed = {
+        "case_id": CASE_ID,
+        "resolutions": resolutions,
+        "changed_paths": ["solver.resolution"],
+        "parent_fingerprint": parent_fingerprint,
+        "parent_record": reference,
+        "runs": runs,
+    }
+    if claimed != computed:
+        raise ValueError("convergence identity does not match exact resolution-only raw lineage")
+    return computed
+
+
+SENSITIVITY_CONDITIONS = {
+    "pml_low": ("pml", {"boundaries.cell_size_um[0]", "boundaries.cell_size_um[1]", "boundaries.pml_um"}),
+    "pml_high": ("pml", {"boundaries.cell_size_um[0]", "boundaries.cell_size_um[1]", "boundaries.pml_um"}),
+    "padding_low": ("padding", {"boundaries.cell_size_um[0]", "boundaries.cell_size_um[1]", "boundaries.padding_um"}),
+    "padding_high": ("padding", {"boundaries.cell_size_um[0]", "boundaries.cell_size_um[1]", "boundaries.padding_um"}),
+    "ports_toward_0.25um": ("port", {f"solver.monitor_displacements_um.{name}" for name in PHYSICAL_PORTS}),
+    "ports_away_0.25um": ("port", {f"solver.monitor_displacements_um.{name}" for name in PHYSICAL_PORTS}),
+}
+
+
+def _sensitivity_lineage_audit(
+    outer: Mapping[str, object],
+    parent_input: Mapping[str, object],
+    source: Mapping[str, object],
+    finalist_fingerprint: str,
+) -> Mapping[str, object]:
+    if set(outer) != {"condition", "factor", "lineage", "result", "comparison"}:
+        raise ValueError("sensitivity record schema is invalid")
+    condition = outer.get("condition")
+    expected = SENSITIVITY_CONDITIONS.get(str(condition))
+    lineage = outer.get("lineage")
+    record = outer.get("result")
+    comparison = outer.get("comparison")
+    if expected is None or not isinstance(lineage, dict) or not isinstance(record, dict) or not isinstance(comparison, dict):
+        raise ValueError("sensitivity lineage is missing")
+    factor, allowed_paths = expected
+    if outer.get("factor") != factor or lineage.get("changed_parameter") != factor:
+        raise ValueError("sensitivity declared factor is invalid")
+    if (
+        record.get("stage") != "sensitivity"
+        or record.get("condition") != condition
+        or record.get("candidate_fingerprint") != finalist_fingerprint
+        or record.get("resolution") != 18
+    ):
+        raise ValueError("sensitivity result identity is invalid")
+    variant_input = _read_json(Path(str(record.get("result_path"))) / "input.json", "sensitivity variant input")
+    changed_paths = _structural_diff(parent_input, variant_input)
+    if set(changed_paths) != allowed_paths or lineage.get("changed_paths") != changed_paths:
+        raise ValueError("sensitivity variant is not the exact declared OFAT change")
+    parent_fingerprint = _canonical_sha256({"case": parent_input, "source_identity": dict(source)})
+    run_fingerprint = _canonical_sha256({"case": variant_input, "source_identity": dict(source)})
+    raw_result = _read_json(Path(str(record["result_path"])) / "result.json", "sensitivity result")
+    if (
+        lineage.get("unchanged_parent_case_id") != CASE_ID
+        or lineage.get("parent_fingerprint") != parent_fingerprint
+        or lineage.get("run_fingerprint") != run_fingerprint
+        or lineage.get("source_identity") != dict(source)
+        or record.get("run_fingerprint") != run_fingerprint
+        or raw_result.get("parent_case") != parent_fingerprint
+    ):
+        raise ValueError("sensitivity run fingerprint or R18 parent ancestry is invalid")
+    parent_boundaries = parent_input.get("boundaries")
+    variant_boundaries = variant_input.get("boundaries")
+    parent_solver = parent_input.get("solver")
+    variant_solver = variant_input.get("solver")
+    if not all(isinstance(value, dict) for value in (parent_boundaries, variant_boundaries, parent_solver, variant_solver)):
+        raise ValueError("sensitivity canonical inputs are invalid")
+    if factor in {"pml", "padding"}:
+        field = "pml_um" if factor == "pml" else "padding_um"
+        old = _finite(parent_boundaries[field], "sensitivity parent value")
+        new = _finite(variant_boundaries[field], "sensitivity variant value")
+        delta = new - old
+        expected_cell = [
+            _finite(value, "parent cell") + 2.0 * delta
+            for value in parent_boundaries["cell_size_um"]
+        ]
+        if (
+            lineage.get("parent_value") != old
+            or lineage.get("variant_value") != new
+            or any(not _close(_finite(actual, "variant cell"), wanted) for actual, wanted in zip(variant_boundaries["cell_size_um"], expected_cell))
+        ):
+            raise ValueError("sensitivity boundary variant dependent cell change is invalid")
+    else:
+        offsets = variant_solver.get("monitor_displacements_um")
+        expected_value = 0.25 if condition == "ports_toward_0.25um" else -0.25
+        if (
+            parent_solver.get("monitor_displacements_um") != {}
+            or not isinstance(offsets, dict)
+            or set(offsets) != set(PHYSICAL_PORTS)
+            or any(not _close(_finite(value, "monitor displacement"), expected_value) for value in offsets.values())
+            or lineage.get("parent_value") != {}
+            or lineage.get("variant_value") != offsets
+        ):
+            raise ValueError("sensitivity port variant is invalid")
+    return record
+
+
 def _preflight(result_root: Path, directory: Path, wrapper: Mapping[str, object], source: Mapping[str, object]) -> dict[str, object]:
     summary = wrapper.get("summary")
     if not isinstance(summary, dict) or summary.get("classification") != "preflight_ready" or summary.get("solver_invocation_count") != 0:
@@ -334,12 +1045,52 @@ def _preflight(result_root: Path, directory: Path, wrapper: Mapping[str, object]
     for name in required:
         if not (directory / name).is_file():
             raise ValueError(f"complete preflight artifact is missing: {name}")
-    focused = _read_json(directory / "focused-test-record.json", "focused test record")
-    if focused.get("exit_code") != 0 or focused.get("source_identity") != source:
-        raise ValueError("focused test evidence is not source-pinned and passing")
-    outcome = focused.get("outcome")
-    if not isinstance(outcome, dict) or outcome.get("passed", 0) <= 0 or any(outcome.get(key) != 0 for key in ("failed", "errors", "warnings")):
-        raise ValueError("focused test evidence is not cleanly passing")
+    focused_path = directory / "focused-test-record.json"
+    raw_log_path = directory / "focused-tests.raw.log"
+    focused = _read_json(focused_path, "focused test record")
+    raw_log = raw_log_path.read_bytes()
+    expected_fields = {
+        "schema_version", "evidence_kind", "source_identity",
+        "source_identity_sha256", "argv", "environment", "working_directory",
+        "selected_test_files", "exit_code", "outcome", "raw_log",
+    }
+    counts = {"passed": 0, "failed": 0, "errors": 0, "warnings": 0}
+    try:
+        raw_text = raw_log.decode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("focused test raw log is not UTF-8") from error
+    for number, label in re.findall(r"(\d+)\s+(passed|failed|errors?|warnings?)", raw_text):
+        key = "errors" if label.startswith("error") else "warnings" if label.startswith("warning") else label
+        counts[key] += int(number)
+    expected_argv = [
+        FOCUSED_PYTHON, "-m", "pytest", "-p", "no:cacheprovider",
+        *FOCUSED_TEST_FILES, "-q",
+    ]
+    expected_raw_meta = {
+        "path": "focused-tests.raw.log",
+        "bytes": len(raw_log),
+        "sha256": hashlib.sha256(raw_log).hexdigest(),
+    }
+    if (
+        set(focused) != expected_fields
+        or focused.get("schema_version") != 2
+        or type(focused.get("schema_version")) is not int
+        or focused.get("evidence_kind") != "wp08d-focused-test-result"
+        or focused.get("source_identity") != source
+        or focused.get("source_identity_sha256") != _canonical_sha256(source)
+        or focused.get("argv") != expected_argv
+        or focused.get("environment") != FOCUSED_ENVIRONMENT
+        or focused.get("working_directory") != "/tmp/wp08d-v6-producer"
+        or focused.get("selected_test_files") != list(FOCUSED_TEST_FILES)
+        or focused.get("exit_code") != 0
+        or type(focused.get("exit_code")) is not int
+        or focused.get("outcome") != counts
+        or focused.get("raw_log") != expected_raw_meta
+        or counts["passed"] <= 0
+        or any(counts[key] != 0 for key in ("failed", "errors", "warnings"))
+    ):
+        raise ValueError("focused test evidence is not exact, source-pinned, and passing")
+    outcome = counts
     geometry = summary.get("geometry_audit")
     if not isinstance(geometry, dict) or _finite(geometry.get("guide_width_um"), "preflight guide width") != 0.66 or geometry.get("height_modelled") is not False or _finite(geometry.get("minimum_sampled_radius_um"), "preflight radius") < 12.0 or abs(_finite(geometry.get("maximum_join_error_um"), "preflight join error")) > 1e-6:
         raise ValueError("geometry preflight audit is incomplete or invalid")
@@ -347,23 +1098,53 @@ def _preflight(result_root: Path, directory: Path, wrapper: Mapping[str, object]
     inventory = _read_json(directory / "prior-evidence-inventory.json", "prior evidence inventory")
     roots = inventory.get("roots")
     files = inventory.get("files")
-    if not isinstance(roots, list) or not roots or not isinstance(files, list):
+    campaign_root = next((
+        parent for parent in (result_root.parent, *result_root.parent.parents)
+        if all((parent / relative).is_dir() for _, relative in PRIOR_ROOT_LAYOUT)
+    ), None)
+    if campaign_root is None:
+        raise ValueError("prior evidence inventory cannot resolve exact eight roots")
+    expected_roots = [
+        {"name": name, "path": str(campaign_root / relative)}
+        for name, relative in PRIOR_ROOT_LAYOUT
+    ]
+    if (
+        set(inventory) != {"schema_version", "evidence_kind", "roots", "files", "aggregate_sha256"}
+        or inventory.get("schema_version") != 1
+        or type(inventory.get("schema_version")) is not int
+        or inventory.get("evidence_kind") != "wp08d-prior-evidence-inventory"
+        or roots != expected_roots
+        or not isinstance(files, list)
+    ):
         raise ValueError("prior evidence inventory is incomplete")
+    expected_files = []
+    for root in expected_roots:
+        base = Path(root["path"])
+        for target in sorted(base.rglob("*")):
+            if target.is_symlink():
+                raise ValueError("prior evidence inventory cannot include symbolic links")
+            if target.is_file():
+                data = target.read_bytes()
+                expected_files.append({
+                    "root": root["name"],
+                    "path": target.relative_to(base).as_posix(),
+                    "bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                })
+    if files != expected_files or not files:
+        raise ValueError("prior evidence inventory file set or hash is stale")
     expected_aggregate = _canonical_sha256({"roots": roots, "files": files})
     if inventory.get("aggregate_sha256") != expected_aggregate:
         raise ValueError("prior evidence inventory aggregate is invalid")
-    for item in files:
-        if not isinstance(item, dict):
-            raise ValueError("prior evidence inventory entry is invalid")
-        root = next((entry for entry in roots if isinstance(entry, dict) and entry.get("name") == item.get("root")), None)
-        if root is None:
-            raise ValueError("prior evidence inventory root is missing")
-        target = Path(str(root.get("path"))) / str(item.get("path"))
-        if not target.is_file() or target.is_symlink():
-            raise ValueError(f"prior evidence inventory target is missing: {target}")
-        data = target.read_bytes()
-        if item.get("bytes") != len(data) or item.get("sha256") != hashlib.sha256(data).hexdigest():
-            raise ValueError(f"prior evidence inventory hash mismatch: {target}")
+    for field, filename in (
+        ("focused_test_log", "focused-tests.raw.log"),
+        ("focused_test_record", "focused-test-record.json"),
+        ("prior_evidence_inventory", "prior-evidence-inventory.json"),
+    ):
+        data = (directory / filename).read_bytes()
+        expected = {"path": filename, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        if summary.get(field) != expected:
+            raise ValueError(f"preflight retained evidence metadata mismatch: {filename}")
     return {
         "classification": "preflight_ready",
         "focused_test_outcome": outcome,
@@ -450,8 +1231,21 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
         stages[name] = (directory, wrapper)
         verified_stage_files.extend(verified)
     source = _validate_source_identity(stages["preflight"][1].get("source_identity"))
-    for name, (_, wrapper) in stages.items():
+    for name, (directory, wrapper) in stages.items():
         _same_source(wrapper, source, f"{name} summary")
+        execution_id, history_sha256 = _execution_audit(
+            wrapper.get("execution"), result_root, source, name
+        )
+        manifest = _read_json(directory / "campaign-manifest.json", "campaign manifest")
+        if (
+            directory.name != execution_id
+            or wrapper.get("aggregation_execution_id") != execution_id
+            or wrapper.get("execution_history_sha256") not in (None, history_sha256)
+            or manifest.get("execution") != wrapper.get("execution")
+            or manifest.get("aggregation_execution_id") not in (None, execution_id)
+            or manifest.get("execution_history_sha256") not in (None, history_sha256)
+        ):
+            raise ValueError(f"{name} manifest/result/execution identities are inconsistent")
     predecessor_chain = (
         ("screen-round1", "preflight"),
         ("screen-round2", "screen-round1"),
@@ -472,11 +1266,90 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
         raise ValueError("exact 15-point Round 1 is required")
     if round1.get("round") != "round1" or round1.get("solver_invocation_count") != 15 or round1.get("unresolved_factor_keys") not in (None, []):
         raise ValueError("Round 1 schedule or invocation ledger is invalid")
+    _invocation_ledger_audit(round1, round1_records, _round1_design(), "Round 1")
+    result_inventory: list[dict[str, object]] = []
+    verified_bundle_files: list[dict[str, object]] = []
+    round1_audited = []
+    solver_versions: dict[str, object] = {}
+    for record in round1_records:
+        if not isinstance(record, dict) or record.get("stage") != "screen-round1" or record.get("resolution") != 10:
+            raise ValueError("screening stage/resolution identity is invalid")
+        raw_result, audit, verified = _bundle_record(result_root, record, source)
+        if isinstance(raw_result.get("solver_versions"), dict):
+            solver_versions = dict(raw_result["solver_versions"])
+        verified_bundle_files.extend(verified)
+        factors = _factor_key(record)
+        round1_audited.append((record, audit, factors))
+        result_inventory.append(_inventory_row("screen-round1", record, audit))
+    recomputed_basin = _crossing_basin(round1_audited)
+
+    early_screening = round2.get("classification") == "not_run_no_valid_broad_bracket"
+    if early_screening:
+        if (
+            round2_records != []
+            or round2.get("round") not in (None, "round2")
+            or round2.get("solver_invocation_count") != 0
+            or type(round2.get("solver_invocation_count")) is not int
+            or round2.get("invocation_ledger", []) != []
+            or round2.get("completed_factor_keys", []) != []
+            or round2.get("unresolved_factor_keys", []) != []
+            or round2.get("crossing_basin") is not None
+            or round2.get("finalist") is not None
+            or not isinstance(round2.get("finalist_selection"), dict)
+            or round2["finalist_selection"].get("accepted") is not False
+            or recomputed_basin is not None
+        ):
+            raise ValueError("honest zero-call screening rejection does not match raw Round 1 records")
+        convergence_summary = stages["convergence"][1].get("summary")
+        sensitivity_summary = stages["sensitivity"][1].get("summary")
+        if (
+            not isinstance(convergence_summary, dict)
+            or convergence_summary.get("classification") != "not_run_screen_rejected"
+            or convergence_summary.get("records") != []
+            or convergence_summary.get("solver_invocation_count", 0) != 0
+            or not isinstance(convergence_summary.get("failures"), list)
+            or not convergence_summary["failures"]
+            or not isinstance(sensitivity_summary, dict)
+            or sensitivity_summary.get("classification") != "not_run_parent_rejected"
+            or sensitivity_summary.get("records") != []
+            or sensitivity_summary.get("solver_invocation_count", 0) != 0
+            or not isinstance(sensitivity_summary.get("parent_failures"), list)
+            or not sensitivity_summary["parent_failures"]
+        ):
+            raise ValueError("screening rejection convergence/sensitivity zero-call history is invalid")
+        attempts = _attempt_inventory(result_root)
+        return {
+            "schema_version": 1,
+            "case_id": CASE_ID,
+            "authoritative_result_root": str(result_root),
+            "requested_ancestor": REQUESTED_ANCESTOR,
+            "producer_source_identity": source,
+            "solver_versions": solver_versions,
+            "stage_commands": {name: dict(wrapper.get("execution", {})).get("argv") for name, (_, wrapper) in stages.items()},
+            "classification": "rejected_screening",
+            "qualified": False,
+            "rejection_reasons": ["Round 1 has no valid sign-changing crossing basin"],
+            "selected_factors": None,
+            "selected_candidate_fingerprint": None,
+            "preflight": preflight,
+            "screening": {"classification": "not_run_no_valid_broad_bracket", "round_count": 2, "round1_solver_invocations": 15, "round2_solver_invocations": 0, "round1_record_count": 15, "round2_record_count": 0},
+            "convergence": {"classification": "not_run_screen_rejected", "solver_invocation_count": 0, "records": {}, "r14_to_r18_forward_transmission_drift": None},
+            "sensitivity": {"classification": "not_run_parent_rejected", "solver_invocation_count": 0, "records": [], "parent_failures": sensitivity_summary["parent_failures"]},
+            "left_port_modal_diagnostics_complete": False,
+            "verified_stage_file_count": len(verified_stage_files),
+            "verified_bundle_file_count": len(verified_bundle_files),
+            "verified_raw_bundle_count": len(result_inventory),
+            "result_inventory": result_inventory,
+            "plot_inventory": _plot_inventory(result_inventory),
+            "attempt_inventory": attempts,
+            "wp09_recommendation": "Do not advance a WP-08D directional coupler to WP-09; retain this fixed-gate rejection and authorize a new study before changing geometry or gates.",
+        }
+
     if not isinstance(round2_records, list) or {_factor_key(record) for record in round2_records if isinstance(record, dict)} != _round2_design(round2) or len(round2_records) > 19:
         raise ValueError("records do not match the approved Round 2 design")
-    invocations = round2.get("solver_invocation_count")
-    if not isinstance(invocations, int) or invocations > 25:
-        raise ValueError("Round 2 exceeds 25 additional R10 solver invocations")
+    invocations = _invocation_ledger_audit(
+        round2, round2_records, _round2_design(round2), "Round 2", cap=25
+    )
     if round2.get("round") != "round2" or round2.get("unresolved_factor_keys") not in (None, []):
         raise ValueError("Round 2 schedule is incomplete")
     if isinstance(round2.get("finalists"), list) and len(round2["finalists"]) != 1:
@@ -486,22 +1359,22 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
     if not isinstance(finalist, dict) or (isinstance(selection, dict) and selection.get("finalist") != finalist):
         raise ValueError("exactly one finalist is required")
 
-    result_inventory: list[dict[str, object]] = []
-    verified_bundle_files: list[dict[str, object]] = []
-    passing_screen_records = []
-    for stage_name, records in (("screen-round1", round1_records), ("screen-round2", round2_records)):
-        for record in records:
-            if not isinstance(record, dict) or record.get("stage") != stage_name or record.get("resolution") != 10:
-                raise ValueError("screening stage/resolution identity is invalid")
-            _, audit, verified = _bundle_record(result_root, record, source)
-            verified_bundle_files.extend(verified)
-            factors = _factor_key(record)
-            if not audit["failures"]:
-                passing_screen_records.append((record, audit, factors))
-            result_inventory.append(_inventory_row(stage_name, record, audit))
-    if not passing_screen_records:
+    passing_round2_records = []
+    for record in round2_records:
+        if not isinstance(record, dict) or record.get("stage") != "screen-round2" or record.get("resolution") != 10:
+            raise ValueError("screening stage/resolution identity is invalid")
+        _, audit, verified = _bundle_record(result_root, record, source)
+        verified_bundle_files.extend(verified)
+        factors = _factor_key(record)
+        if not audit["failures"]:
+            passing_round2_records.append((record, audit, factors))
+        result_inventory.append(_inventory_row("screen-round2", record, audit))
+    _validate_claimed_basin(round2.get("crossing_basin"), recomputed_basin)
+    if recomputed_basin is None:
+        raise ValueError("screening summary names a finalist without a valid Round 1 crossing basin")
+    if not passing_round2_records:
         raise ValueError("screening summary names a finalist but no raw record passes")
-    independently_selected = min(passing_screen_records, key=lambda item: _record_score(item[1], item[2]))[0]
+    independently_selected = min(passing_round2_records, key=lambda item: _record_score(item[1], item[2]))[0]
     if finalist.get("candidate_fingerprint") != independently_selected.get("candidate_fingerprint") or _factor_key(finalist) != _factor_key(independently_selected):
         raise ValueError("finalist does not match independently recomputed ordering")
     finalist_fingerprint = finalist.get("candidate_fingerprint")
@@ -514,6 +1387,11 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
     convergence_records = convergence_summary.get("records")
     if not isinstance(convergence_records, list) or sorted(record.get("resolution") for record in convergence_records if isinstance(record, dict)) != list(OFFICIAL_RESOLUTIONS) or len(convergence_records) != 3:
         raise ValueError("official convergence requires the exact R10/R14/R18 grids")
+    if [record.get("resolution") for record in convergence_records if isinstance(record, dict)] != list(OFFICIAL_RESOLUTIONS):
+        raise ValueError("official convergence records must be ordered R10/R14/R18")
+    _convergence_lineage_audit(
+        result_root, convergence_records, source, convergence_summary.get("convergence_identity")
+    )
     convergence_audits = {}
     solver_versions: dict[str, object] = {}
     for record in convergence_records:
@@ -550,21 +1428,57 @@ def assemble_wp08d(result_root: Path) -> dict[str, object]:
     else:
         if len(sensitivity_records) != 6:
             raise ValueError("accepted convergence requires exact six sensitivity variants")
+        parent_input = _read_json(
+            Path(str(convergence_records[-1]["result_path"])) / "input.json",
+            "R18 sensitivity parent input",
+        )
+        expected_parent_fingerprint = _canonical_sha256({"case": parent_input, "source_identity": dict(source)})
+        convergence_identity = convergence_summary.get("convergence_identity")
+        if not isinstance(convergence_identity, dict) or not isinstance(convergence_identity.get("runs"), list):
+            raise ValueError("sensitivity R18 convergence ancestry is missing")
+        expected_r18_run = convergence_identity["runs"][-1].get("run_fingerprint")
+        if (
+            sensitivity_summary.get("physical_parent_fingerprint") != expected_parent_fingerprint
+            or sensitivity_summary.get("r18_parent_run_fingerprint") != expected_r18_run
+        ):
+            raise ValueError("sensitivity summary does not bind the exact R18 parent")
         declared = set()
         parent_vector = _sensitivity_vector(convergence_audits[18])
-        for record in sensitivity_records:
-            if not isinstance(record, dict) or record.get("candidate_fingerprint") != finalist_fingerprint or record.get("parent_candidate_fingerprint") not in (None, finalist_fingerprint) or record.get("resolution") != 18:
-                raise ValueError("sensitivity parent identity mismatch")
-            declared.add((record.get("factor"), record.get("parent_value"), record.get("variant_value")))
+        for outer in sensitivity_records:
+            if not isinstance(outer, dict):
+                raise ValueError("sensitivity record is invalid")
+            record = _sensitivity_lineage_audit(
+                outer, parent_input, source, finalist_fingerprint
+            )
+            declared.add(str(outer.get("condition")))
             _, audit, verified = _bundle_record(result_root, record, source)
             verified_bundle_files.extend(verified)
             deltas = {name: abs(value - parent_vector[name]) for name, value in _sensitivity_vector(audit).items()}
-            if any(value > POWER_TOLERANCE for value in deltas.values()):
-                raise ValueError("sensitivity change exceeds 0.02")
-            sensitivity_failures.extend(str(failure) for failure in audit["failures"])
-            sensitivity_audits.append({"condition": record.get("condition"), "factor": record.get("factor"), "parent_value": record.get("parent_value"), "variant_value": record.get("variant_value"), "deltas": deltas, "raw_metrics": audit})
+            condition = str(record.get("condition"))
+            comparison = outer.get("comparison")
+            declared_deltas = comparison.get("deltas") if isinstance(comparison, dict) else None
+            if (
+                not isinstance(declared_deltas, dict)
+                or set(declared_deltas) != set(deltas)
+                or any(
+                    not _close(_finite(declared_deltas[name], f"declared sensitivity delta {name}"), value)
+                    for name, value in deltas.items()
+                )
+            ):
+                raise ValueError("sensitivity comparison deltas do not match raw values")
+            sensitivity_failures.extend(
+                f"{condition}: sensitivity delta {name} exceeds 0.02"
+                for name, value in deltas.items()
+                if value > POWER_TOLERANCE
+            )
+            sensitivity_failures.extend(
+                f"{condition}: {failure}" for failure in audit["failures"]
+            )
+            lineage = outer["lineage"]
+            assert isinstance(lineage, dict)
+            sensitivity_audits.append({"condition": condition, "factor": outer.get("factor"), "parent_value": lineage.get("parent_value"), "variant_value": lineage.get("variant_value"), "deltas": deltas, "raw_metrics": audit})
             result_inventory.append(_inventory_row("sensitivity", record, audit))
-        if declared != SENSITIVITY_DESIGN:
+        if declared != set(SENSITIVITY_CONDITIONS):
             raise ValueError("sensitivity records do not match exact six sensitivity variants")
 
     qualified = convergence_passed and not sensitivity_failures
@@ -687,7 +1601,15 @@ def write_outputs(report: Mapping[str, object], output: Path, markdown_path: Pat
         flux = item["physical_port_fluxes"]
         modal = item["right_modal"]
         lines.append(f"| {label} | {item['incident_flux_power']} | {flux['active_left']} | {flux['passive_left']} | {flux['bar_right']} | {flux['cross_right']} | {item['forward_transmission']} | {item['total_outgoing_power']} | {item['signed_residual']} | {item['imbalance']} | {item['overshoot']} | {modal['bar_right']['purity']} | {modal['cross_right']['purity']} | {item['aggregate_purity']} | {modal['bar_right']['coverage_fraction']} | {modal['cross_right']['coverage_fraction']} | {item['field_decay_ratio']} |")
-    lines.extend(("", f"Raw R14-to-R18 forward-transmission drift: `{convergence['r14_to_r18_forward_transmission_drift']}` (limit `0.02`). Values exactly equal to a limit pass; no value above is rounded or clipped before classification.", "", "## Sensitivity", "", f"Classification: `{report['sensitivity']['classification']}`; physical calls/records: `{report['sensitivity']['solver_invocation_count']}`. The zero-call skip is valid because convergence failed first; no sensitivity delta is claimed or selected.", "", "## Source, environment, and exact commands", "", f"Producer commit: `{report['producer_source_identity']['git_commit']}` (clean, descended from `{report['requested_ancestor']}`).", f"Solver-source digest: `{report['producer_source_identity']['solver_source_digest']}`.", f"Solver versions: `{json.dumps(report['solver_versions'], sort_keys=True)}`.", f"Focused-test environment: `{json.dumps(report['preflight']['focused_test_environment'], sort_keys=True)}`.", f"Focused-test argv: `{json.dumps(report['preflight']['focused_test_argv'])}`.", "", "Stage producer argv:"))
+    sensitivity = report["sensitivity"]
+    sensitivity_text = (
+        "The zero-call skip is valid because an earlier parent gate failed; no sensitivity delta is claimed or selected."
+        if sensitivity["classification"] == "not_run_parent_rejected"
+        else "All six declared OFAT records were recomputed from raw values."
+        if sensitivity["classification"] == "accepted"
+        else "The six declared OFAT records ran, and at least one independently recomputed raw delta or physical gate failed."
+    )
+    lines.extend(("", f"Raw R14-to-R18 forward-transmission drift: `{convergence['r14_to_r18_forward_transmission_drift']}` (limit `0.02`). Values exactly equal to a limit pass; no value above is rounded or clipped before classification.", "", "## Sensitivity", "", f"Classification: `{sensitivity['classification']}`; physical calls/records: `{sensitivity['solver_invocation_count']}`. {sensitivity_text}", "", "## Source, environment, and exact commands", "", f"Producer commit: `{report['producer_source_identity']['git_commit']}` (clean, descended from `{report['requested_ancestor']}`).", f"Solver-source digest: `{report['producer_source_identity']['solver_source_digest']}`.", f"Solver versions: `{json.dumps(report['solver_versions'], sort_keys=True)}`.", f"Focused-test environment: `{json.dumps(report['preflight']['focused_test_environment'], sort_keys=True)}`.", f"Focused-test argv: `{json.dumps(report['preflight']['focused_test_argv'])}`.", "", "Stage producer argv:"))
     for stage, command in report["stage_commands"].items():
         lines.append(f"- `{stage}`: `{json.dumps(command)}`")
     lines.extend(("", f"Verified `{report['verified_stage_file_count']}` stage files, `{report['verified_bundle_file_count']}` raw bundle files, and `{report['verified_raw_bundle_count']}` raw bundles. Every declared source file was also hashed from producer commit history.", "", "## Permanent evidence lineage", "", "| Path | Status | Reason |", "|---|---|---|"))

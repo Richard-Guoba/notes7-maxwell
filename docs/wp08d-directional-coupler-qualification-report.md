@@ -27,7 +27,7 @@ Raw R14-to-R18 forward-transmission drift: `1.5421334850884705e-05` (limit `0.02
 
 ## Sensitivity
 
-Classification: `not_run_parent_rejected`; physical calls/records: `0`. The zero-call skip is valid because convergence failed first; no sensitivity delta is claimed or selected.
+Classification: `not_run_parent_rejected`; physical calls/records: `0`. The zero-call skip is valid because an earlier parent gate failed; no sensitivity delta is claimed or selected.
 
 ## Source, environment, and exact commands
 

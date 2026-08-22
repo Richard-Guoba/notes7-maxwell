@@ -119,6 +119,12 @@
           "cross_right": 124.69483912480443,
           "passive_left": 0.05261619062664184
         },
+        "raw_artifact_gates": {
+          "execution_id": "e32b2f5859d898be45c7",
+          "fields_finite": true,
+          "plots_valid": true,
+          "solver_completed": true
+        },
         "right_modal": {
           "bar_right": {
             "backward_modal_power": 0.19667103738123498,
@@ -160,6 +166,12 @@
           "cross_right": 111.88681236585973,
           "passive_left": 0.024553420753954516
         },
+        "raw_artifact_gates": {
+          "execution_id": "3b1393e8f23b7659d06b",
+          "fields_finite": true,
+          "plots_valid": true,
+          "solver_completed": true
+        },
         "right_modal": {
           "bar_right": {
             "backward_modal_power": 0.038822547994552106,
@@ -200,6 +212,12 @@
           "bar_right": 135.14082334868758,
           "cross_right": 107.03028533048455,
           "passive_left": 0.0023849973632820327
+        },
+        "raw_artifact_gates": {
+          "execution_id": "10c892225af2cc0abbc8",
+          "fields_finite": true,
+          "plots_valid": true,
+          "solver_completed": true
         },
         "right_modal": {
           "bar_right": {

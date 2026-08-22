@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import ast
 from copy import deepcopy
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 
+import numpy as np
 import pytest
 
 from scripts.assemble_wp08d_directional_coupler_report import assemble_wp08d, write_outputs
@@ -13,7 +16,6 @@ from scripts.assemble_wp08d_directional_coupler_report import assemble_wp08d, wr
 
 PRODUCER = "b1e7fd0a8c6b5ec8d75f609497a72b12de3902c9"
 ANCESTOR = "b087b60d25f7b03df32a5f01bf76b634d4147372"
-FINALIST = "5987986e97f888a1368724066b3ff744bb82e315ff9a1cc74b39916f30a590df"
 
 
 def _fingerprint(value: object) -> str:
@@ -22,13 +24,27 @@ def _fingerprint(value: object) -> str:
 
 
 def _source_identity() -> dict[str, object]:
-    relative = "scripts/run_wp08d_directional_coupler.py"
-    source = subprocess.run(
-        ["git", "show", f"{PRODUCER}:{relative}"],
+    artifacts = subprocess.run(
+        ["git", "show", f"{PRODUCER}:notes/07_photon_modes_waveguides_and_loss/experiments/maxwell_device/artifacts.py"],
         check=True,
         capture_output=True,
+        text=True,
     ).stdout
-    files = {relative: hashlib.sha256(source).hexdigest()}
+    tree = ast.parse(artifacts)
+    assignment = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "SOLVER_SOURCE_FILES" for target in node.targets)
+    )
+    relative_paths = ast.literal_eval(assignment.value)
+    files = {}
+    for relative in relative_paths:
+        source = subprocess.run(
+            ["git", "show", f"{PRODUCER}:{relative}"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        files[relative] = hashlib.sha256(source).hexdigest()
     return {
         "producer_schema_version": 2,
         "git_commit": PRODUCER,
@@ -41,6 +57,47 @@ def _source_identity() -> dict[str, object]:
 def _write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _execution(
+    root: Path,
+    source: dict[str, object],
+    stage: str,
+    *,
+    condition: str | None = None,
+    candidate: str | None = None,
+    resolution: int | None = None,
+) -> dict[str, object]:
+    command_stage = "converge" if stage == "convergence" else stage
+    argv = ["scripts/run_wp08d_directional_coupler.py", command_stage, "--output", str(root)]
+    if stage == "preflight":
+        inputs = root.parent / f"{root.name}-inputs"
+        argv.extend([
+            "--focused-test-record", str(inputs / "focused-test-record.json"),
+            "--focused-test-log", str(inputs / "focused-tests.raw.log"),
+            "--prior-evidence-inventory", str(inputs / "prior-evidence-inventory.json"),
+        ])
+    record: dict[str, object] = {
+        "argv": argv,
+        "created_ns": int(hashlib.sha256(f"{stage}:{condition}".encode()).hexdigest()[:12], 16),
+        "cwd": "/tmp/wp08d-fixture-producer",
+        "interpreter": "/fixture/python3.11",
+        "source_identity": source,
+        "source_identity_sha256": _fingerprint(source),
+        "stage": stage,
+    }
+    if condition is not None:
+        record.update(
+            case_id="wp08d-directional-coupler",
+            condition=condition,
+            candidate_fingerprint=candidate,
+            resolution=resolution,
+        )
+    execution_id = _fingerprint(record)[:20]
+    history = root / "execution-history" / f"{execution_id}.json"
+    record.update(execution_id=execution_id, execution_history_path=str(history))
+    _write_json(history, record)
+    return record
 
 
 def _manifest(directory: Path, *, stage: str | None = None, source: dict[str, object] | None = None) -> None:
@@ -56,6 +113,30 @@ def _manifest(directory: Path, *, stage: str | None = None, source: dict[str, ob
     record: dict[str, object] = {"schema_version": 3 if stage is None else 1, "files": files}
     if stage is not None:
         record.update(stage=stage, source_identity=source, source_identity_sha256=_fingerprint(source))
+        summary = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+        execution = summary["execution"]
+        history = Path(execution["execution_history_path"])
+        record.update(
+            execution=execution,
+            aggregation_execution_id=execution["execution_id"],
+            execution_history_sha256=hashlib.sha256(history.read_bytes()).hexdigest(),
+        )
+    else:
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        record.update(
+            fingerprint=directory.name,
+            source_identity=result["source_identity"],
+            source_identity_sha256=_fingerprint(result["source_identity"]),
+            case_id=result["case_id"],
+            resolution=result["resolution"],
+            stage=result["stage"],
+            condition=result["condition"],
+            candidate_fingerprint=result["candidate_fingerprint"],
+            study_id=result["study_id"],
+            parent_case=result["parent_case"],
+            execution=result["execution"],
+            execution_history_sha256=result["execution_history_sha256"],
+        )
     _write_json(directory / ("manifest.json" if stage is None else "campaign-manifest.json"), record)
 
 
@@ -64,9 +145,19 @@ def _ledger(port: str, flux: float) -> dict[str, object]:
         "port_name": port,
         "configured_bands": [1],
         "desired_band": 1,
+        "band_classifications": {"1": "propagating"},
+        "propagating_bands": [1],
+        "evanescent_bands": [],
         "band_records": [{
             "band_index": 1,
             "classification": "propagating",
+            "forward_amplitude": {"real": flux ** 0.5, "imag": 0.0},
+            "backward_amplitude": {"real": (flux * 0.001) ** 0.5, "imag": 0.0},
+            "group_velocity": 1.0,
+            "kpoint": [1.0, 0.0, 0.0],
+            "dominant_kpoint": [1.0, 0.0, 0.0],
+            "incoming_direction_index": 1,
+            "outgoing_direction_index": 0,
             "forward_power": flux * 0.99,
             "backward_power": flux * 0.001,
         }],
@@ -137,39 +228,174 @@ def _metrics(*, bar: float = 49.0, cross: float = 49.0) -> dict[str, object]:
     }
 
 
-def _bundle(root: Path, name: str, source: dict[str, object], *, stage: str, condition: str, candidate: str, resolution: int, factors: dict[str, float], metrics: dict[str, object] | None = None) -> tuple[Path, dict[str, object]]:
-    directory = root / "wp08d-directional-coupler" / name
+def _geometry_audit(factors: dict[str, float]) -> dict[str, object]:
+    return {
+        "accepted": False,
+        "case_id": "wp08d-directional-coupler",
+        "factor_record": dict(factors),
+        "guide_width_um": 0.66,
+        "height_modelled": False,
+        "minimum_sampled_radius_um": 12.1,
+        "maximum_join_error_um": 0.0,
+        "fixed_cell_accepted": False,
+        "ports_accepted": False,
+    }
+
+
+@lru_cache(maxsize=None)
+def _canonical_case(
+    gap_um: float,
+    coupling_length_um: float,
+    transition_length_um: float,
+    resolution: int,
+):
+    case = json.loads(
+        (Path(__file__).parents[2] / "cases/device/wp08d-directional-coupler.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    case["solver"]["resolution"] = resolution
+    case["solver"].setdefault("monitor_displacements_um", {})
+    half = coupling_length_um / 2.0
+    coupled_y = (0.66 + gap_um) / 2.0
+    left = -half - transition_length_um
+    right = half + transition_length_um
+    by_name = {item["name"]: item for item in case["geometry"]["paths"]}
+    by_name["active_left_lead"]["end"] = [left, -2.53]
+    by_name["active_approach"].update(start=[left, -2.53], length_um=transition_length_um, offset_um=2.53 - coupled_y)
+    by_name["bar_coupling"].update(start=[-half, -coupled_y], end=[half, -coupled_y])
+    by_name["active_departure"].update(start=[half, -coupled_y], length_um=transition_length_um, offset_um=-(2.53 - coupled_y))
+    by_name["bar_right_lead"]["start"] = [right, -2.53]
+    by_name["passive_left_lead"]["end"] = [left, 2.53]
+    by_name["passive_approach"].update(start=[left, 2.53], length_um=transition_length_um, offset_um=-(2.53 - coupled_y))
+    by_name["cross_coupling"].update(start=[-half, coupled_y], end=[half, coupled_y])
+    by_name["passive_departure"].update(start=[half, coupled_y], length_um=transition_length_um, offset_um=2.53 - coupled_y)
+    by_name["cross_right_lead"]["start"] = [right, 2.53]
+    return case
+
+
+def _bundle(root: Path, name: str, source: dict[str, object], *, stage: str, condition: str, candidate: str, resolution: int, factors: dict[str, float], metrics: dict[str, object] | None = None, input_override: dict[str, object] | None = None, parent_case_override: str | None = None) -> tuple[Path, dict[str, object]]:
+    case = _canonical_case(
+        factors["gap_um"],
+        factors["coupling_length_um"],
+        factors["transition_length_um"],
+        resolution,
+    )
+    input_record = deepcopy(input_override if input_override is not None else case)
+    versions = {"meep": "1.34.0", "mpich": "4.3.2", "numpy": "2.4.6", "python": "3.11.15"}
+    if stage.startswith("screen-"):
+        parent_case = None
+    elif stage == "convergence":
+        convergence_parent = deepcopy(input_record)
+        del convergence_parent["solver"]["resolution"]
+        parent_case = _fingerprint({"parent_case": convergence_parent, "source_identity": source})
+    elif parent_case_override is not None:
+        parent_case = parent_case_override
+    else:
+        parent_case = _fingerprint({
+            "stage": stage,
+            "candidate": candidate,
+            "condition": condition if stage == "sensitivity" else None,
+        })
+    fingerprint = _fingerprint({
+        "generator_version": 2,
+        "input": input_record,
+        "resolution": resolution,
+        "solver_versions": versions,
+        "source_identity": source,
+        "study_id": "wp08d-directional-coupler",
+        "parent_case": parent_case,
+    })
+    directory = root / "wp08d-directional-coupler" / fingerprint
+    execution = _execution(
+        root, source, stage, condition=condition, candidate=candidate, resolution=resolution
+    )
+    execution_history_sha256 = hashlib.sha256(
+        Path(execution["execution_history_path"]).read_bytes()
+    ).hexdigest()
     result = {
         "case_id": "wp08d-directional-coupler",
         "resolution": resolution,
         "metrics": metrics or _metrics(),
+        "runtime_seconds": 1.0,
         "source_identity": source,
-        "solver_versions": {"meep": "1.31.0", "python": "3.11"},
+        "source_identity_sha256": _fingerprint(source),
+        "solver_versions": versions,
+        "study_id": "wp08d-directional-coupler",
+        "parent_case": parent_case,
         "stage": stage,
         "condition": condition,
         "candidate_fingerprint": candidate,
+        "geometry_audit": _geometry_audit(factors),
+        "execution": execution,
+        "execution_history_sha256": execution_history_sha256,
     }
     _write_json(directory / "result.json", result)
-    _write_json(directory / "input.json", {"factors": factors, "solver": {"resolution": resolution}})
-    for filename in ("fields.npz", "permittivity.png", "field_ez_magnitude.png", "solver.log", "run-metadata.log"):
-        (directory / filename).write_bytes(filename.encode("utf-8"))
+    _write_json(directory / "input.json", input_record)
+    np.savez(
+        directory / "fields.npz",
+        x=np.array([0.0, 1.0]),
+        y=np.array([0.0, 1.0]),
+        epsilon=np.ones((2, 2)),
+        ez=np.ones((2, 2)),
+    )
+    png = b"\x89PNG\r\n\x1a\nfixture"
+    (directory / "permittivity.png").write_bytes(png)
+    (directory / "field_ez_magnitude.png").write_bytes(png)
+    (directory / "solver.log").write_text("run 0 finished at t = 1\n", encoding="utf-8")
+    (directory / "run-metadata.log").write_text(
+        "\n".join((
+            "case_id=wp08d-directional-coupler",
+            "research_experiment=false",
+            f"resolution={resolution}",
+            "runtime_seconds=1.000000000",
+            f"fingerprint={fingerprint}",
+            f"execution_id={execution['execution_id']}",
+            "",
+        )),
+        encoding="utf-8",
+    )
     _manifest(directory)
     return directory, result
 
 
-def _record(root: Path, source: dict[str, object], *, stage: str, condition: str, factors: dict[str, float], resolution: int, metrics: dict[str, object] | None = None, candidate: str | None = None) -> dict[str, object]:
-    name = hashlib.sha256(f"{stage}:{condition}:{resolution}".encode()).hexdigest()
+def _record(root: Path, source: dict[str, object], *, stage: str, condition: str, factors: dict[str, float], resolution: int, metrics: dict[str, object] | None = None, candidate: str | None = None, input_override: dict[str, object] | None = None, parent_case_override: str | None = None) -> dict[str, object]:
+    if candidate is None and stage.startswith("screen-"):
+        case = deepcopy(_canonical_case(
+            factors["gap_um"], factors["coupling_length_um"],
+            factors["transition_length_um"], resolution,
+        ))
+        candidate = _fingerprint({
+            "stage": "wp08d-r10-screening",
+            "case": case,
+            "resolution": resolution,
+            "factors": factors,
+            "source_identity": source,
+            "geometry_audit": _geometry_audit(factors),
+        })
     candidate = candidate or hashlib.sha256(condition.encode()).hexdigest()
-    directory, _ = _bundle(root, name, source, stage=stage, condition=condition, candidate=candidate, resolution=resolution, factors=factors, metrics=metrics)
+    directory, result = _bundle(root, "unused", source, stage=stage, condition=condition, candidate=candidate, resolution=resolution, factors=factors, metrics=metrics, input_override=input_override, parent_case_override=parent_case_override)
     return {
         "stage": stage,
         "condition": condition,
         "factors": factors,
         "resolution": resolution,
         "candidate_fingerprint": candidate,
-        "result_fingerprint": name,
+        "result_fingerprint": directory.name,
         "result_path": str(directory),
         "source_identity": source,
+        "producer_execution": result["execution"],
+        "geometry_audit": _geometry_audit(factors),
+        "fingerprint": candidate,
+        "round": "round1" if stage == "screen-round1" else "round2" if stage == "screen-round2" else None,
+        "failure_class": None,
+        **({"run_fingerprint": _fingerprint({
+            "case": deepcopy(_canonical_case(
+                factors["gap_um"], factors["coupling_length_um"],
+                factors["transition_length_um"], resolution,
+            )),
+            "source_identity": source,
+        })} if stage == "convergence" else {}),
     }
 
 
@@ -179,6 +405,14 @@ def _round1_factors() -> list[dict[str, float]]:
         for gap in (0.2, 0.4, 0.6)
         for length in (2.0, 4.0, 6.0, 8.0, 10.0)
     ]
+
+
+def _factor_key_for_test(factors: dict[str, float]) -> tuple[float, float, float]:
+    return (
+        factors["gap_um"],
+        factors["coupling_length_um"],
+        factors["transition_length_um"],
+    )
 
 
 def _round2_factors() -> list[dict[str, float]]:
@@ -196,7 +430,8 @@ def _round2_factors() -> list[dict[str, float]]:
 
 
 def _stage(root: Path, source: dict[str, object], name: str, summary: dict[str, object], predecessor: Path | None = None) -> Path:
-    directory = root / name / hashlib.sha256(name.encode()).hexdigest()[:20]
+    execution = _execution(root, source, name)
+    directory = root / name / str(execution["execution_id"])
     wrapper = {
         "schema_version": 1,
         "stage": name,
@@ -204,6 +439,11 @@ def _stage(root: Path, source: dict[str, object], name: str, summary: dict[str, 
         "source_identity": source,
         "source_identity_sha256": _fingerprint(source),
         "summary": summary,
+        "execution": execution,
+        "aggregation_execution_id": execution["execution_id"],
+        "execution_history_sha256": hashlib.sha256(
+            Path(execution["execution_history_path"]).read_bytes()
+        ).hexdigest(),
     }
     if predecessor is not None:
         predecessor_path = predecessor / "summary.json"
@@ -220,85 +460,305 @@ def _stage(root: Path, source: dict[str, object], name: str, summary: dict[str, 
 def evidence_fixture(tmp_path: Path, *, qualifying: bool = True) -> Path:
     root = tmp_path / "recovery-lineage-v6"
     source = _source_identity()
-    prior_root = tmp_path / "preserved-earlier"
-    prior_root.mkdir()
-    prior_file = prior_root / "evidence.json"
-    prior_file.write_text("{}\n", encoding="utf-8")
-    roots = [{"name": "earlier", "path": str(prior_root)}]
-    files = [{"root": "earlier", "path": "evidence.json", "bytes": prior_file.stat().st_size, "sha256": hashlib.sha256(prior_file.read_bytes()).hexdigest()}]
-    preflight = root / "preflight" / hashlib.sha256(b"preflight").hexdigest()[:20]
-    _write_json(preflight / "focused-tests.raw.log", {"passed": 278})
+    layouts = (
+        ("original-captured", "captured-solver-output"),
+        ("original-executions", "execution-history"),
+        ("original-preflight", "preflight"),
+        ("original-results", "wp08d-directional-coupler"),
+        ("original-round1", "screen-round1"),
+        ("original-round2", "screen-round2"),
+        ("recovery-v2", "recovery-native-epsilon-v2"),
+        ("recovery-v3", "recovery-basin-selector-v3"),
+    )
+    roots = []
+    files = []
+    for name, relative in layouts:
+        prior_root = tmp_path / relative
+        prior_file = prior_root / "evidence.json"
+        _write_json(prior_file, {"root": name})
+        roots.append({"name": name, "path": str(prior_root)})
+        files.append({"root": name, "path": "evidence.json", "bytes": prior_file.stat().st_size, "sha256": hashlib.sha256(prior_file.read_bytes()).hexdigest()})
+    preflight_execution = _execution(root, source, "preflight")
+    preflight = root / "preflight" / str(preflight_execution["execution_id"])
+    raw_log = b"278 passed in 1.23s\n"
+    (preflight / "focused-tests.raw.log").parent.mkdir(parents=True, exist_ok=True)
+    (preflight / "focused-tests.raw.log").write_bytes(raw_log)
+    focused_files = [
+        "tests/maxwell_device/test_wp08d_case.py",
+        "tests/maxwell_device/test_wp08d_four_port.py",
+        "tests/maxwell_device/test_wp08d_screening.py",
+        "tests/maxwell_device/test_wp08d_campaign.py",
+        "tests/maxwell_device/test_wp08b_identity.py",
+        "tests/maxwell_device/test_wp08b_campaign.py",
+        "tests/maxwell_device/test_wp08c_campaign.py",
+        "tests/maxwell_device/test_wp08_power_accounting.py",
+        "tests/maxwell_device/test_artifacts.py",
+    ]
+    focused_python = "/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python"
+    focused_argv = [focused_python, "-m", "pytest", "-p", "no:cacheprovider", *focused_files, "-q"]
+    focused_env = {
+        "PYTHONPATH": "notes/07_photon_modes_waveguides_and_loss",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "MPLCONFIGDIR": "/tmp/wp08d-preflight-mpl",
+    }
     _write_json(preflight / "focused-test-record.json", {
+        "schema_version": 2,
+        "evidence_kind": "wp08d-focused-test-result",
         "exit_code": 0,
         "outcome": {"passed": 278, "failed": 0, "errors": 0, "warnings": 0},
         "source_identity": source,
+        "source_identity_sha256": _fingerprint(source),
+        "argv": focused_argv,
+        "environment": focused_env,
+        "working_directory": "/tmp/wp08d-v6-producer",
+        "selected_test_files": focused_files,
+        "raw_log": {"path": "focused-tests.raw.log", "bytes": len(raw_log), "sha256": hashlib.sha256(raw_log).hexdigest()},
     })
     _write_json(preflight / "prior-evidence-inventory.json", {
         "schema_version": 1,
+        "evidence_kind": "wp08d-prior-evidence-inventory",
         "roots": roots,
         "files": files,
         "aggregate_sha256": _fingerprint({"roots": roots, "files": files}),
     })
+    def evidence_meta(name: str) -> dict[str, object]:
+        data = (preflight / name).read_bytes()
+        return {"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     preflight_summary = {
         "classification": "preflight_ready",
         "solver_invocation_count": 0,
         "geometry_audit": {"guide_width_um": 0.66, "height_modelled": False, "minimum_sampled_radius_um": 12.1, "maximum_join_error_um": 0.0},
         "reference_audit": deepcopy(_metrics()["reference_equivalence_audit"]),
-        "focused_test_log": {"path": "focused-tests.raw.log"},
-        "focused_test_record": {"path": "focused-test-record.json"},
-        "prior_evidence_inventory": {"path": "prior-evidence-inventory.json"},
+        "focused_test_log": evidence_meta("focused-tests.raw.log"),
+        "focused_test_record": evidence_meta("focused-test-record.json"),
+        "prior_evidence_inventory": evidence_meta("prior-evidence-inventory.json"),
     }
-    wrapper = {"schema_version": 1, "stage": "preflight", "classification": "preflight_ready", "source_identity": source, "source_identity_sha256": _fingerprint(source), "summary": preflight_summary}
+    wrapper = {
+        "schema_version": 1,
+        "stage": "preflight",
+        "classification": "preflight_ready",
+        "source_identity": source,
+        "source_identity_sha256": _fingerprint(source),
+        "summary": preflight_summary,
+        "execution": preflight_execution,
+        "aggregation_execution_id": preflight_execution["execution_id"],
+        "execution_history_sha256": hashlib.sha256(
+            Path(preflight_execution["execution_history_path"]).read_bytes()
+        ).hexdigest(),
+    }
     _write_json(preflight / "summary.json", wrapper)
     _manifest(preflight, stage="preflight", source=source)
 
-    round1 = [
-        _record(root, source, stage="screen-round1", condition=f"r1-{index}", factors=factors, resolution=10, metrics=_metrics(bar=54.0, cross=44.0))
-        for index, factors in enumerate(_round1_factors())
-    ]
-    round1_stage = _stage(root, source, "screen-round1", {"classification": "completed", "round": "round1", "solver_invocation_count": 15, "records": round1, "unresolved_factor_keys": []}, preflight)
+    round1 = []
+    for index, factors in enumerate(_round1_factors()):
+        bar, cross = 54.0, 44.0
+        if factors["gap_um"] == 0.4 and factors["coupling_length_um"] == 10.0:
+            bar, cross = 44.0, 54.0
+        round1.append(_record(
+            root, source, stage="screen-round1", condition=f"r1-{index}",
+            factors=factors, resolution=10, metrics=_metrics(bar=bar, cross=cross),
+        ))
+    def round_summary(records, round_name):
+        keys = [list(_factor_key_for_test(item["factors"])) for item in records]
+        return {
+            "classification": "completed",
+            "round": round_name,
+            "solver_invocation_count": len(records),
+            "records": records,
+            "invocation_ledger": [
+                {
+                    "condition": item["condition"],
+                    "factor_key": key,
+                    "invocation": index,
+                    "failure_class": None,
+                    "physical_result_present": True,
+                }
+                for index, (item, key) in enumerate(zip(records, keys), 1)
+            ],
+            "completed_factor_keys": sorted(keys),
+            "unresolved_factor_keys": [],
+        }
+    round1_stage = _stage(root, source, "screen-round1", round_summary(round1, "round1"), preflight)
 
     round2 = [
-        _record(root, source, stage="screen-round2", condition=f"r2-{index}", factors=factors, resolution=10, metrics=_metrics() if factors == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0} else _metrics(bar=49.5, cross=48.5), candidate=FINALIST if factors == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0} else None)
+        _record(root, source, stage="screen-round2", condition=f"r2-{index}", factors=factors, resolution=10, metrics=_metrics() if factors == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0} else _metrics(bar=49.5, cross=48.5))
         for index, factors in enumerate(_round2_factors())
     ]
-    finalist = next(item for item in round2 if item["candidate_fingerprint"] == FINALIST)
-    round2_stage = _stage(root, source, "screen-round2", {
+    finalist = next(item for item in round2 if item["factors"] == {"gap_um": 0.4, "coupling_length_um": 8.5, "transition_length_um": 14.0})
+    finalist_fingerprint = finalist["candidate_fingerprint"]
+    round2_summary = round_summary(round2, "round2")
+    basin_imbalance = 10.0 / 98.0
+    round2_summary.update({
         "classification": "screening_candidate_selected",
-        "round": "round2",
-        "solver_invocation_count": 19,
-        "records": round2,
-        "unresolved_factor_keys": [],
-        "crossing_basin": {"factors": {"gap_um": 0.4, "coupling_length_um": 8.0}, "interpolated_crossing_length_um": 9.087797224145802},
+        "crossing_basin": {
+            "factors": {"gap_um": 0.4, "coupling_length_um": 8.0},
+            "left_factors": {"gap_um": 0.4, "coupling_length_um": 8.0, "transition_length_um": 12.0},
+            "right_factors": {"gap_um": 0.4, "coupling_length_um": 10.0, "transition_length_um": 12.0},
+            "interpolated_crossing_length_um": 9.0,
+            "ranking_score": [basin_imbalance, 0.0, -1.0, -1.0, -0.98, 0.4, 8.0],
+        },
         "finalist": finalist,
         "finalist_selection": {"finalist": finalist},
-    }, round1_stage)
+    })
+    round2_stage = _stage(root, source, "screen-round2", round2_summary, round1_stage)
 
     convergence = []
     for resolution in (10, 14, 18):
         metrics = _metrics()
         if not qualifying and resolution in (14, 18):
             metrics = _metrics(bar=54.0 if resolution == 14 else 55.0, cross=44.0 if resolution == 14 else 43.0)
-        convergence.append(_record(root, source, stage="convergence", condition=f"convergence-r{resolution}", factors=finalist["factors"], resolution=resolution, metrics=metrics, candidate=FINALIST))
+        convergence.append(_record(root, source, stage="convergence", condition=f"convergence-r{resolution}", factors=finalist["factors"], resolution=resolution, metrics=metrics, candidate=finalist_fingerprint))
+    convergence_cases = [deepcopy(_canonical_case(
+        finalist["factors"]["gap_um"], finalist["factors"]["coupling_length_um"],
+        finalist["factors"]["transition_length_um"], resolution,
+    )) for resolution in (10, 14, 18)]
+    convergence_parent = deepcopy(convergence_cases[0])
+    del convergence_parent["solver"]["resolution"]
+    convergence_parent_fingerprint = _fingerprint({"parent_case": convergence_parent, "source_identity": source})
+    convergence_identity = {
+        "case_id": "wp08d-directional-coupler",
+        "resolutions": [10, 14, 18],
+        "changed_paths": ["solver.resolution"],
+        "parent_fingerprint": convergence_parent_fingerprint,
+        "parent_record": convergence_parent,
+        "runs": [
+            {
+                "resolution": resolution,
+                "run_fingerprint": _fingerprint({"case": case, "source_identity": source}),
+                "parent_fingerprint": convergence_parent_fingerprint,
+                "source_identity": json.dumps(source, sort_keys=True, separators=(",", ":")),
+            }
+            for resolution, case in zip((10, 14, 18), convergence_cases)
+        ],
+    }
     convergence_stage = _stage(root, source, "convergence", {
         "classification": "completed" if qualifying else "rejected_convergence",
-        "screening_finalist_fingerprint": FINALIST,
+        "screening_finalist_fingerprint": finalist_fingerprint,
         "records": convergence,
+        "convergence_identity": convergence_identity,
         "r14_to_r18_transmission_drift": 999.0,
         "failures": [] if qualifying else ["upstream text is not authoritative"],
     }, round2_stage)
 
     sensitivities = []
     if qualifying:
-        for index, (factor, parent, variant) in enumerate((("pml_um", 1.0, 0.75), ("pml_um", 1.0, 1.25), ("padding_um", 1.5, 1.25), ("padding_um", 1.5, 1.75), ("monitor_displacement_um", 0.0, 0.25), ("monitor_displacement_um", 0.0, -0.25))):
-            item = _record(root, source, stage="sensitivity", condition=f"sensitivity-{index}", factors=finalist["factors"], resolution=18, candidate=FINALIST)
-            item.update(factor=factor, parent_value=parent, variant_value=variant, parent_candidate_fingerprint=FINALIST)
-            sensitivities.append(item)
+        parent_input = deepcopy(convergence_cases[-1])
+        sensitivity_parent_fingerprint = _fingerprint({"case": parent_input, "source_identity": source})
+        variants = (
+            ("pml_low", "pml", "pml_um", 1.0, 0.75),
+            ("pml_high", "pml", "pml_um", 1.0, 1.25),
+            ("padding_low", "padding", "padding_um", 1.5, 1.25),
+            ("padding_high", "padding", "padding_um", 1.5, 1.75),
+            ("ports_toward_0.25um", "port", "monitor_displacement_um", 0.0, 0.25),
+            ("ports_away_0.25um", "port", "monitor_displacement_um", 0.0, -0.25),
+        )
+        delta_names = (
+            "forward_transmission", "total_outgoing_power", "signed_residual",
+            "active_reflection", "passive_left_return", "bar_right_normalized_power",
+            "cross_right_normalized_power", "bar_right_split_fraction",
+            "cross_right_split_fraction", "imbalance", "bar_right_purity",
+            "cross_right_purity", "aggregate_purity",
+            "bar_right_modal_coverage_fraction", "cross_right_modal_coverage_fraction",
+        )
+        for condition, factor, field, parent_value, variant_value in variants:
+            variant_input = deepcopy(parent_input)
+            if factor in {"pml", "padding"}:
+                delta = variant_value - parent_value
+                variant_input["boundaries"][field] = variant_value
+                variant_input["boundaries"]["cell_size_um"] = [60.0 + 2.0 * delta, 12.0 + 2.0 * delta]
+            else:
+                offsets = {name: variant_value for name in ("active_left", "passive_left", "bar_right", "cross_right")}
+                variant_input["solver"]["monitor_displacements_um"] = offsets
+            changed_paths = []
+            def collect(first, second, prefix=""):
+                if isinstance(first, dict) and isinstance(second, dict):
+                    for key in sorted(set(first) | set(second)):
+                        path = f"{prefix}.{key}" if prefix else key
+                        if key not in first or key not in second:
+                            changed_paths.append(path)
+                        else:
+                            collect(first[key], second[key], path)
+                elif isinstance(first, list) and isinstance(second, list):
+                    for index, (left, right) in enumerate(zip(first, second)):
+                        collect(left, right, f"{prefix}[{index}]")
+                elif first != second:
+                    changed_paths.append(prefix)
+            collect(parent_input, variant_input)
+            run_fingerprint = _fingerprint({"case": variant_input, "source_identity": source})
+            inner = _record(
+                root, source, stage="sensitivity", condition=condition,
+                factors=finalist["factors"], resolution=18,
+                candidate=finalist_fingerprint, input_override=variant_input,
+                parent_case_override=sensitivity_parent_fingerprint,
+            )
+            inner["run_fingerprint"] = run_fingerprint
+            lineage = {
+                "unchanged_parent_case_id": "wp08d-directional-coupler",
+                "parent_fingerprint": sensitivity_parent_fingerprint,
+                "run_fingerprint": run_fingerprint,
+                "changed_parameter": factor,
+                "parent_value": parent_input["solver"].get("monitor_displacements_um", {}) if factor == "port" else parent_value,
+                "variant_value": variant_input["solver"]["monitor_displacements_um"] if factor == "port" else variant_value,
+                "changed_paths": changed_paths,
+                "source_identity": source,
+                "source_identity_unchanged": False,
+            }
+            sensitivities.append({
+                "condition": condition,
+                "factor": factor,
+                "lineage": lineage,
+                "result": inner,
+                "comparison": {"deltas": {name: 0.0 for name in delta_names}, "failures": [], "accepted": False},
+            })
     _stage(root, source, "sensitivity", {
-        "classification": "completed" if qualifying else "not_run_parent_rejected",
+        "classification": "qualified" if qualifying else "not_run_parent_rejected",
         "records": sensitivities,
         "parent_failures": [] if qualifying else ["right-output imbalance exceeds 0.02"],
+        **({
+            "physical_parent_fingerprint": sensitivity_parent_fingerprint,
+            "r18_parent_run_fingerprint": convergence_identity["runs"][-1]["run_fingerprint"],
+            "failures": [],
+        } if qualifying else {}),
     }, convergence_stage)
+    return root
+
+
+def early_screening_fixture(tmp_path: Path) -> Path:
+    root = evidence_fixture(tmp_path)
+    round1_path = next((root / "screen-round1").glob("*/summary.json"))
+    round1_records = json.loads(round1_path.read_text(encoding="utf-8"))["summary"]["records"]
+    record = next(
+        item for item in round1_records
+        if item["factors"]["gap_um"] == 0.4 and item["factors"]["coupling_length_um"] == 10.0
+    )
+    _rewrite_bundle(record, lambda result: result.update(metrics=_metrics(bar=54.0, cross=44.0)))
+    _rewrite_stage(root, "screen-round2", lambda wrapper: wrapper["summary"].clear())
+    _rewrite_stage(root, "screen-round2", lambda wrapper: wrapper["summary"].update({
+        "classification": "not_run_no_valid_broad_bracket",
+        "round": "round2",
+        "records": [],
+        "invocation_ledger": [],
+        "solver_invocation_count": 0,
+        "completed_factor_keys": [],
+        "unresolved_factor_keys": [],
+        "crossing_basin": None,
+        "finalist": None,
+        "finalist_selection": {"accepted": False},
+    }))
+    _rewrite_stage(root, "convergence", lambda wrapper: wrapper["summary"].clear())
+    _rewrite_stage(root, "convergence", lambda wrapper: wrapper["summary"].update({
+        "classification": "not_run_screen_rejected",
+        "records": [],
+        "failures": ["screening does not contain one selected authenticated finalist"],
+        "solver_invocation_count": 0,
+    }))
+    _rewrite_stage(root, "sensitivity", lambda wrapper: wrapper["summary"].clear())
+    _rewrite_stage(root, "sensitivity", lambda wrapper: wrapper["summary"].update({
+        "classification": "not_run_parent_rejected",
+        "records": [],
+        "parent_failures": ["convergence has no verified R18 parent"],
+        "solver_invocation_count": 0,
+    }))
     return root
 
 
@@ -332,9 +792,68 @@ def _rewrite_bundle(record: dict[str, object], mutate) -> None:
     _manifest(directory)
 
 
+def _rewrite_input(record: dict[str, object], mutate) -> None:
+    directory = Path(str(record["result_path"]))
+    path = directory / "input.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    mutate(value)
+    _write_json(path, value)
+    _manifest(directory)
+
+
+def _rewrite_bundle_execution(record: dict[str, object], mutate) -> None:
+    directory = Path(str(record["result_path"]))
+    result_path = directory / "result.json"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    execution = result["execution"]
+    mutate(execution)
+    identity = {
+        key: value
+        for key, value in execution.items()
+        if key not in {"execution_id", "execution_history_path"}
+    }
+    execution_id = _fingerprint(identity)[:20]
+    history = Path(execution["execution_history_path"]).parent / f"{execution_id}.json"
+    execution.update(execution_id=execution_id, execution_history_path=str(history))
+    _write_json(history, execution)
+    result["execution_history_sha256"] = hashlib.sha256(history.read_bytes()).hexdigest()
+    _write_json(result_path, result)
+    metadata = (directory / "run-metadata.log").read_text(encoding="utf-8")
+    metadata = "\n".join(
+        f"execution_id={execution_id}" if line.startswith("execution_id=") else line
+        for line in metadata.splitlines()
+    ) + "\n"
+    (directory / "run-metadata.log").write_text(metadata, encoding="utf-8")
+    _manifest(directory)
+
+
 def _stage_record(root: Path, stage: str, index: int = 0) -> dict[str, object]:
     path = next((root / stage).glob("*/summary.json"))
-    return json.loads(path.read_text(encoding="utf-8"))["summary"]["records"][index]
+    record = json.loads(path.read_text(encoding="utf-8"))["summary"]["records"][index]
+    return record["result"] if stage == "sensitivity" and isinstance(record.get("result"), dict) else record
+
+
+def _rewrite_preflight_evidence(root: Path, filename: str, mutate) -> None:
+    directory = next((root / "preflight").iterdir())
+    evidence = directory / filename
+    value = json.loads(evidence.read_text(encoding="utf-8"))
+    mutate(value)
+    _write_json(evidence, value)
+    summary_path = directory / "summary.json"
+    wrapper = json.loads(summary_path.read_text(encoding="utf-8"))
+    field = {
+        "focused-test-record.json": "focused_test_record",
+        "prior-evidence-inventory.json": "prior_evidence_inventory",
+    }[filename]
+    data = evidence.read_bytes()
+    wrapper["summary"][field] = {
+        "path": filename,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    _write_json(summary_path, wrapper)
+    _manifest(directory, stage="preflight", source=wrapper["source_identity"])
+    _rewrite_stage(root, "preflight", lambda value: None)
 
 
 def test_assembler_recomputes_qualification_without_trusting_booleans(tmp_path: Path) -> None:
@@ -366,6 +885,32 @@ def test_assembler_rejects_invalid_source_identity(tmp_path: Path, mutation, mes
         assemble_wp08d(root)
 
 
+@pytest.mark.parametrize("mutation", ["omit", "add"])
+def test_assembler_rejects_coherently_rehashed_wrong_source_file_set(
+    tmp_path: Path, mutation: str
+) -> None:
+    root = evidence_fixture(tmp_path)
+    for path in root.glob("*/*/summary.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        files = record["source_identity"]["solver_source_files"]
+        if mutation == "omit":
+            files.pop(next(iter(files)))
+        else:
+            files["README.md"] = hashlib.sha256(
+                subprocess.run(
+                    ["git", "show", f"{PRODUCER}:README.md"],
+                    check=True,
+                    capture_output=True,
+                ).stdout
+            ).hexdigest()
+        record["source_identity"]["solver_source_digest"] = _fingerprint(files)
+        record["source_identity_sha256"] = _fingerprint(record["source_identity"])
+        _write_json(path, record)
+        _manifest(path.parent, stage=record["stage"], source=record["source_identity"])
+    with pytest.raises(ValueError, match="source file set"):
+        assemble_wp08d(root)
+
+
 def test_assembler_rejects_missing_round1_point(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     _rewrite_stage(root, "screen-round1", lambda record: record["summary"]["records"].pop())
@@ -385,6 +930,50 @@ def test_assembler_rejects_round2_above_invocation_cap(tmp_path: Path) -> None:
     _rewrite_stage(root, "screen-round2", lambda record: record["summary"].update(solver_invocation_count=26))
     with pytest.raises(ValueError, match="25 additional R10"):
         assemble_wp08d(root)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda summary: summary["invocation_ledger"][1].update(invocation=1),
+        lambda summary: summary["invocation_ledger"][0].update(physical_result_present="yes"),
+        lambda summary: summary.update(solver_invocation_count=True),
+        lambda summary: summary["completed_factor_keys"].pop(),
+    ],
+)
+def test_assembler_rejects_invalid_round2_invocation_ledger(
+    tmp_path: Path, mutation
+) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_stage(root, "screen-round2", lambda wrapper: mutation(wrapper["summary"]))
+    with pytest.raises(ValueError, match="Round 2 invocation ledger"):
+        assemble_wp08d(root)
+
+
+def test_assembler_recomputes_round1_crossing_basin_from_raw_records(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    record = next(
+        item for item in json.loads(next((root / "screen-round1").glob("*/summary.json")).read_text())["summary"]["records"]
+        if item["factors"]["gap_um"] == 0.4 and item["factors"]["coupling_length_um"] == 10.0
+    )
+    _rewrite_bundle(record, lambda result: result.update(metrics=_metrics(bar=54.0, cross=44.0)))
+    with pytest.raises(ValueError, match="crossing basin"):
+        assemble_wp08d(root)
+
+
+def test_assembler_selects_finalist_from_round2_only(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    record = next(
+        item for item in json.loads(next((root / "screen-round1").glob("*/summary.json")).read_text())["summary"]["records"]
+        if item["factors"]["gap_um"] == 0.2 and item["factors"]["coupling_length_um"] == 2.0
+    )
+    _rewrite_bundle(record, lambda result: result.update(metrics=_metrics()))
+    report = assemble_wp08d(root)
+    assert report["selected_factors"] == {
+        "gap_um": 0.4,
+        "coupling_length_um": 8.5,
+        "transition_length_um": 14.0,
+    }
 
 
 def test_assembler_rejects_unapproved_round2_factor(tmp_path: Path) -> None:
@@ -412,6 +1001,27 @@ def test_assembler_rejects_raw_four_port_or_modal_gate_failure(tmp_path: Path, m
         assemble_wp08d(root)
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda ledger: ledger["band_records"][0].pop("group_velocity"),
+        lambda ledger: ledger["band_records"][0].update(classification="invented"),
+        lambda ledger: ledger["band_records"][0].update(forward_power=-1.0),
+        lambda ledger: ledger.update(configured_bands=[1, 1]),
+        lambda ledger: ledger.update(purity=1.01),
+    ],
+)
+def test_assembler_rejects_coherently_rehashed_invalid_modal_ledger(
+    tmp_path: Path, mutation
+) -> None:
+    root = evidence_fixture(tmp_path)
+    def mutate_result(result):
+        mutation(result["metrics"]["output_modal_ledgers"]["bar_right"])
+    _rewrite_bundle(_stage_record(root, "convergence"), mutate_result)
+    with pytest.raises(ValueError, match="right modal coverage"):
+        assemble_wp08d(root)
+
+
 def test_assembler_reports_raw_overshoot_as_numerical_rejection(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     _rewrite_bundle(_stage_record(root, "convergence"), lambda result: result.update(metrics=_metrics(bar=51.0, cross=49.0)))
@@ -425,6 +1035,17 @@ def test_assembler_rejects_missing_official_grid(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     _rewrite_stage(root, "convergence", lambda record: record["summary"]["records"].pop())
     with pytest.raises(ValueError, match="exact R10/R14/R18"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_coherently_rehashed_convergence_lineage_tampering(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    def mutate(wrapper):
+        identity = wrapper["summary"]["convergence_identity"]
+        identity["runs"][2]["run_fingerprint"] = "0" * 64
+        wrapper["summary"]["records"][2]["run_fingerprint"] = "0" * 64
+    _rewrite_stage(root, "convergence", mutate)
+    with pytest.raises(ValueError, match="convergence identity|run fingerprint"):
         assemble_wp08d(root)
 
 
@@ -456,12 +1077,45 @@ def test_assembler_rejects_missing_required_sensitivity(tmp_path: Path) -> None:
         assemble_wp08d(root)
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda outer: outer["lineage"].update(run_fingerprint="0" * 64),
+        lambda outer: outer["lineage"]["changed_paths"].append("materials.core_epsilon"),
+        lambda outer: outer.update(factor="padding"),
+    ],
+)
+def test_assembler_rejects_coherently_rehashed_sensitivity_lineage_tampering(
+    tmp_path: Path, mutation
+) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_stage(root, "sensitivity", lambda wrapper: mutation(wrapper["summary"]["records"][0]))
+    with pytest.raises(ValueError, match="sensitivity"):
+        assemble_wp08d(root)
+
+
 def test_assembler_rejects_sensitivity_delta_above_limit(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     record = _stage_record(root, "sensitivity")
     _rewrite_bundle(record, lambda result: result.update(metrics=_metrics(bar=46.0, cross=46.0)))
-    with pytest.raises(ValueError, match="sensitivity change exceeds 0.02"):
-        assemble_wp08d(root)
+    def update_deltas(wrapper):
+        deltas = wrapper["summary"]["records"][0]["comparison"]["deltas"]
+        deltas.update(
+            forward_transmission=0.06,
+            total_outgoing_power=0.06,
+            signed_residual=0.06,
+            bar_right_normalized_power=0.03,
+            cross_right_normalized_power=0.03,
+        )
+    _rewrite_stage(root, "sensitivity", update_deltas)
+    report = assemble_wp08d(root)
+    assert report["classification"] == "rejected_sensitivity"
+    assert any("sensitivity delta" in reason for reason in report["rejection_reasons"])
+    output = tmp_path / "assembled"
+    markdown = tmp_path / "report.md"
+    write_outputs(report, output, markdown)
+    assert "Classification: `rejected_sensitivity`" in markdown.read_text(encoding="utf-8")
+    assert "zero-call skip" not in markdown.read_text(encoding="utf-8")
 
 
 def test_assembler_rejects_manifest_hash_mismatch(tmp_path: Path) -> None:
@@ -469,6 +1123,45 @@ def test_assembler_rejects_manifest_hash_mismatch(tmp_path: Path) -> None:
     path = Path(str(_stage_record(root, "convergence")["result_path"])) / "result.json"
     path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
     with pytest.raises(ValueError, match="manifest hash mismatch"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_coherently_rehashed_input_tampering(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_input(
+        _stage_record(root, "convergence"),
+        lambda value: value["boundaries"].update(pml_um=1.125),
+    )
+    with pytest.raises(ValueError, match="result fingerprint|canonical case|convergence inputs"):
+        assemble_wp08d(root)
+
+
+@pytest.mark.parametrize(
+    ("filename", "replacement", "message"),
+    [
+        ("solver.log", b"solver started but never completed\n", "solver completion"),
+        ("fields.npz", b"coherently hashed but not an npz", "field archive"),
+        ("permittivity.png", b"not a png", "PNG artifact"),
+    ],
+)
+def test_assembler_rejects_coherently_rehashed_raw_artifact_tampering(
+    tmp_path: Path, filename: str, replacement: bytes, message: str
+) -> None:
+    root = evidence_fixture(tmp_path)
+    directory = Path(str(_stage_record(root, "convergence")["result_path"]))
+    (directory / filename).write_bytes(replacement)
+    _manifest(directory)
+    with pytest.raises(ValueError, match=message):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_coherently_rehashed_execution_tampering(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_bundle_execution(
+        _stage_record(root, "convergence"),
+        lambda execution: execution.update(argv=["untrusted", "solver"]),
+    )
+    with pytest.raises(ValueError, match="execution argv"):
         assemble_wp08d(root)
 
 
@@ -488,18 +1181,43 @@ def test_assembler_rejects_incomplete_raw_artifact_bundle(tmp_path: Path) -> Non
         assemble_wp08d(root)
 
 
+def test_assembler_rejects_coherently_rehashed_focused_argv_tampering(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    _rewrite_preflight_evidence(
+        root, "focused-test-record.json",
+        lambda record: record["argv"].append("tests/unapproved.py"),
+    )
+    with pytest.raises(ValueError, match="focused test evidence is not exact"):
+        assemble_wp08d(root)
+
+
+def test_assembler_rejects_coherently_rehashed_prior_root_omission(tmp_path: Path) -> None:
+    root = evidence_fixture(tmp_path)
+    def omit(record):
+        removed = record["roots"].pop()
+        record["files"] = [item for item in record["files"] if item["root"] != removed["name"]]
+        record["aggregate_sha256"] = _fingerprint({"roots": record["roots"], "files": record["files"]})
+    _rewrite_preflight_evidence(root, "prior-evidence-inventory.json", omit)
+    with pytest.raises(ValueError, match="prior evidence inventory"):
+        assemble_wp08d(root)
+
+
 def test_assembler_reports_operand_derived_right_purity_failure(tmp_path: Path) -> None:
     root = evidence_fixture(tmp_path)
     record = _stage_record(root, "convergence")
     def lower_purity(result):
         metrics = _metrics()
         ledger = metrics["output_modal_ledgers"]["bar_right"]
+        band1 = deepcopy(ledger["band_records"][0])
+        band1.update(forward_power=45.0, backward_power=0.0)
+        band2 = deepcopy(band1)
+        band2.update(band_index=2, forward_power=4.0)
         ledger.update(
             configured_bands=[1, 2],
-            band_records=[
-                {"band_index": 1, "classification": "propagating", "forward_power": 45.0, "backward_power": 0.0},
-                {"band_index": 2, "classification": "propagating", "forward_power": 4.0, "backward_power": 0.0},
-            ],
+            band_classifications={"1": "propagating", "2": "propagating"},
+            propagating_bands=[1, 2],
+            evanescent_bands=[],
+            band_records=[band1, band2],
             forward_modal_total=49.0,
             backward_modal_total=0.0,
             desired_forward_modal_power=45.0,
@@ -526,6 +1244,16 @@ def test_assembler_accepts_honest_convergence_rejection_and_zero_call_sensitivit
     ]
     assert report["convergence"]["r14_to_r18_forward_transmission_drift"] == 0.0
     assert report["sensitivity"]["classification"] == "not_run_parent_rejected"
+    assert report["sensitivity"]["solver_invocation_count"] == 0
+
+
+def test_assembler_accepts_honest_early_screening_rejection(tmp_path: Path) -> None:
+    report = assemble_wp08d(early_screening_fixture(tmp_path))
+    assert report["classification"] == "rejected_screening"
+    assert report["qualified"] is False
+    assert report["screening"]["round1_solver_invocations"] == 15
+    assert report["screening"]["round2_solver_invocations"] == 0
+    assert report["convergence"]["solver_invocation_count"] == 0
     assert report["sensitivity"]["solver_invocation_count"] == 0
 
 
