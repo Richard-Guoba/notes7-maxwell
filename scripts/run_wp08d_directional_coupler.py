@@ -23,7 +23,11 @@ from experiments.maxwell_device.artifacts import (
 from experiments.maxwell_device.case import DeviceCase, load_case
 from experiments.maxwell_device.geometry import _centerline
 from experiments.maxwell_device.geometry_paths import _curvature_samples
-from experiments.maxwell_device.meep_backend import solve_device, solver_versions
+from experiments.maxwell_device.meep_backend import (
+    path_reference_structural_audit,
+    solve_device,
+    solver_versions,
+)
 from experiments.maxwell_device.qualification import (
     validate_convergence_lineage,
     validate_sensitivity_variant,
@@ -1675,6 +1679,92 @@ def _write_json(path: Path, record: object) -> None:
     path.write_text(json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def _read_regular_evidence(path: Path, label: str) -> bytes:
+    """Read one explicit evidence file without following any linked component."""
+    absolute = _absolute_path(path)
+    _require_symlink_free(absolute, label)
+    if not absolute.is_file():
+        raise ValueError(f"{label} must be an existing regular file: {absolute}")
+    evidence = absolute.read_bytes()
+    _require_symlink_free(absolute, label)
+    if not absolute.is_file():
+        raise ValueError(f"{label} ceased to be a regular file: {absolute}")
+    return evidence
+
+
+def _validate_prior_evidence_inventory(evidence: bytes) -> None:
+    """Require a finite JSON file inventory with canonical path/hash records."""
+    def reject_constant(value: str) -> object:
+        raise ValueError(
+            f"prior evidence inventory must contain finite JSON, not {value}"
+        )
+
+    try:
+        record = json.loads(evidence.decode("utf-8"), parse_constant=reject_constant)
+    except UnicodeDecodeError as error:
+        raise ValueError("prior evidence inventory must be UTF-8 JSON") from error
+    except json.JSONDecodeError as error:
+        raise ValueError("prior evidence inventory is invalid JSON") from error
+
+    def finite(value: object) -> bool:
+        if isinstance(value, float):
+            return math.isfinite(value)
+        if isinstance(value, Mapping):
+            return all(finite(key) and finite(item) for key, item in value.items())
+        if isinstance(value, list):
+            return all(finite(item) for item in value)
+        return True
+
+    if not finite(record):
+        raise ValueError("prior evidence inventory must contain finite JSON")
+    if not isinstance(record, Mapping) or not isinstance(record.get("files"), list):
+        raise ValueError("prior evidence inventory must contain a files list")
+    files = record["files"]
+    if not files:
+        raise ValueError("prior evidence inventory files list must not be empty")
+    seen: set[str] = set()
+    for item in files:
+        if not isinstance(item, Mapping):
+            raise ValueError("prior evidence inventory file entry is invalid")
+        relative = item.get("path")
+        size = item.get("bytes")
+        sha256 = item.get("sha256")
+        if not isinstance(relative, str) or not relative or "\\" in relative:
+            raise ValueError("prior evidence inventory path is invalid")
+        pure = PurePosixPath(relative)
+        if (
+            pure.is_absolute()
+            or any(part in {"", ".", ".."} for part in pure.parts)
+            or pure.as_posix() != relative
+            or relative in seen
+        ):
+            raise ValueError("prior evidence inventory path is invalid")
+        if type(size) is not int or size < 0:
+            raise ValueError("prior evidence inventory byte count is invalid")
+        if (
+            not isinstance(sha256, str)
+            or len(sha256) != 64
+            or any(character not in "0123456789abcdef" for character in sha256)
+        ):
+            raise ValueError("prior evidence inventory SHA-256 is invalid")
+        seen.add(relative)
+    aggregate = record.get("aggregate_sha256")
+    if aggregate is not None and (
+        not isinstance(aggregate, str)
+        or len(aggregate) != 64
+        or any(character not in "0123456789abcdef" for character in aggregate)
+    ):
+        raise ValueError("prior evidence inventory aggregate SHA-256 is invalid")
+
+
+def _evidence_metadata(relative: str, evidence: bytes) -> dict[str, object]:
+    return {
+        "path": relative,
+        "bytes": len(evidence),
+        "sha256": hashlib.sha256(evidence).hexdigest(),
+    }
+
+
 def _execution(
     output: Path,
     stage: str,
@@ -1719,6 +1809,7 @@ def _manifest_tree(root: Path, *, metadata: Mapping[str, object]) -> Path:
 def _publish_stage(
     output: Path, stage: str, source: Mapping[str, object], summary: Mapping[str, object],
     *, predecessor: Mapping[str, object] | None = None,
+    retained_files: Mapping[str, bytes] | None = None,
 ) -> Path:
     execution = _execution(output, stage, source)
     root = output / stage / str(execution["execution_id"])
@@ -1731,6 +1822,14 @@ def _publish_stage(
     if predecessor is not None:
         record["predecessor_summary"] = dict(predecessor)
     _write_json(root / "summary.json", record)
+    for relative, contents in (retained_files or {}).items():
+        if (
+            not _canonical_manifest_path(relative)
+            or relative in {"summary.json", "campaign-manifest.json"}
+            or not isinstance(contents, bytes)
+        ):
+            raise ValueError("retained stage evidence is invalid")
+        (root / relative).write_bytes(contents)
     _manifest_tree(root, metadata={
         "stage": stage,
         "source_identity": dict(source),
@@ -1923,16 +2022,48 @@ def _bundle_runner(
     return run
 
 
-def _run_preflight_stage(output: Path) -> int:
+def _run_preflight_stage(
+    output: Path, focused_test_log: Path, prior_evidence_inventory: Path
+) -> int:
+    focused_evidence = _read_regular_evidence(focused_test_log, "focused test log")
+    inventory_evidence = _read_regular_evidence(
+        prior_evidence_inventory, "prior evidence inventory"
+    )
+    _validate_prior_evidence_inventory(inventory_evidence)
     source = producer_identity(require_clean=True)
     parent = load_parent()
     audit = coupler_geometry_audit(parent)
+    reference_audit = path_reference_structural_audit(parent)
+    geometry_accepted = isinstance(audit, Mapping) and audit.get("accepted") is True
+    reference_accepted = (
+        isinstance(reference_audit, Mapping)
+        and reference_audit.get("accepted") is True
+        and reference_audit.get("structural_equivalent") is True
+    )
+    ready = geometry_accepted and reference_accepted
+    focused_relative = "focused-tests.log"
+    inventory_relative = "prior-evidence-inventory.json"
+    exclusions = []
+    if not geometry_accepted:
+        exclusions.append("geometry audit failed")
+    if not reference_accepted:
+        exclusions.append("reference structural audit failed")
     _publish_stage(output, "preflight", source, {
-        "classification": "preflight_ready" if audit.get("accepted") is True else "preflight_rejected",
-        "geometry_audit": audit, "factor_key": None, "reference_audit": None,
-        "solver_invocation_count": 0, "exclusions": [] if audit.get("accepted") else ["geometry audit failed"],
+        "classification": "preflight_ready" if ready else "preflight_rejected",
+        "geometry_audit": audit,
+        "factor_key": None,
+        "reference_audit": reference_audit,
+        "focused_test_log": _evidence_metadata(focused_relative, focused_evidence),
+        "prior_evidence_inventory": _evidence_metadata(
+            inventory_relative, inventory_evidence
+        ),
+        "solver_invocation_count": 0,
+        "exclusions": exclusions,
+    }, retained_files={
+        focused_relative: focused_evidence,
+        inventory_relative: inventory_evidence,
     })
-    return 0 if audit.get("accepted") is True else 1
+    return 0 if ready else 1
 
 
 def _stage_execution(output: Path, stage: str, source: Mapping[str, object]) -> tuple[dict[str, object], Mapping[str, str]]:
@@ -2102,9 +2233,18 @@ def main(argv: list[str] | None = None) -> int:
     for stage in ("preflight", "screen-round1", "screen-round2", "converge", "sensitivity"):
         command = subparsers.add_parser(stage)
         command.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+        if stage == "preflight":
+            command.add_argument("--focused-test-log", type=Path, required=True)
+            command.add_argument(
+                "--prior-evidence-inventory", type=Path, required=True
+            )
     arguments = parser.parse_args(argv)
     output = arguments.output.resolve()
-    runners = {"preflight": _run_preflight_stage, "screen-round1": _run_round1_stage,
+    if arguments.stage == "preflight":
+        return _run_preflight_stage(
+            output, arguments.focused_test_log, arguments.prior_evidence_inventory
+        )
+    runners = {"screen-round1": _run_round1_stage,
         "screen-round2": _run_round2_stage, "converge": _run_convergence_stage,
         "sensitivity": _run_sensitivity_stage}
     return runners[arguments.stage](output)

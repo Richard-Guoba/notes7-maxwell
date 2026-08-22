@@ -250,6 +250,278 @@ def _publish_stage_chain(output: Path, source: dict[str, object], final_stage: s
     raise AssertionError(f"unknown final stage: {final_stage}")
 
 
+def _write_preflight_inputs(tmp_path: Path) -> tuple[Path, Path, bytes, bytes]:
+    focused_bytes = b"224 passed in 800.36s\n"
+    inventory_bytes = json.dumps(
+        {
+            "schema_version": 1,
+            "files": [
+                {
+                    "path": "prior/preflight/summary.json",
+                    "bytes": 17,
+                    "sha256": "d" * 64,
+                }
+            ],
+            "aggregate_sha256": "e" * 64,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    focused = tmp_path / "focused-tests.log"
+    inventory = tmp_path / "prior-inventory.json"
+    focused.write_bytes(focused_bytes)
+    inventory.write_bytes(inventory_bytes)
+    return focused, inventory, focused_bytes, inventory_bytes
+
+
+def test_preflight_seals_complete_reference_and_supplied_evidence_without_solving(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Ready preflight requires both audits and immutable caller-supplied evidence."""
+    source = _source_identity()
+    focused, inventory, focused_bytes, inventory_bytes = _write_preflight_inputs(
+        tmp_path
+    )
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(
+        campaign,
+        "solve_device",
+        lambda *_args, **_kwargs: pytest.fail("preflight must not solve"),
+    )
+
+    assert campaign.main(
+        [
+            "preflight",
+            "--output",
+            str(output),
+            "--focused-test-log",
+            str(focused),
+            "--prior-evidence-inventory",
+            str(inventory),
+        ]
+    ) == 0
+
+    summary_path = next((output / "preflight").glob("*/summary.json"))
+    stage_root = summary_path.parent
+    record = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary = record["summary"]
+    assert summary["classification"] == "preflight_ready"
+    assert summary["geometry_audit"]["accepted"] is True
+    assert summary["reference_audit"]["accepted"] is True
+    assert summary["reference_audit"]["structural_equivalent"] is True
+    assert summary["reference_audit"]["passive_reference_excitation_accepted"] is None
+    expected_artifacts = {
+        "focused_test_log": ("focused-tests.log", focused_bytes),
+        "prior_evidence_inventory": (
+            "prior-evidence-inventory.json",
+            inventory_bytes,
+        ),
+    }
+    manifest = json.loads(
+        (stage_root / "campaign-manifest.json").read_text(encoding="utf-8")
+    )
+    manifest_by_path = {item["path"]: item for item in manifest["files"]}
+    for key, (relative, exact_bytes) in expected_artifacts.items():
+        sealed = stage_root / relative
+        assert sealed.read_bytes() == exact_bytes
+        assert summary[key] == {
+            "path": relative,
+            "bytes": len(exact_bytes),
+            "sha256": hashlib.sha256(exact_bytes).hexdigest(),
+        }
+        assert manifest_by_path[relative] == {
+            "path": relative,
+            "bytes": len(exact_bytes),
+            "sha256": hashlib.sha256(exact_bytes).hexdigest(),
+        }
+
+
+def test_preflight_rejects_a_failed_structural_reference_audit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A geometry-only success may not publish a ready classification."""
+    source = _source_identity()
+    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(
+        campaign,
+        "path_reference_structural_audit",
+        lambda _case: {"structural_equivalent": False, "accepted": False},
+    )
+    monkeypatch.setattr(
+        campaign,
+        "solve_device",
+        lambda *_args, **_kwargs: pytest.fail("rejected preflight must not solve"),
+    )
+
+    assert campaign.main(
+        [
+            "preflight",
+            "--output",
+            str(output),
+            "--focused-test-log",
+            str(focused),
+            "--prior-evidence-inventory",
+            str(inventory),
+        ]
+    ) == 1
+    summary_path = next((output / "preflight").glob("*/summary.json"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
+    assert summary["classification"] == "preflight_rejected"
+    assert "reference structural audit failed" in summary["exclusions"]
+
+
+def test_preflight_rejects_a_null_structural_reference_audit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A missing backend audit must fail closed instead of becoming ready."""
+    source = _source_identity()
+    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(
+        campaign, "path_reference_structural_audit", lambda _case: None
+    )
+
+    assert campaign.main(
+        [
+            "preflight",
+            "--output",
+            str(output),
+            "--focused-test-log",
+            str(focused),
+            "--prior-evidence-inventory",
+            str(inventory),
+        ]
+    ) == 1
+    summary_path = next((output / "preflight").glob("*/summary.json"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
+    assert summary["classification"] == "preflight_rejected"
+    assert summary["reference_audit"] is None
+    assert "reference structural audit failed" in summary["exclusions"]
+
+
+def test_preflight_rejects_a_null_geometry_audit(tmp_path: Path, monkeypatch) -> None:
+    """A missing geometry audit must also fail closed instead of crashing."""
+    source = _source_identity()
+    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    monkeypatch.setattr(campaign, "coupler_geometry_audit", lambda _case: None)
+    monkeypatch.setattr(
+        campaign,
+        "path_reference_structural_audit",
+        lambda _case: {"structural_equivalent": True, "accepted": True},
+    )
+
+    assert campaign.main(
+        [
+            "preflight",
+            "--output",
+            str(output),
+            "--focused-test-log",
+            str(focused),
+            "--prior-evidence-inventory",
+            str(inventory),
+        ]
+    ) == 1
+    summary_path = next((output / "preflight").glob("*/summary.json"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))["summary"]
+    assert summary["classification"] == "preflight_rejected"
+    assert summary["geometry_audit"] is None
+    assert "geometry audit failed" in summary["exclusions"]
+
+
+def test_preflight_cli_requires_both_external_evidence_paths(tmp_path: Path) -> None:
+    """A campaign cannot silently omit either permanent preflight artifact."""
+    with pytest.raises(SystemExit) as error:
+        campaign.main(["preflight", "--output", str(tmp_path / "campaign")])
+
+    assert error.value.code == 2
+    assert not (tmp_path / "campaign" / "preflight").exists()
+
+
+@pytest.mark.parametrize(
+    ("input_kind", "match"),
+    [
+        ("missing-log", "focused test log"),
+        ("directory-log", "focused test log"),
+        ("symlink-log", "focused test log"),
+        ("missing-inventory", "prior evidence inventory"),
+        ("nonfinite-inventory", "finite JSON"),
+        ("invalid-inventory", "inventory"),
+    ],
+)
+def test_preflight_rejects_unsealable_or_invalid_required_evidence(
+    tmp_path: Path, monkeypatch, input_kind: str, match: str
+) -> None:
+    """External evidence must be regular, unlinked, finite, valid, and explicit."""
+    source = _source_identity()
+    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    if input_kind == "missing-log":
+        focused = tmp_path / "absent.log"
+    elif input_kind == "directory-log":
+        focused = tmp_path / "log-directory"
+        focused.mkdir()
+    elif input_kind == "symlink-log":
+        link = tmp_path / "linked.log"
+        link.symlink_to(focused)
+        focused = link
+    elif input_kind == "missing-inventory":
+        inventory = tmp_path / "absent.json"
+    elif input_kind == "nonfinite-inventory":
+        inventory.write_text('{"files": [], "aggregate": NaN}', encoding="utf-8")
+    elif input_kind == "invalid-inventory":
+        inventory.write_text('{"files": "not-an-inventory"}', encoding="utf-8")
+    else:
+        raise AssertionError(f"unexpected input kind: {input_kind}")
+
+    with pytest.raises(ValueError, match=match):
+        campaign.main(
+            [
+                "preflight",
+                "--output",
+                str(output),
+                "--focused-test-log",
+                str(focused),
+                "--prior-evidence-inventory",
+                str(inventory),
+            ]
+        )
+    assert not (output / "preflight").exists()
+
+
+def test_preflight_reader_rejects_tampered_retained_evidence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A retained log changed after sealing must invalidate the stage chain."""
+    source = _source_identity()
+    focused, inventory, _, _ = _write_preflight_inputs(tmp_path)
+    output = tmp_path / "campaign"
+    monkeypatch.setattr(campaign, "producer_identity", lambda **_: source)
+    assert campaign.main(
+        [
+            "preflight",
+            "--output",
+            str(output),
+            "--focused-test-log",
+            str(focused),
+            "--prior-evidence-inventory",
+            str(inventory),
+        ]
+    ) == 0
+    summary_path = next((output / "preflight").glob("*/summary.json"))
+    (summary_path.parent / "focused-tests.log").write_text(
+        "tampered\n", encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="manifest hash mismatch"):
+        campaign._read_stage_summary(output, "preflight", source)
+
+
 def test_convergence_stops_without_one_selected_passing_finalist() -> None:
     """Replacing a rejected screen with an official grid run must be impossible."""
     calls: list[int] = []

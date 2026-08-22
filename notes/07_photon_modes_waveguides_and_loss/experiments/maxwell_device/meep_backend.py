@@ -741,6 +741,64 @@ def _path_reference_structural_audit(
     }
 
 
+def path_reference_structural_audit(
+    case: DeviceCase, *, meep_module: Any | None = None
+) -> dict[str, object]:
+    """Build and audit path-reference structure without constructing a simulation.
+
+    Passive-guide excitation is a measured physical-solve property.  This helper
+    deliberately records that check as deferred while making ``accepted`` mean
+    only that the complete structural equivalence audit passed.
+    """
+    if meep_module is None:
+        import meep as meep_module
+
+    layout = build_path_layout(case)
+    measured_ports = {
+        port.name: monitor_port(
+            port, case.solver.monitor_displacements_um.get(port.name, 0.0)
+        )
+        for port in layout.ports
+    }
+    reference_ports = _path_reference_ports(case, layout)
+    reference_geometry = _path_reference_geometry(
+        meep_module, case, layout, reference_ports
+    )
+    device_port_leads = path_port_lead_objects(meep_module, case, layout)
+    reference_names = {port.name for port in reference_ports}
+    device_access_geometry = [
+        block
+        for block, port in zip(device_port_leads, layout.ports, strict=True)
+        if port.name in reference_names
+    ]
+    reference_default_material = meep_module.Medium(
+        epsilon=case.materials.cladding_epsilon
+    )
+    device_default_material = meep_module.Medium(
+        epsilon=case.materials.cladding_epsilon
+    )
+    audit = _path_reference_structural_audit(
+        case,
+        layout,
+        reference_ports,
+        measured_ports,
+        reference_geometry,
+        device_access_geometry,
+        reference_default_material,
+        device_default_material,
+    )
+    audit.update(
+        {
+            "passive_reference_excitation_status": "deferred_to_physical_solve",
+            "passive_reference_fluxes": None,
+            "passive_reference_excitation_ratios": None,
+            "passive_reference_excitation_accepted": None,
+            "accepted": bool(audit["structural_equivalent"]),
+        }
+    )
+    return audit
+
+
 def _mode_amplitude(coefficients: Any, band_offset: int, direction_index: int) -> complex:
     return complex(coefficients.alpha[band_offset, 0, direction_index])
 

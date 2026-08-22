@@ -61,6 +61,62 @@ def test_wp08d_reference_contains_both_separated_access_guides(fake_mp) -> None:
     assert [block.material.epsilon for block in blocks] == [4.0, 4.0]
 
 
+def test_wp08d_fake_meep_preflight_reference_audit_is_complete_without_solving(
+    fake_mp, monkeypatch
+) -> None:
+    """Preflight must audit constructed reference/device media without a simulation."""
+    monkeypatch.setattr(
+        meep_backend,
+        "_path_simulation",
+        lambda *_args, **_kwargs: pytest.fail("preflight must not construct a simulation"),
+    )
+
+    audit = meep_backend.path_reference_structural_audit(
+        campaign.load_parent(), meep_module=fake_mp
+    )
+
+    assert audit["reference_port_names"] == ["active_left", "passive_left"]
+    assert audit["actual_reference_geometry_complete"] is True
+    assert audit["actual_device_access_geometry_complete"] is True
+    assert audit["reference_material_context"] == {
+        "core_epsilon": 4.0,
+        "cladding_epsilon": 2.0736,
+    }
+    assert audit["device_material_context"] == audit["reference_material_context"]
+    assert audit["source_plane_equivalent"] is True
+    assert audit["monitor_planes_equivalent"] is True
+    assert audit["boundaries_equivalent"] is True
+    assert audit["cell_equivalent"] is True
+    assert audit["structural_equivalent"] is True
+    assert audit["passive_reference_excitation_status"] == "deferred_to_physical_solve"
+    assert audit["passive_reference_fluxes"] is None
+    assert audit["passive_reference_excitation_ratios"] is None
+    assert audit["passive_reference_excitation_accepted"] is None
+    assert audit["accepted"] is audit["structural_equivalent"]
+
+
+def test_wp08d_native_meep_preflight_reference_audit_is_no_solve(
+    monkeypatch,
+) -> None:
+    """The production preflight helper must work against native Meep constructors."""
+    monkeypatch.setattr(
+        meep_backend,
+        "_path_simulation",
+        lambda *_args, **_kwargs: pytest.fail("preflight must not construct a simulation"),
+    )
+    audit = meep_backend.path_reference_structural_audit(campaign.load_parent())
+
+    assert audit["actual_reference_geometry_complete"] is True
+    assert audit["actual_device_access_geometry_complete"] is True
+    assert audit["materials_equivalent"] is True
+    assert audit["structural_equivalent"] is True
+    assert audit["accepted"] is True
+    assert audit["passive_reference_excitation_status"] == "deferred_to_physical_solve"
+    assert audit["passive_reference_fluxes"] is None
+    assert audit["passive_reference_excitation_ratios"] is None
+    assert audit["passive_reference_excitation_accepted"] is None
+
+
 def test_wp08d_native_meep_material_audit_canonicalizes_isotropic_epsilon() -> None:
     """Native Meep exposes epsilon as a method, not the scalar FakeMeep stores."""
     import meep as native_mp
