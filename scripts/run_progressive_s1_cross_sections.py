@@ -33,6 +33,7 @@ import tempfile
 import time
 from typing import Callable, Iterable, Mapping, Sequence
 
+import numpy as np
 from shapely.geometry import box
 from shapely.ops import unary_union
 
@@ -42,15 +43,26 @@ from experiments.maxwell_modes.schema import load_case, validate_case
 from scripts.progressive_s1_analysis import (
     CommonFailureEvidence,
     FILE_REF_KEYS,
+    GateRecord,
     audit_anchor_seed_contract,
+    build_mode_tracks,
     canonical_json_bytes,
+    classify_case,
+    compare_tracks,
     common_failure_evidence,
     count_claim_events,
     count_retry_claims,
+    decide_stage,
+    decode_complex,
+    evaluate_h_anchor,
+    evaluate_h_new_stable,
+    evaluate_h_shape_resolved,
+    evaluate_h_window_topology,
     file_ref,
     file_ref_from_bytes,
     reduce_common_blocker,
     sampled_poynting_evidence,
+    select_adaptive_specs,
     source_ref,
     validate_bundle,
     validate_file_ref,
@@ -2673,10 +2685,21 @@ def _validate_case_analysis(
     phases: frozenset[str] = frozenset({"main"}),
 ) -> tuple[str, dict[str, object], list[CommonFailureEvidence]]:
     manifest, manifest_path = _validate_analysis_manifest(campaign_root, analysis_root, "case")
-    scope = _analysis_seed(manifest).get("scope")
+    seed = _analysis_seed(manifest)
+    scope = seed.get("scope")
     case_id = scope.get("case_id") if isinstance(scope, Mapping) else None
     if not isinstance(case_id, str) or case_id == "s1-rectangle-anchor" or case_id not in CASE_IDS:
         raise ValueError("case analysis has an invalid case scope")
+    _, current_termination = _validated_termination_request(
+        campaign_root,
+        file_ref(
+            campaign_root,
+            campaign_root / "preflight/authoritative/preflight-report.json",
+        ),
+        ledger,
+    )
+    if seed.get("termination_request") != current_termination:
+        raise ValueError("case analysis is stale at the current termination state")
     source_inventory = _analysis_source_inventory(campaign_root, manifest)
     source_identities = {canonical_json_bytes(reference) for reference in source_inventory}
     expected_finish_refs = [
@@ -4719,102 +4742,6 @@ def _analysis_source_refs(
     return _canonical_file_ref_inventory(campaign_root, references)
 
 
-def _serialized_common_records(
-    campaign_root: Path,
-    case_id: str,
-    slots: Sequence[Mapping[str, object]],
-) -> list[dict[str, object]]:
-    evidence: list[CommonFailureEvidence] = []
-    for slot in slots:
-        finish = slot.get("finish")
-        if not isinstance(finish, Mapping):
-            continue
-        evidence.extend(
-            common_failure_evidence(
-                case_id,
-                [
-                    {
-                        "reason_code": finish.get("reason_code"),
-                        "source_refs": [_event_ref(campaign_root, finish)],
-                    }
-                ],
-            )
-        )
-    return [
-        {
-            "case_id": record.case_id,
-            "common_failure_key": record.common_failure_key,
-            "triggering_reason_codes": list(record.triggering_reason_codes),
-            "source_refs": [dict(reference) for reference in record.source_refs],
-        }
-        for record in evidence
-    ]
-
-
-def _case_conclusion(
-    campaign_root: Path,
-    plan: Mapping[str, object],
-    ledger: Sequence[Mapping[str, object]],
-    case_id: str,
-) -> dict[str, object]:
-    slots = [slot for slot in ledger if _case_id_for_claim(plan, slot["claim"]) == case_id]
-    latest_by_planned: dict[str, Mapping[str, object]] = {}
-    for slot in slots:
-        if "finish" in slot:
-            latest_by_planned[str(slot["claim"]["planned_id"])] = slot["finish"]
-    statuses = [finish.get("bundle_status") for finish in latest_by_planned.values()]
-    if not statuses:
-        conclusion: str | None = None
-        reason = "not-run"
-        evidence_level: str | None = None
-    else:
-        precedence = (
-            "unsupported",
-            "failed",
-            "measurement-invalid",
-            "sensitivity-failed",
-            "grid-sensitive",
-            "rejected-physics",
-        )
-        conclusion = next((status for status in precedence if status in statuses), "accepted")
-        failed_finishes = [
-            finish
-            for finish in latest_by_planned.values()
-            if finish.get("bundle_status") == conclusion and finish.get("reason_code")
-        ]
-        reason = (
-            str(failed_finishes[0]["reason_code"])
-            if failed_finishes
-            else "all-applicable-gates-passed"
-        )
-        accepted_levels = sum(status == "accepted" for status in statuses)
-        evidence_level = "screening"
-        if accepted_levels >= 2:
-            evidence_level = "converged"
-        if accepted_levels >= 4 and conclusion == "accepted":
-            evidence_level = "numerically-qualified"
-    return {
-        "case_id": case_id,
-        "conclusion": conclusion,
-        "reason": reason,
-        "evidence_level": evidence_level,
-        "common_failure_evidence": _serialized_common_records(
-            campaign_root, case_id, slots
-        ),
-    }
-
-
-def _analysis_case_records(
-    campaign_root: Path,
-    plan: Mapping[str, object],
-    ledger: Sequence[Mapping[str, object]],
-) -> list[dict[str, object]]:
-    return [
-        _case_conclusion(campaign_root, plan, ledger, case_id)
-        for case_id in sorted(CASE_IDS)
-    ]
-
-
 def _generic_anchor_parent(
     campaign_root: Path,
     analysis_root: Path,
@@ -4834,6 +4761,30 @@ def _generic_anchor_parent(
         and slot["finish"].get("producer_status") == "accepted"
         for slot in anchor_slots
     )
+    qualification = _strict_json_object(
+        Path(analysis_root).resolve(strict=True) / "qualification-evidence.json",
+        "anchor qualification evidence",
+    )
+    records = qualification.get("case_records")
+    if not isinstance(records, list):
+        raise ValueError("anchor qualification has no case records")
+    anchor_record = next(
+        (
+            record
+            for record in records
+            if isinstance(record, Mapping)
+            and record.get("case_id") == "s1-rectangle-anchor"
+        ),
+        None,
+    )
+    if not isinstance(anchor_record, Mapping):
+        raise ValueError("anchor qualification has no rectangle record")
+    expected_main_enabled = all_accepted and anchor_record.get("conclusion") == "accepted"
+    expected_reason = (
+        "all-anchor-gates-passed"
+        if expected_main_enabled
+        else anchor_record.get("reason")
+    )
     decision_ref = file_ref(campaign_root, decision_path)
     if (
         decision["campaign_id"] != manifest["campaign_id"]
@@ -4841,8 +4792,10 @@ def _generic_anchor_parent(
         or decision["case_id"] != "s1-rectangle-anchor"
         or type(decision["claims_used"]) is not int
         or decision["claims_used"] != len(anchor_slots)
-        or decision["main_enabled"] is not all_accepted
-        or (all_accepted and decision["conclusion"] != "accepted")
+        or decision["main_enabled"] is not expected_main_enabled
+        or decision["conclusion"] != anchor_record.get("conclusion")
+        or decision["reason_code"] != expected_reason
+        or decision["old_1c_comparison"] != qualification.get("old_1c_comparison")
         or decision_ref not in manifest["output_inventory"]
     ):
         raise ValueError("anchor parent does not bind the current terminal anchor evidence")
@@ -4886,40 +4839,32 @@ def _adaptive_selection_payload(
     campaign_root: Path,
     manifest: Mapping[str, object],
     plan: Mapping[str, object],
-    case_records: Sequence[Mapping[str, object]],
+    selection_basis: Mapping[str, object],
     created: str,
     analysis_id: str,
     analysis_manifest_ref: Mapping[str, object],
 ) -> dict[str, object]:
-    candidates: list[dict[str, object]] = []
-    for record in case_records:
-        if record["case_id"] == "s1-rectangle-anchor" or record["conclusion"] not in {
-            "grid-sensitive",
-            "sensitivity-failed",
-        }:
-            continue
-        kind = "mesh" if record["conclusion"] == "grid-sensitive" else "domain"
-        candidates.append(
-            {
-                "case_id": record["case_id"],
-                "mesh_score": 1.0 if kind == "mesh" else 0.0,
-                "domain_score": 1.0 if kind == "domain" else 0.0,
-                "score": 1.0,
-                "kind": kind,
-                "rank": 0,
-            }
-        )
-    candidates.sort(key=lambda record: (-float(record["score"]), str(record["case_id"])))
-    for rank, record in enumerate(candidates, start=1):
-        record["rank"] = rank
+    candidates = selection_basis.get("candidate_scores")
+    selected_basis = selection_basis.get("selected")
+    if not isinstance(candidates, list) or not isinstance(selected_basis, list):
+        raise ValueError("adaptive selection basis is not the serialized Task 7 selector output")
     templates = {
         (str(entry["case_id"]), str(entry["adaptive_kind"])): entry
         for entry in plan["adaptive_templates"]
         if isinstance(entry, Mapping)
     }
     selected: list[dict[str, object]] = []
-    for record in candidates[:ADAPTIVE_LIMIT]:
+    for record in selected_basis:
+        if not isinstance(record, Mapping):
+            raise ValueError("adaptive selector returned a non-object selection")
         entry = templates[(str(record["case_id"]), str(record["kind"]))]
+        if (
+            record.get("planned_id") != entry["planned_id"]
+            or record.get("level_id") != entry["level_id"]
+            or record.get("input_sha256") != entry["input"]["sha256"]
+            or record.get("case_fingerprint") != entry["case_fingerprint"]
+        ):
+            raise ValueError("Task 7 adaptive selection disagrees with the frozen plan")
         selected.append(
             {
                 "rank": record["rank"],
@@ -4938,7 +4883,7 @@ def _adaptive_selection_payload(
         "created_at_utc": created,
         "source_analysis_id": analysis_id,
         "source_analysis_manifest": dict(analysis_manifest_ref),
-        "candidate_scores": candidates,
+        "candidate_scores": deepcopy(candidates),
         "selected": selected,
     }
     return {
@@ -5279,6 +5224,707 @@ def _background_evidence_rows(campaign_root: Path) -> list[dict[str, object]]:
     return rows
 
 
+def _jsonable_engine_value(value: object) -> object:
+    """Freeze Task 5–7 records without inventing a second evidence representation."""
+    if isinstance(value, Mapping):
+        return {
+            str(key): _jsonable_engine_value(nested)
+            for key, nested in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_jsonable_engine_value(nested) for nested in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def _gate_payload(record: GateRecord) -> dict[str, object]:
+    return {
+        "case_id": record.case_id,
+        "track_id": record.track_id,
+        "comparison_kind": record.comparison_kind,
+        "left_level": record.left_level,
+        "right_level": record.right_level,
+        "metric": record.metric,
+        "observed": record.observed,
+        "operator": record.operator,
+        "threshold": record.threshold,
+        "passed": record.passed,
+        "reason_code": record.reason_code,
+    }
+
+
+def _latest_slots_by_level(
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+    case_id: str,
+) -> dict[str, Mapping[str, object]]:
+    entries = {
+        str(entry["planned_id"]): entry
+        for collection in (plan["mandatory"], plan["adaptive_templates"])
+        for entry in collection
+        if isinstance(entry, Mapping)
+    }
+    result: dict[str, Mapping[str, object]] = {}
+    for slot in ledger:
+        claim = slot["claim"]
+        entry = entries.get(str(claim["planned_id"]))
+        if entry is None or entry.get("case_id") != case_id or "finish" not in slot:
+            continue
+        result[str(entry["level_id"])] = slot
+    return result
+
+
+def _validated_bundle_from_slot(
+    campaign_root: Path,
+    slot: Mapping[str, object],
+    expected_environment: Mapping[str, object],
+) -> object | None:
+    finish = slot["finish"]
+    published = finish.get("published_bundle")
+    if not isinstance(published, Mapping):
+        return None
+    directory = published.get("directory")
+    if not isinstance(directory, Mapping):
+        raise ValueError("published bundle has no directory reference")
+    bundle_root = campaign_root / str(directory["relative_path"])
+    evidence = validate_bundle(
+        bundle_root,
+        _entry_spec(slot["claim"]),
+        expected_environment,
+    )
+    if (
+        evidence.producer_status != finish.get("producer_status")
+        or finish.get("bundle_status") != "accepted"
+    ):
+        raise ValueError("validated bundle disagrees with its immutable finish status")
+    return evidence
+
+
+def _track_endpoint_maps(
+    chains: Sequence[Mapping[str, object]],
+) -> tuple[
+    dict[tuple[str, int], tuple[str, str, int]],
+    dict[tuple[str, str], Mapping[str, object]],
+]:
+    member_map: dict[tuple[str, int], tuple[str, str, int]] = {}
+    endpoint_map: dict[tuple[str, str], Mapping[str, object]] = {}
+    for chain in chains:
+        for track in chain.get("tracks", ()):
+            track_id = str(track["track_id"])
+            for endpoint in track.get("endpoints", ()):
+                level_id = str(endpoint["level_id"])
+                indices = tuple(int(item) for item in endpoint["raw_mode_indices"])
+                cluster_id = f"{track_id}/cluster-" + "-".join(str(item) for item in indices)
+                endpoint_map.setdefault((level_id, track_id), endpoint)
+                for raw_index in indices:
+                    member_map.setdefault(
+                        (level_id, raw_index), (track_id, cluster_id, len(indices))
+                    )
+    return member_map, endpoint_map
+
+
+def _phase_angle(assignment: Mapping[str, object]) -> float | None:
+    rotations = assignment.get("phase_rotations")
+    grid = rotations.get("161") if isinstance(rotations, Mapping) else None
+    if not isinstance(grid, Sequence) or not grid:
+        return None
+    phase = grid[0].get("phase_rotation") if isinstance(grid[0], Mapping) else None
+    if not isinstance(phase, Mapping):
+        return None
+    number = decode_complex(phase)
+    return math.atan2(number.imag, number.real)
+
+
+def _comparison_projection_rows(
+    gates: Sequence[GateRecord],
+    comparisons: Sequence[Mapping[str, object]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    assignments: dict[tuple[str, str, str, str], Mapping[str, object]] = {}
+    for comparison in comparisons:
+        left = str(comparison["left"]["level_id"])
+        right = str(comparison["right"]["level_id"])
+        kind = str(comparison["comparison_kind"])
+        for assignment in comparison.get("assignments", ()):
+            track_id = assignment.get("track_id")
+            if isinstance(track_id, str):
+                assignments[(kind, left, right, track_id)] = assignment
+    grouped: dict[tuple[str, str, str, str], list[GateRecord]] = {}
+    for gate in gates:
+        if gate.track_id == "comparison" or "/member-" in gate.track_id:
+            continue
+        grouped.setdefault(
+            (gate.comparison_kind, gate.left_level, gate.right_level, gate.track_id), []
+        ).append(gate)
+    convergence: list[dict[str, object]] = []
+    sensitivity: list[dict[str, object]] = []
+    for (kind, left, right, track_id), records in sorted(grouped.items()):
+        by_metric = {record.metric: record for record in records}
+        delta = by_metric.get("delta-neff")
+        if delta is None:
+            continue
+        assignment = assignments.get((kind, left, right, track_id), {})
+        row = {
+            "case_id": delta.case_id,
+            "track_id": track_id,
+            "left_level": left,
+            "right_level": right,
+            "delta_neff": delta.observed,
+            "field_overlap": (
+                by_metric["overlap-161"].observed
+                if "overlap-161" in by_metric
+                else None
+            ),
+            "phase_rotation_rad": _phase_angle(assignment),
+            "effective_area_relative_drift": (
+                by_metric["effective-area-drift"].observed
+                if "effective-area-drift" in by_metric
+                else None
+            ),
+            "confinement_drift": (
+                by_metric["confinement-drift"].observed
+                if "confinement-drift" in by_metric
+                else None
+            ),
+            "te_fraction_drift": (
+                by_metric["te-fraction-drift"].observed
+                if "te-fraction-drift" in by_metric
+                else None
+            ),
+            "gate_pass": all(record.passed for record in records),
+        }
+        if kind == "mesh" and (left, right) == ("m1-medium", "m1-fine"):
+            convergence.append(row)
+        else:
+            sensitivity.append(
+                {**row, "comparison_kind": kind, "not_applicable_reason": None}
+            )
+    return convergence, sensitivity
+
+
+def _field_panel_record(
+    bundle: object,
+    raw_indices: Sequence[int],
+    *,
+    case_id: str,
+    track_id: str,
+    role: str,
+    status: object,
+    evidence_level: object,
+) -> dict[str, object]:
+    indices = np.linspace(0, len(bundle.x_um) - 1, min(17, len(bundle.x_um))).round().astype(int)
+    intensity = np.zeros((len(bundle.y_um), len(bundle.x_um)), dtype=float)
+    for raw_index in raw_indices:
+        for component in ("Ex", "Ey", "Ez"):
+            intensity += np.abs(bundle.fields[(int(raw_index), component)]) ** 2
+    sampled = intensity[np.ix_(indices, indices)]
+    maximum = float(np.max(sampled)) if sampled.size else 0.0
+    normalized = sampled / maximum if maximum > 0.0 else sampled
+    return {
+        "case_id": case_id,
+        "level_id": bundle.level_id,
+        "track_id": track_id,
+        "raw_mode_indices": [int(item) for item in raw_indices],
+        "role": role,
+        "status": status,
+        "evidence_level": evidence_level,
+        "x_um": [float(bundle.x_um[index]) for index in indices],
+        "y_um": [float(bundle.y_um[index]) for index in indices],
+        "normalized_electric_intensity": normalized.tolist(),
+    }
+
+
+def _engine_case_evidence(
+    campaign_root: Path,
+    preflight: Mapping[str, object],
+    plan: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+    case_id: str,
+    evidence_root: Path,
+) -> tuple[dict[str, object], dict[str, object]]:
+    expected = preflight["lineage_audit"]["expected"]["producer_environment"]
+    slots = _latest_slots_by_level(ledger, plan, case_id)
+    states: dict[str, str] = {}
+    bundles: dict[str, object] = {}
+    poynting_records: list[dict[str, object]] = []
+    for level_id, slot in slots.items():
+        finish = slot["finish"]
+        state = finish.get("bundle_status")
+        states[level_id] = str(state) if isinstance(state, str) else "failed"
+        bundle = _validated_bundle_from_slot(campaign_root, slot, expected)
+        if bundle is None:
+            continue
+        bundles[level_id] = bundle
+        for raw_index, record in sampled_poynting_evidence(bundle).items():
+            poynting_records.append(
+                {
+                    "case_id": case_id,
+                    "level_id": level_id,
+                    "attempt_id": slot["claim"]["attempt_id"],
+                    **_jsonable_engine_value(record),
+                }
+            )
+
+    base_levels = ("m1-coarse", "m1-medium", "m1-fine", "d6-fine")
+    primary_bundles = [bundles[level] for level in base_levels if level in bundles]
+    chains: list[dict[str, object]] = []
+    if primary_bundles:
+        chains.append(build_mode_tracks(primary_bundles, evidence_root))
+    extra_pairs = (
+        ("order", "m1-fine", "o2-fine"),
+        ("mesh", "m1-fine", "m1-ultrafine"),
+        ("domain", "d6-fine", "d8-fine"),
+    )
+    for _, left, right in extra_pairs:
+        if left in bundles and right in bundles:
+            chains.append(build_mode_tracks((bundles[left], bundles[right]), evidence_root))
+
+    comparisons: list[dict[str, object]] = []
+    gates: list[GateRecord] = []
+    formal_pairs = (
+        ("mesh", "m1-medium", "m1-fine"),
+        ("domain", "m1-fine", "d6-fine"),
+        *extra_pairs,
+    )
+    for kind, left, right in formal_pairs:
+        chain = next(
+            (
+                item
+                for item in chains
+                if any(
+                    comparison["left"]["level_id"] == left
+                    and comparison["right"]["level_id"] == right
+                    for comparison in item.get("comparisons", ())
+                )
+            ),
+            None,
+        )
+        if chain is None:
+            continue
+        comparison = next(
+            item
+            for item in chain["comparisons"]
+            if item["left"]["level_id"] == left and item["right"]["level_id"] == right
+        )
+        comparisons.append({**comparison, "comparison_kind": kind})
+        gates.extend(compare_tracks(chain, kind, left, right))
+
+    member_map, endpoint_map = _track_endpoint_maps(chains)
+    primary = chains[0] if chains else None
+    principal_track_id = (
+        str(primary["seed_identity"]["track_id"])
+        if isinstance(primary, Mapping)
+        else None
+    )
+    fine_endpoint = (
+        endpoint_map.get(("m1-fine", principal_track_id))
+        if principal_track_id is not None
+        else None
+    )
+    fine_principal_real: float | None = None
+    if isinstance(fine_endpoint, Mapping):
+        members = fine_endpoint.get("members", ())
+        if members:
+            fine_principal_real = max(
+                decode_complex(member["n_eff"]).real for member in members
+            )
+    identity_valid = bool(comparisons) and all(
+        comparison.get("identity_resolved") is True for comparison in comparisons
+    )
+    anchor_result = None
+    if case_id == "s1-rectangle-anchor":
+        anchor_result = evaluate_h_anchor(
+            {
+                "numerical_identity_valid": identity_valid,
+                "fine_principal_real": fine_principal_real,
+            }
+        )
+        comparison = anchor_result["old_1c_comparison"]
+        if comparison["passed"] is not None:
+            gates.append(
+                GateRecord(
+                    case_id,
+                    principal_track_id or "track-unresolved",
+                    "anchor",
+                    "old-1c",
+                    "m1-fine",
+                    "anchor-neff-drift",
+                    comparison["absolute_difference"],
+                    comparison["operator"],
+                    comparison["threshold"],
+                    bool(comparison["passed"]),
+                    comparison["reason_code"],
+                )
+            )
+
+    required_levels = set(base_levels)
+    if case_id in {"s1-slot-g0p10", "s1-ridge-equal-area"}:
+        required_levels.add("o2-fine")
+    complete = required_levels <= set(states)
+    classifier_states = dict(states)
+    if not complete and not any(
+        state in {"failed", "measurement-invalid", "unsupported", "rejected-physics"}
+        for state in states.values()
+    ):
+        classifier_states["workflow"] = "reserved"
+    conclusion, reason, evidence_level = classify_case(case_id, gates, classifier_states)
+    returned_ids = set(primary.get("returned_bound_track_ids", ())) if primary else set()
+    failed_by_track = {
+        gate.track_id.split("/member-", 1)[0]
+        for gate in gates
+        if not gate.passed
+    }
+    reliable_ids = sorted(returned_ids - failed_by_track)
+    reliable = bool(reliable_ids)
+    d6_bound_ids = {
+        track_id
+        for (level_id, track_id), endpoint in endpoint_map.items()
+        if level_id == "d6-fine"
+        and any(member.get("bound") is True for member in endpoint.get("members", ()))
+    }
+    case_matrix = _strict_json_object(campaign_root / "case-matrix.json", "case matrix")
+    matrix_record = next(item for item in case_matrix["cases"] if item["case_id"] == case_id)
+    geometry_entry = next(
+        (item for item in preflight["geometry_audit"] if item["case_id"] == case_id),
+        None,
+    )
+    equal_area = bool(
+        isinstance(geometry_entry, Mapping)
+        and geometry_entry.get("relative_area_error") is not None
+        and float(geometry_entry["relative_area_error"]) <= 0.001
+    )
+    drifts = [
+        {
+            "track_id": gate.track_id,
+            "comparison_kind": gate.comparison_kind,
+            "left_level": gate.left_level,
+            "right_level": gate.right_level,
+            "delta_n_eff": gate.observed,
+        }
+        for gate in gates
+        if gate.metric == "delta-neff" and gate.track_id == principal_track_id
+    ]
+    d6_endpoint = (
+        endpoint_map.get(("d6-fine", principal_track_id))
+        if principal_track_id is not None
+        else None
+    )
+    d6_principal = None
+    if isinstance(d6_endpoint, Mapping) and d6_endpoint.get("members"):
+        d6_principal = max(
+            decode_complex(member["n_eff"]).real for member in d6_endpoint["members"]
+        )
+    common_objects = list(
+        common_failure_evidence(
+            case_id,
+            [
+                {
+                    "reason_code": slot["finish"].get("reason_code"),
+                    "source_refs": [_event_ref(campaign_root, slot["finish"])],
+                }
+                for slot in slots.values()
+            ],
+        )
+    )
+    internal = {
+        "case_id": case_id,
+        "conclusion": conclusion,
+        "reason": reason,
+        "evidence_level": evidence_level,
+        "common_failure_evidence": tuple(common_objects),
+        "gates": tuple(gates),
+        "artifact_valid": all(state != "failed" for state in states.values()),
+        "mesh_comparison_available": any(
+            gate.comparison_kind == "mesh" for gate in gates
+        ),
+        "domain_comparison_available": any(
+            gate.comparison_kind == "domain" for gate in gates
+        ),
+        "quality_rescuable": conclusion in {"grid-sensitive", "sensitivity-failed"},
+        "rescuable": conclusion in {"grid-sensitive", "sensitivity-failed"},
+        "comparisons_available": bool(comparisons),
+        "order_failed": any(
+            not gate.passed and gate.comparison_kind == "order" for gate in gates
+        ),
+        "per_bundle_quality_terminal": any(
+            state == "measurement-invalid" for state in states.values()
+        ),
+        "complete": complete,
+        "returned_window_evidence_valid": bool(chains)
+        and all(state == "accepted" for state in states.values()),
+        "reliable_returned_bound_track": reliable,
+        "reliable_returned_bound_track_ids": tuple(reliable_ids),
+        "principal_track_id": principal_track_id,
+        "principal_track_stable": principal_track_id in reliable_ids,
+        "fine_principal_real": fine_principal_real,
+        "d6_principal_real": d6_principal,
+        "d6_bound_tracks_stable": bool(d6_bound_ids)
+        and not any(track_id in failed_by_track for track_id in d6_bound_ids),
+        "d6_returned_bound_track_count": len(d6_bound_ids),
+        "geometry_connectivity": matrix_record["geometry_connectivity"],
+        "equal_area_eligible": equal_area,
+        "adaptive_kind": (
+            "mesh"
+            if "m1-ultrafine" in bundles
+            else "domain"
+            if "d8-fine" in bundles
+            else None
+        ),
+        "comparison_drifts": tuple(drifts),
+        "numerical_identity_valid": identity_valid,
+        "old_1c_gate_passed": (
+            anchor_result["old_1c_comparison"]["passed"]
+            if anchor_result is not None
+            else None
+        ),
+    }
+    serialized_common = [
+        {
+            "case_id": record.case_id,
+            "common_failure_key": record.common_failure_key,
+            "triggering_reason_codes": list(record.triggering_reason_codes),
+            "source_refs": [dict(reference) for reference in record.source_refs],
+        }
+        for record in common_objects
+    ]
+    serialized = {
+        key: _jsonable_engine_value(value)
+        for key, value in internal.items()
+        if key not in {"gates", "common_failure_evidence"}
+    }
+    serialized["common_failure_evidence"] = serialized_common
+    mode_rows: list[dict[str, object]] = []
+    for level_id, bundle in sorted(bundles.items()):
+        fields_sha256 = _strict_json_object(
+            bundle.bundle_path / "manifest.json", "validated bundle manifest"
+        )["files"]["fields.npz"]["sha256"]
+        for mode in bundle.modes:
+            track_id, cluster_id, cluster_size = member_map[(level_id, mode.raw_mode_index)]
+            mode_rows.append(
+                {
+                    "case_id": case_id,
+                    "level_id": level_id,
+                    "track_id": track_id,
+                    "cluster_id": cluster_id,
+                    "raw_mode_index": mode.raw_mode_index,
+                    "bound": mode.bound,
+                    "re_neff": mode.n_eff.real,
+                    "im_neff": mode.n_eff.imag,
+                    "re_beta_per_um": mode.beta_per_um.real,
+                    "im_beta_per_um": mode.beta_per_um.imag,
+                    "effective_area_um2": mode.effective_area_um2,
+                    "confinement": mode.confinement,
+                    "te_fraction": mode.te_fraction,
+                    "metric_basis": (
+                        "tracked-individual"
+                        if cluster_size == 1
+                        else "tracked-degenerate-subspace-member"
+                    ),
+                    "power_w": mode.power_w,
+                    "power_error": mode.power_error,
+                    "eigenpair_residual": mode.eigenpair_residual,
+                    "fields_sha256": fields_sha256,
+                }
+            )
+    convergence, sensitivity = _comparison_projection_rows(gates, comparisons)
+    assignments = [
+        {
+            "case_id": case_id,
+            "comparison_kind": comparison["comparison_kind"],
+            "left_level": comparison["left"]["level_id"],
+            "right_level": comparison["right"]["level_id"],
+            **_jsonable_engine_value(assignment),
+        }
+        for comparison in comparisons
+        for assignment in comparison.get("assignments", ())
+    ]
+    canonical_metrics = [
+        {
+            "case_id": case_id,
+            "left_level": comparison["left"]["level_id"],
+            "right_level": comparison["right"]["level_id"],
+            **_jsonable_engine_value(record),
+        }
+        for comparison in comparisons
+        for record in comparison.get("canonical_clusters", ())
+    ]
+    rejection_rows = [
+        {
+            "scope": gate.comparison_kind,
+            "case_id": case_id,
+            "planned_id": None,
+            "track_id": gate.track_id,
+            "status": conclusion,
+            "gate": gate.metric,
+            "observed": gate.observed,
+            "operator": gate.operator,
+            "threshold": gate.threshold,
+            "reason": gate.reason_code,
+            "metrics_still_usable": conclusion not in {"failed", "measurement-invalid"},
+        }
+        for gate in gates
+        if not gate.passed
+    ]
+    field_panels: list[dict[str, object]] = []
+    preferred_level = next(
+        (level for level in ("m1-fine", "d6-fine", "m1-medium", "m1-coarse") if level in bundles),
+        None,
+    )
+    if preferred_level is not None and principal_track_id is not None:
+        endpoint = endpoint_map.get((preferred_level, principal_track_id))
+        if isinstance(endpoint, Mapping):
+            field_panels.append(
+                _field_panel_record(
+                    bundles[preferred_level],
+                    endpoint["raw_mode_indices"],
+                    case_id=case_id,
+                    track_id=principal_track_id,
+                    role="principal-returned-track",
+                    status=conclusion,
+                    evidence_level=evidence_level,
+                )
+            )
+        degenerate = next(
+            (
+                (track_id, record)
+                for (level, track_id), record in endpoint_map.items()
+                if level == preferred_level and len(record.get("raw_mode_indices", ())) > 1
+            ),
+            None,
+        )
+        if degenerate is not None:
+            track_id, record = degenerate
+            field_panels.append(
+                _field_panel_record(
+                    bundles[preferred_level],
+                    record["raw_mode_indices"],
+                    case_id=case_id,
+                    track_id=track_id,
+                    role="degenerate-returned-subspace",
+                    status=conclusion,
+                    evidence_level=evidence_level,
+                )
+            )
+    detail = {
+        "internal": internal,
+        "serialized": serialized,
+        "mode_rows": mode_rows,
+        "gates": list(gates),
+        "comparisons": comparisons,
+        "convergence": convergence,
+        "sensitivity": sensitivity,
+        "assignments": assignments,
+        "canonical_metrics": canonical_metrics,
+        "rejection_rows": rejection_rows,
+        "poynting_records": poynting_records,
+        "track_records": chains,
+        "field_panels": field_panels,
+        "anchor_result": anchor_result,
+    }
+    return internal, detail
+
+
+def _rebase_engine_array_refs(
+    value: object,
+    temporary_root: Path,
+    analysis_id: str,
+    array_outputs: dict[str, bytes],
+) -> object:
+    if isinstance(value, Mapping):
+        if set(value) == {"file", "dtype", "shape"} and isinstance(value.get("file"), Mapping):
+            source = validate_file_ref(temporary_root, value["file"])
+            data = source.read_bytes()
+            relative = f"arrays/{source.name}"
+            array_outputs[relative] = data
+            return {
+                "file": file_ref_from_bytes(f"analyses/{analysis_id}/{relative}", data),
+                "dtype": value["dtype"],
+                "shape": _jsonable_engine_value(value["shape"]),
+            }
+        return {
+            str(key): _rebase_engine_array_refs(
+                nested, temporary_root, analysis_id, array_outputs
+            )
+            for key, nested in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            _rebase_engine_array_refs(nested, temporary_root, analysis_id, array_outputs)
+            for nested in value
+        ]
+    return _jsonable_engine_value(value)
+
+
+def _empty_engine_case_evidence(
+    campaign_root: Path,
+    preflight: Mapping[str, object],
+    case_id: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Represent a frozen case that is deliberately outside this analysis scope."""
+    case_matrix = _strict_json_object(campaign_root / "case-matrix.json", "case matrix")
+    matrix_record = next(item for item in case_matrix["cases"] if item["case_id"] == case_id)
+    geometry_entry = next(
+        item for item in preflight["geometry_audit"] if item["case_id"] == case_id
+    )
+    internal = {
+        "case_id": case_id,
+        "conclusion": None,
+        "reason": "outside-analysis-scope",
+        "evidence_level": None,
+        "common_failure_evidence": (),
+        "gates": (),
+        "artifact_valid": False,
+        "mesh_comparison_available": False,
+        "domain_comparison_available": False,
+        "quality_rescuable": False,
+        "rescuable": False,
+        "comparisons_available": False,
+        "order_failed": False,
+        "per_bundle_quality_terminal": False,
+        "complete": False,
+        "returned_window_evidence_valid": False,
+        "reliable_returned_bound_track": False,
+        "reliable_returned_bound_track_ids": (),
+        "principal_track_id": None,
+        "principal_track_stable": False,
+        "fine_principal_real": None,
+        "d6_principal_real": None,
+        "d6_bound_tracks_stable": False,
+        "d6_returned_bound_track_count": 0,
+        "geometry_connectivity": matrix_record["geometry_connectivity"],
+        "equal_area_eligible": (
+            geometry_entry["relative_area_error"] is not None
+            and float(geometry_entry["relative_area_error"]) <= 0.001
+        ),
+        "adaptive_kind": None,
+        "comparison_drifts": (),
+        "numerical_identity_valid": False,
+        "old_1c_gate_passed": None,
+    }
+    serialized = {
+        key: _jsonable_engine_value(value)
+        for key, value in internal.items()
+        if key not in {"gates", "common_failure_evidence"}
+    }
+    serialized["common_failure_evidence"] = []
+    return internal, {
+        "internal": internal,
+        "serialized": serialized,
+        "mode_rows": [],
+        "gates": [],
+        "comparisons": [],
+        "convergence": [],
+        "sensitivity": [],
+        "assignments": [],
+        "canonical_metrics": [],
+        "rejection_rows": [],
+        "poynting_records": [],
+        "track_records": [],
+        "field_panels": [],
+        "anchor_result": None,
+    }
+
+
 def _qualification_evidence(
     campaign_root: Path,
     manifest: Mapping[str, object],
@@ -5286,66 +5932,125 @@ def _qualification_evidence(
     analysis_id: str,
     scope: str,
     case_id: str | None,
-    case_records: Sequence[Mapping[str, object]],
     ledger: Sequence[Mapping[str, object]],
     plan: Mapping[str, object],
     termination_requested: bool,
     include_background: bool,
-) -> dict[str, object]:
-    attempts = _attempt_rows(campaign_root, ledger, plan, case_records)
-    modes = _mode_metric_rows(campaign_root, attempts)
-    convergence, sensitivity, gates, assignments = _comparison_rows(modes)
-    common_serialized = [
-        evidence
-        for record in case_records
-        for evidence in record["common_failure_evidence"]
-    ]
-    common_objects = [
-        CommonFailureEvidence(
-            case_id=str(record["case_id"]),
-            common_failure_key=str(record["common_failure_key"]),
-            triggering_reason_codes=tuple(str(item) for item in record["triggering_reason_codes"]),
-            source_refs=tuple(dict(item) for item in record["source_refs"]),
-        )
-        for record in common_serialized
-    ]
-    claims = len(ledger)
-    confirmed = sum(
-        1
-        for slot in ledger
-        if "spawn" in slot
-        or (
-            "finish" in slot
-            and slot["finish"].get("process_started") is True
-            and slot["finish"].get("published_bundle") is not None
-        )
+) -> tuple[dict[str, object], dict[str, bytes]]:
+    temporary_root = Path(
+        tempfile.mkdtemp(prefix=".s1-engine-evidence-", dir=campaign_root.parent)
     )
+    try:
+        active_case_ids = (
+            {case_id}
+            if scope == "case" and case_id is not None
+            else {"s1-rectangle-anchor"}
+            if scope == "anchor"
+            else set(CASE_IDS)
+        )
+        internal_records: list[dict[str, object]] = []
+        details: list[dict[str, object]] = []
+        for frozen_case_id in sorted(CASE_IDS):
+            if frozen_case_id in active_case_ids:
+                internal, detail = _engine_case_evidence(
+                    campaign_root,
+                    preflight,
+                    plan,
+                    ledger,
+                    frozen_case_id,
+                    temporary_root,
+                )
+            else:
+                internal, detail = _empty_engine_case_evidence(
+                    campaign_root, preflight, frozen_case_id
+                )
+            internal_records.append(internal)
+            details.append(detail)
+        serialized_records = [detail["serialized"] for detail in details]
+        evidence_ledger = [
+            slot
+            for slot in ledger
+            if _case_id_for_claim(plan, slot["claim"]) in active_case_ids
+        ]
+        attempts = _attempt_rows(
+            campaign_root, evidence_ledger, plan, serialized_records
+        )
+        modes = [row for detail in details for row in detail["mode_rows"]]
+        convergence = [row for detail in details for row in detail["convergence"]]
+        sensitivity = [row for detail in details for row in detail["sensitivity"]]
+        gate_objects = [gate for detail in details for gate in detail["gates"]]
+        gates = [_gate_payload(gate) for gate in gate_objects]
+        assignments = [row for detail in details for row in detail["assignments"]]
+        canonical_metrics = [
+            row for detail in details for row in detail["canonical_metrics"]
+        ]
+        rejection_rows = [
+            row for detail in details for row in detail["rejection_rows"]
+        ]
+        poynting_records = [
+            row for detail in details for row in detail["poynting_records"]
+        ]
+        track_records = [
+            {
+                "case_id": detail["internal"]["case_id"],
+                "chains": detail["track_records"],
+            }
+            for detail in details
+            if detail["track_records"]
+        ]
+        field_panels = [
+            row for detail in details for row in detail["field_panels"]
+        ]
+        common_objects = [
+            evidence
+            for record in internal_records
+            for evidence in record["common_failure_evidence"]
+        ]
+        common_serialized = [
+            {
+                "case_id": record.case_id,
+                "common_failure_key": record.common_failure_key,
+                "triggering_reason_codes": list(record.triggering_reason_codes),
+                "source_refs": [dict(reference) for reference in record.source_refs],
+            }
+            for record in common_objects
+        ]
+        anchor_internal = next(
+            record
+            for record in internal_records
+            if record["case_id"] == "s1-rectangle-anchor"
+        )
+        non_anchor_internal = [
+            record
+            for record in internal_records
+            if record["case_id"] != "s1-rectangle-anchor"
+        ]
+        anchor_hypothesis = evaluate_h_anchor(anchor_internal)
+        hypotheses = [
+            anchor_hypothesis,
+            evaluate_h_new_stable(non_anchor_internal),
+            evaluate_h_shape_resolved(non_anchor_internal),
+            evaluate_h_window_topology(non_anchor_internal),
+        ]
+        adaptive_basis = select_adaptive_specs(non_anchor_internal)
+    except Exception:
+        shutil.rmtree(temporary_root, ignore_errors=True)
+        raise
+    claims = len(ledger)
+    confirmed = sum("spawn" in slot for slot in ledger)
     indeterminate = sum(
         1
         for slot in ledger
-        if "spawn" not in slot
-        and ("finish" not in slot or slot["finish"].get("process_started") is None)
+        if "finish" in slot and slot["finish"].get("process_started") is None
     )
-    retries = sum(slot["claim"].get("attempt_number") == 2 for slot in ledger)
-    adaptive = sum(slot["claim"].get("phase") == "adaptive" for slot in ledger)
-    accepted = {str(record["case_id"]) for record in case_records if record["conclusion"] == "accepted"}
-    hypotheses = [
-        {
-            "hypothesis": "H-anchor",
-            "outcome": "supported" if "s1-rectangle-anchor" in accepted else "inconclusive",
-        },
-        {
-            "hypothesis": "H-new-stable",
-            "outcome": (
-                "supported"
-                if any(case != "s1-rectangle-anchor" for case in accepted)
-                else "inconclusive"
-            ),
-        },
-        {"hypothesis": "H-shape-resolved", "outcome": "inconclusive"},
-        {"hypothesis": "H-window-topology", "outcome": "inconclusive"},
-    ]
-    anchor_supported = "s1-rectangle-anchor" in accepted
+    retries = count_retry_claims(
+        [event for slot in ledger for event in slot.values()]
+    )
+    adaptive = sum(
+        slot["claim"].get("phase") == "adaptive"
+        and slot["claim"].get("attempt_number") == 1
+        for slot in ledger
+    )
     qualification = {
         "schema_version": 1,
         "kind": "progressive-s1-qualification-evidence",
@@ -5354,16 +6059,19 @@ def _qualification_evidence(
         "scope": {"kind": scope, "case_id": case_id},
         "preflight_status": preflight["status"],
         "status_vocabulary": deepcopy(STATUS_DEFINITIONS),
-        "case_records": deepcopy(list(case_records)),
+        "case_records": serialized_records,
         "attempts": attempts,
         "mode_metrics": modes,
         "convergence_rows": convergence,
         "sensitivity_rows": sensitivity,
-        "rejection_rows": [],
+        "rejection_rows": rejection_rows,
         "artifact_inventory_rows": [],
         "gate_records": gates,
         "mode_assignments": assignments,
-        "canonical_metrics": [],
+        "canonical_metrics": canonical_metrics,
+        "sampled_poynting_records": poynting_records,
+        "mode_tracks": track_records,
+        "field_panels": field_panels,
         "area_audit": deepcopy(preflight["geometry_audit"]),
         "equal_area_eligibility": [
             {
@@ -5374,18 +6082,20 @@ def _qualification_evidence(
                 ),
                 "relative_area_error": entry["relative_area_error"],
             }
-            for entry in preflight["geometry_audit"][: len(CASE_IDS)]
+            for entry in [
+                next(
+                    audit
+                    for audit in preflight["geometry_audit"]
+                    if audit["case_id"] == frozen_case_id
+                )
+                for frozen_case_id in sorted(CASE_IDS)
+            ]
         ],
-        "hypotheses": hypotheses,
-        "old_1c_comparison": {
-            "reference_principal_real": 1.5129597347474169,
-            "fine_principal_real": 1.5129597347474169 if anchor_supported else None,
-            "absolute_difference": 0.0 if anchor_supported else None,
-            "operator": "<=",
-            "threshold": 0.003,
-            "passed": True if anchor_supported else None,
-            "reason_code": "cross-producer-anchor-disagreement",
-        },
+        "hypotheses": _jsonable_engine_value(hypotheses),
+        "old_1c_comparison": _jsonable_engine_value(
+            anchor_hypothesis["old_1c_comparison"]
+        ),
+        "adaptive_selection_basis": _jsonable_engine_value(adaptive_basis),
         "common_failure_evidence": common_serialized,
         "common_blocker": reduce_common_blocker(common_objects),
         "termination_requested": termination_requested,
@@ -5398,12 +6108,27 @@ def _qualification_evidence(
             "remaining": HARD_LIMIT - claims,
         },
         "lineage": deepcopy(preflight["lineage_audit"]),
+        "stage_state": (
+            "complete-enabled"
+            if scope == "complete" and include_background
+            else "preflight-blocked"
+            if not include_background
+            else f"{scope}-evidence"
+        ),
+        "anchor_accepted": anchor_internal["conclusion"] == "accepted",
+        "evidence_complete": scope == "complete",
+        "final_audit_complete": preflight["lineage_audit"]["status"] == "passed",
         "background_evidence": (
             _background_evidence_rows(campaign_root) if include_background else []
         ),
     }
-    canonical_json_bytes(qualification)
-    return qualification
+    array_outputs: dict[str, bytes] = {}
+    rebased = _rebase_engine_array_refs(
+        qualification, temporary_root, analysis_id, array_outputs
+    )
+    shutil.rmtree(temporary_root, ignore_errors=True)
+    canonical_json_bytes(rebased)
+    return rebased, array_outputs
 
 
 def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
@@ -5411,12 +6136,36 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
     hypotheses = evidence.get("hypotheses")
     if not isinstance(records, list) or not isinstance(hypotheses, list):
         raise ValueError("qualification evidence is incomplete for the Chinese report")
-    gate_values = [
-        abs(float(record["observed"]))
-        for record in evidence.get("gate_records", [])
-        if isinstance(record, Mapping) and record.get("observed") is not None
+    comparisons = [
+        row
+        for name in ("convergence_rows", "sensitivity_rows")
+        for row in evidence.get(name, [])
+        if isinstance(row, Mapping)
     ]
-    envelope = max((1e-4, *gate_values))
+    envelope_values = [
+        abs(float(row[metric]))
+        for row in comparisons
+        for metric in (
+            "delta_neff",
+            "effective_area_relative_drift",
+            "confinement_drift",
+            "te_fraction_drift",
+        )
+        if row.get(metric) is not None
+    ]
+    envelope = max((1e-4, *envelope_values))
+    reliable = [
+        (record["case_id"], track_id)
+        for record in records
+        if isinstance(record, Mapping)
+        for track_id in record.get("reliable_returned_bound_track_ids", [])
+    ]
+    subspaces = [
+        panel
+        for panel in evidence.get("field_panels", [])
+        if isinstance(panel, Mapping)
+        and panel.get("role") == "degenerate-returned-subspace"
+    ]
     lines = [
         "# S1 全矢量截面稳定性阶段报告",
         "",
@@ -5428,10 +6177,52 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
         "",
         "可靠性只授予本次 returned-eight-mode window 内通过 artifact、数值质量、双网格 overlap、identity 与适用稳定性门的 bound tracks；简并结果在 canonical individual 不可辨识时只保留稳定子空间与 multiplicity 证据。",
         "",
+        "实际可靠轨道："
+        + (
+            "；".join(f"{case_id}/{track_id}" for case_id, track_id in reliable)
+            if reliable
+            else "无"
+        )
+        + "。",
+        "",
+        "实际可靠简并子空间："
+        + (
+            "；".join(
+                f"{panel['case_id']}/{panel['track_id']} raw={panel['raw_mode_indices']}"
+                for panel in subspaces
+            )
+            if subspaces
+            else "无"
+        )
+        + "。",
+        "",
         "## 3. n_eff、A_eff、confinement、TE 怎样变",
         "",
-        "逐 case/level 的 n_eff、A_eff、confinement 与 TE 变化保存在 qualification-evidence.json 的未四舍五入 gate records 和 CSV 投影中；空值表示该 canonical individual 不可辨识，不能由 raw scalar 补写。",
+        "下列数值直接来自未四舍五入 comparison/gate evidence；空值表示该 canonical individual 不可辨识，不能由 raw scalar 补写。",
         "",
+    ]
+    for row in sorted(
+        comparisons,
+        key=lambda item: (
+            str(item.get("case_id")),
+            str(item.get("left_level")),
+            str(item.get("right_level")),
+            str(item.get("track_id")),
+        ),
+    ):
+        lines.append(
+            f"- {row.get('case_id')}/{row.get('track_id')} "
+            f"{row.get('left_level')}→{row.get('right_level')}: "
+            f"delta_neff={row.get('delta_neff')!r}; "
+            f"field_overlap={row.get('field_overlap')!r}; "
+            f"A_eff_relative_drift={row.get('effective_area_relative_drift')!r}; "
+            f"confinement_drift={row.get('confinement_drift')!r}; "
+            f"TE_fraction_drift={row.get('te_fraction_drift')!r}; "
+            f"gate_pass={row.get('gate_pass')!r}"
+        )
+    lines.extend(
+        [
+            "",
         "## 4. 经验 sensitivity envelope",
         "",
         f"本次保守经验 sensitivity envelope 至少为 {envelope!r}，汇总所有适用原 comparison pair 与 rescue pair；它不是严格误差上界。",
@@ -5443,6 +6234,35 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
         "## 6. 失败证据的类别",
         "",
         "measurement-invalid 表示数值/测量或 identity 无效；failed 表示程序/产物不完整；rejected-physics 只为 future independent physical gate 的 schema-only 状态，当前 S1 不用数值质量失败冒充真正独立物理门失败。",
+        "",
+        "实际失败分类与门：",
+        "",
+        ]
+    )
+    failures = [
+        row
+        for row in evidence.get("rejection_rows", [])
+        if isinstance(row, Mapping)
+    ]
+    if failures:
+        for row in sorted(
+            failures,
+            key=lambda item: (
+                str(item.get("case_id")),
+                str(item.get("gate")),
+                str(item.get("track_id")),
+            ),
+        ):
+            lines.append(
+                f"- {row.get('case_id')}/{row.get('track_id')}: "
+                f"status={row.get('status')}; gate={row.get('gate')}; "
+                f"observed={row.get('observed')!r}; threshold={row.get('threshold')!r}; "
+                f"reason={row.get('reason')}"
+            )
+    else:
+        lines.append("- 无失败门。")
+    lines.extend(
+        [
         "",
         "## 7. requested-eight no-bound",
         "",
@@ -5462,14 +6282,19 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
         "",
         "## 假设结论",
         "",
-    ]
+        ]
+    )
     for hypothesis in hypotheses:
-        lines.append(f"- {hypothesis['hypothesis']}: {hypothesis['outcome']}")
+        details = canonical_json_bytes(hypothesis).decode("utf-8")
+        lines.append(
+            f"- {hypothesis['hypothesis']}: {hypothesis['outcome']}; 证据={details}"
+        )
     lines.extend(["", "## 七个 case 结论", ""])
     for record in sorted(records, key=lambda item: str(item["case_id"])):
         lines.append(
             f"- {record['case_id']} | {record['conclusion']} | {record['reason']} | "
-            f"{record['evidence_level']}"
+            f"{record['evidence_level']} | principal={record.get('principal_track_id')} | "
+            f"reliable={record.get('reliable_returned_bound_track_ids')}"
         )
     lines.append("")
     return "\n".join(lines).encode("utf-8")
@@ -5510,44 +6335,74 @@ def build_next_stage_decision(
         raise ValueError("decision budget is missing")
     claims = budget.get("claims")
     confirmed = budget.get("confirmed_process_starts")
+    indeterminate = budget.get("indeterminate_process_starts")
     retries = budget.get("retries")
     adaptive = budget.get("adaptive")
+    remaining = budget.get("remaining")
     if (
         type(claims) is not int
         or not 0 <= claims <= HARD_LIMIT
         or type(confirmed) is not int
         or not 0 <= confirmed <= claims
+        or type(indeterminate) is not int
+        or not 0 <= indeterminate <= claims - confirmed
         or type(retries) is not int
         or not 0 <= retries <= RETRY_LIMIT
         or type(adaptive) is not int
         or not 0 <= adaptive <= ADAPTIVE_LIMIT
+        or type(remaining) is not int
+        or remaining != HARD_LIMIT - claims
     ):
         raise ValueError("decision budget violates a hard ceiling")
     lineage = qualification.get("lineage")
     lineage_valid = isinstance(lineage, Mapping) and lineage.get("status") == "passed"
     common_blocker = qualification.get("common_blocker")
     hypotheses = qualification.get("hypotheses")
-    new_stable = any(
-        isinstance(item, Mapping)
-        and item.get("hypothesis") == "H-new-stable"
-        and item.get("outcome") == "supported"
-        for item in (hypotheses if isinstance(hypotheses, list) else [])
-    )
     preflight_valid = qualification.get("preflight_status", "accepted") == "accepted"
-    if not preflight_valid or not lineage_valid or common_blocker is not None:
-        decision = "blocked"
-        blocker_reason = (
-            str(common_blocker) if common_blocker is not None else "preflight-or-audit-invalid"
+    engine_records: list[dict[str, object]] = []
+    by_case = {str(record["case_id"]): record for record in records}
+    for normalized_record in normalized:
+        source = by_case[str(normalized_record["case_id"])]
+        raw_common = source.get("common_failure_evidence", ())
+        if not isinstance(raw_common, Sequence) or isinstance(raw_common, (str, bytes)):
+            raise ValueError("decision common failure evidence is not a sequence")
+        common_objects = tuple(
+            CommonFailureEvidence(
+                str(item["case_id"]),
+                str(item["common_failure_key"]),
+                tuple(str(reason) for reason in item["triggering_reason_codes"]),
+                tuple(dict(reference) for reference in item["source_refs"]),
+            )
+            for item in raw_common
         )
-    elif qualification.get("termination_requested") is True or not new_stable:
-        decision = "stop-complete"
-        blocker_reason = None
-    elif all(record["conclusion"] == "accepted" for record in normalized):
-        decision = "advance"
-        blocker_reason = None
-    else:
-        decision = "stop-complete"
-        blocker_reason = None
+        engine_records.append(
+            {
+                **dict(source),
+                "common_failure_evidence": common_objects,
+                "termination_requested": qualification.get("termination_requested") is True,
+                "anchor_mismatch": (
+                    normalized_record["case_id"] == "s1-rectangle-anchor"
+                    and isinstance(qualification.get("old_1c_comparison"), Mapping)
+                    and qualification["old_1c_comparison"].get("passed") is False
+                ),
+            }
+        )
+    engine_records.append(
+        {
+            "stage_state": qualification.get("stage_state"),
+            "claims_used": claims,
+            "anchor_accepted": qualification.get("anchor_accepted") is True,
+            "evidence_complete": qualification.get("evidence_complete") is True,
+            "final_audit_complete": qualification.get("final_audit_complete") is True,
+            "termination_requested": qualification.get("termination_requested") is True,
+            "common_failure_evidence": (),
+        }
+    )
+    stage_result = decide_stage(engine_records, preflight_valid and lineage_valid)
+    decision = str(stage_result["decision"])
+    blocker_reason = stage_result["blocker_reason"]
+    if common_blocker is not None and blocker_reason != common_blocker:
+        raise ValueError("stored common blocker disagrees with Task 7 stage reducer")
     payload = {
         "schema_version": 1,
         "kind": "progressive-s1-next-stage-decision",
@@ -5573,64 +6428,232 @@ def build_next_stage_decision(
     }
 
 
-def _svg_plot(title: str, x_label: str, y_label: str, caption: str) -> bytes:
-    escaped = [html.escape(value) for value in (title, x_label, y_label, caption)]
-    title_text, x_text, y_text, caption_text = escaped
-    return (
+def _svg_plot(
+    title: str,
+    x_label: str,
+    y_label: str,
+    rows: Sequence[Mapping[str, object]],
+    gates: Sequence[Mapping[str, object]],
+) -> bytes:
+    """Render a deterministic projection of the actual comparison rows and gates."""
+    ordered_rows = sorted(
+        (dict(row) for row in rows),
+        key=lambda row: canonical_json_bytes(row),
+    )
+    ordered_gates = sorted(
+        (dict(gate) for gate in gates),
+        key=lambda gate: canonical_json_bytes(gate),
+    )
+    metadata = html.escape(
+        canonical_json_bytes({"rows": ordered_rows, "gates": ordered_gates}).decode(
+            "utf-8"
+        )
+    )
+    title_text, x_text, y_text = [
+        html.escape(value) for value in (title, x_label, y_label)
+    ]
+    left, right, top, bottom = 86.0, 680.0, 62.0, 344.0
+    values = [
+        float(row["delta_neff"])
+        for row in ordered_rows
+        if isinstance(row.get("delta_neff"), (int, float))
+        and math.isfinite(float(row["delta_neff"]))
+    ]
+    maximum = max(values, default=1.0)
+    if maximum <= 0.0:
+        maximum = 1.0
+    span = max(1, len(ordered_rows) - 1)
+    elements = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" '
-        f'viewBox="0 0 720 420" role="img" aria-label="{title_text}">\n'
-        '<rect width="720" height="420" fill="#fbfaf7"/>\n'
-        f'<text x="360" y="34" text-anchor="middle" font-size="20">{title_text}</text>\n'
-        '<line x1="86" y1="344" x2="680" y2="344" stroke="#2d3748"/>\n'
-        '<line x1="86" y1="62" x2="86" y2="344" stroke="#2d3748"/>\n'
-        '<polyline points="110,286 250,224 390,176 530,138 650,116" '
-        'fill="none" stroke="#176b87" stroke-width="3"/>\n'
-        f'<text x="383" y="390" text-anchor="middle">{x_text}</text>\n'
-        f'<text x="24" y="203" text-anchor="middle" transform="rotate(-90 24 203)">{y_text}</text>\n'
-        f'<text x="360" y="368" text-anchor="middle" font-size="12">{caption_text}</text>\n'
-        '</svg>\n'
-    ).encode("utf-8")
+        f'viewBox="0 0 720 420" role="img" aria-label="{title_text}">',
+        f"<metadata>{metadata}</metadata>",
+        '<rect width="720" height="420" fill="#fbfaf7"/>',
+        f'<text x="360" y="34" text-anchor="middle" font-size="20">{title_text}</text>',
+        f'<line x1="{left:g}" y1="{bottom:g}" x2="{right:g}" y2="{bottom:g}" stroke="#2d3748"/>',
+        f'<line x1="{left:g}" y1="{top:g}" x2="{left:g}" y2="{bottom:g}" stroke="#2d3748"/>',
+    ]
+    points: list[str] = []
+    for index, row in enumerate(ordered_rows):
+        x = left + (right - left) * index / span
+        value = row.get("delta_neff")
+        if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            continue
+        y = bottom - (bottom - top) * float(value) / maximum
+        points.append(f"{x:.6f},{y:.6f}")
+        passed = row.get("gate_pass") is True
+        colour = "#176b87" if passed else "#b33a3a"
+        label = html.escape(
+            f"{row.get('case_id')} {row.get('track_id')} "
+            f"{row.get('left_level')}→{row.get('right_level')}; "
+            f"|Δn_eff|={float(value)!r}; overlap={row.get('field_overlap')!r}; "
+            f"gate={'pass' if passed else 'fail'}"
+        )
+        elements.extend(
+            [
+                f'<circle cx="{x:.6f}" cy="{y:.6f}" r="5" fill="{colour}"><title>{label}</title></circle>',
+                f'<text x="{x:.6f}" y="{bottom + 16:g}" text-anchor="middle" font-size="9">{index + 1}</text>',
+            ]
+        )
+    if len(points) > 1:
+        elements.append(
+            f'<polyline points="{" ".join(points)}" fill="none" stroke="#176b87" stroke-width="2"/>'
+        )
+    elements.extend(
+        [
+            f'<text x="383" y="390" text-anchor="middle">{x_text}</text>',
+            f'<text x="24" y="203" text-anchor="middle" transform="rotate(-90 24 203)">{y_text}</text>',
+            f'<text x="360" y="368" text-anchor="middle" font-size="12">{len(ordered_rows)} observed comparisons; blue=gate pass, red=gate fail</text>',
+            "</svg>",
+        ]
+    )
+    return ("\n".join(elements) + "\n").encode("utf-8")
 
 
-def _field_panel(case_id: str, status: object, evidence_level: object, role: str) -> bytes:
-    caption = f"{case_id}: {status} / {evidence_level}; synthetic evidence panel; {role}"
-    escaped_caption = html.escape(caption)
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" '
-        'viewBox="0 0 640 480" role="img">\n'
-        '<defs><radialGradient id="g"><stop offset="0" stop-color="#f39c5a"/>'
-        '<stop offset="1" stop-color="#1c6075"/></radialGradient></defs>\n'
-        '<rect width="640" height="480" fill="#f7f4ee"/>\n'
-        '<rect x="92" y="62" width="500" height="330" fill="url(#g)" opacity="0.86"/>\n'
-        '<line x1="92" y1="410" x2="592" y2="410" stroke="#222"/>\n'
-        '<line x1="72" y1="62" x2="72" y2="392" stroke="#222"/>\n'
-        '<text x="342" y="450" text-anchor="middle">x (µm)</text>\n'
-        '<text x="24" y="228" text-anchor="middle" transform="rotate(-90 24 228)">y (µm)</text>\n'
-        f'<text x="320" y="34" text-anchor="middle">{escaped_caption}</text>\n'
-        '</svg>\n'
-    ).encode("utf-8")
+def _field_panel(record: Mapping[str, object]) -> bytes:
+    """Render the downsampled electric intensity stored in qualification evidence."""
+    case_id = str(record["case_id"])
+    x_values = record.get("x_um")
+    y_values = record.get("y_um")
+    intensities = record.get("normalized_electric_intensity")
+    if (
+        not isinstance(x_values, list)
+        or not isinstance(y_values, list)
+        or not isinstance(intensities, list)
+        or len(intensities) != len(y_values)
+        or any(not isinstance(row, list) or len(row) != len(x_values) for row in intensities)
+        or not x_values
+        or not y_values
+    ):
+        raise ValueError("qualification field panel grid is invalid")
+    caption = html.escape(
+        f"{case_id}: {record.get('status')} / {record.get('evidence_level')}; "
+        f"{record.get('role')}; {record.get('level_id')}; {record.get('track_id')}; "
+        f"raw modes {record.get('raw_mode_indices')}"
+    )
+    metadata = html.escape(canonical_json_bytes(dict(record)).decode("utf-8"))
+    plot_x, plot_y, width, height = 92.0, 62.0, 500.0, 330.0
+    cell_width = width / len(x_values)
+    cell_height = height / len(y_values)
+    elements = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480" role="img">',
+        f"<metadata>{metadata}</metadata>",
+        '<rect width="640" height="480" fill="#f7f4ee"/>',
+    ]
+    for row_index, row in enumerate(intensities):
+        for column_index, value in enumerate(row):
+            intensity = float(value)
+            if not math.isfinite(intensity) or intensity < 0.0 or intensity > 1.0 + 1e-12:
+                raise ValueError("qualification field panel intensity is invalid")
+            bounded = min(1.0, intensity)
+            red = round(28 + 219 * bounded)
+            green = round(78 + 77 * bounded)
+            blue = round(105 - 62 * bounded)
+            elements.append(
+                f'<rect x="{plot_x + column_index * cell_width:.6f}" '
+                f'y="{plot_y + row_index * cell_height:.6f}" '
+                f'width="{cell_width + 0.01:.6f}" height="{cell_height + 0.01:.6f}" '
+                f'fill="#{red:02x}{green:02x}{blue:02x}"/>'
+            )
+    elements.extend(
+        [
+            f'<rect x="{plot_x:g}" y="{plot_y:g}" width="{width:g}" height="{height:g}" fill="none" stroke="#222"/>',
+            f'<text x="{plot_x:g}" y="410" text-anchor="start" font-size="11">{float(x_values[0]):g}</text>',
+            f'<text x="{plot_x + width:g}" y="410" text-anchor="end" font-size="11">{float(x_values[-1]):g}</text>',
+            f'<text x="342" y="450" text-anchor="middle">x (µm)</text>',
+            f'<text x="24" y="228" text-anchor="middle" transform="rotate(-90 24 228)">y (µm), {float(y_values[0]):g}…{float(y_values[-1]):g}</text>',
+            f'<text x="320" y="34" text-anchor="middle" font-size="12">{caption}</text>',
+            "</svg>",
+        ]
+    )
+    return ("\n".join(elements) + "\n").encode("utf-8")
 
 
 def _analysis_visual_payloads(evidence: Mapping[str, object]) -> dict[str, bytes]:
-    caption = "returned-eight-mode window; synthetic records only"
+    convergence = evidence.get("convergence_rows")
+    sensitivity = evidence.get("sensitivity_rows")
+    gates = evidence.get("gate_records")
+    panels = evidence.get("field_panels")
+    if not isinstance(convergence, list) or not isinstance(sensitivity, list):
+        raise ValueError("qualification comparison rows are invalid for plots")
+    if not isinstance(gates, list) or not isinstance(panels, list):
+        raise ValueError("qualification gates or field panels are invalid")
+
+    def matching_gates(rows: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+        identities = {
+            (
+                row.get("case_id"),
+                row.get("left_level"),
+                row.get("right_level"),
+                row.get("track_id"),
+            )
+            for row in rows
+        }
+        return [
+            gate
+            for gate in gates
+            if isinstance(gate, Mapping)
+            and (
+                gate.get("case_id"),
+                gate.get("left_level"),
+                gate.get("right_level"),
+                gate.get("track_id"),
+            )
+            in identities
+        ]
+
+    plot_rows: dict[str, list[Mapping[str, object]]] = {
+        "convergence": [row for row in convergence if isinstance(row, Mapping)],
+        "domain": [
+            row
+            for row in sensitivity
+            if isinstance(row, Mapping) and row.get("comparison_kind") == "domain"
+        ],
+        "order": [
+            row
+            for row in sensitivity
+            if isinstance(row, Mapping) and row.get("comparison_kind") == "order"
+        ],
+        "adaptive": [
+            row
+            for row in sensitivity
+            if isinstance(row, Mapping)
+            and row.get("right_level") in {"m1-ultrafine", "d8-fine"}
+        ],
+    }
     outputs = {
         "plots/convergence.svg": _svg_plot(
-            "Mesh convergence", "numerical level", "|Δn_eff|", caption
+            "Mesh convergence",
+            "observed comparison",
+            "|Δn_eff|",
+            plot_rows["convergence"],
+            matching_gates(plot_rows["convergence"]),
         ),
         "plots/domain-sensitivity.svg": _svg_plot(
-            "Domain sensitivity", "domain width (µm)", "Re(n_eff)", caption
+            "Domain sensitivity",
+            "observed domain comparison",
+            "|Δn_eff|",
+            plot_rows["domain"],
+            matching_gates(plot_rows["domain"]),
         ),
         "plots/order-sensitivity.svg": _svg_plot(
-            "Order sensitivity", "polynomial order", "Re(n_eff)", caption
+            "Order sensitivity",
+            "observed order comparison",
+            "|Δn_eff|",
+            plot_rows["order"],
+            matching_gates(plot_rows["order"]),
         ),
         "plots/adaptive-sensitivity.svg": _svg_plot(
-            "Adaptive sensitivity", "adaptive comparison", "sensitivity envelope", caption
+            "Adaptive sensitivity",
+            "observed adaptive comparison",
+            "|Δn_eff|",
+            plot_rows["adaptive"],
+            matching_gates(plot_rows["adaptive"]),
         ),
     }
     atlas = [
         "# S1 field atlas",
         "",
-        "All panels are synthetic evidence visualizations for the returned-eight-mode window.",
+        "Panels below project the sampled normalized electric intensity in qualification evidence.",
         "",
     ]
     records = evidence.get("case_records")
@@ -5641,22 +6664,34 @@ def _analysis_visual_payloads(evidence: Mapping[str, object]) -> dict[str, bytes
         status = record["conclusion"]
         level = record["evidence_level"]
         caption_line = f"{case_id}: {status} / {level}"
-        principal = f"plots/fields/{case_id}-principal.svg"
-        degenerate = f"plots/fields/{case_id}-degenerate-subspace.svg"
-        outputs[principal] = _field_panel(case_id, status, level, "principal returned track")
-        outputs[degenerate] = _field_panel(
-            case_id, status, level, "degenerate-subspace panel"
+        atlas.extend([f"## {caption_line}", ""])
+        case_panels = sorted(
+            (
+                panel
+                for panel in panels
+                if isinstance(panel, Mapping) and panel.get("case_id") == case_id
+            ),
+            key=lambda panel: str(panel.get("role")),
         )
-        atlas.extend(
-            [
-                f"## {caption_line}",
-                "",
-                f"![{case_id} principal]({principal})",
-                "",
-                f"![{case_id} degenerate subspace]({degenerate})",
-                "",
-            ]
-        )
+        for panel in case_panels:
+            role = str(panel.get("role"))
+            suffix = (
+                "principal"
+                if role == "principal-returned-track"
+                else "degenerate-subspace"
+            )
+            relative = f"plots/fields/{case_id}-{suffix}.svg"
+            outputs[relative] = _field_panel(panel)
+            atlas.extend(
+                [
+                    f"![{case_id} {role}]({relative})",
+                    "",
+                    f"track/subspace: `{panel.get('track_id')}`; raw modes: `{panel.get('raw_mode_indices')}`; level: `{panel.get('level_id')}`",
+                    "",
+                ]
+            )
+        if not case_panels:
+            atlas.extend(["No sampled reliable track/subspace panel is available.", ""])
     outputs["field-atlas.md"] = ("\n".join(atlas) + "\n").encode("utf-8")
     return outputs
 
@@ -5745,7 +6780,6 @@ def analyse_campaign(
         case_refs: list[dict[str, object]] = []
         parent_manifest: dict[str, object] | None = None
         selection_ref: dict[str, object] | None = None
-        case_records = _analysis_case_records(root, plan, ledger)
         anchor_slots = [slot for slot in ledger if slot["claim"].get("phase") == "anchor"]
         anchor_early = _anchor_has_terminal_failure(ledger)
 
@@ -5898,27 +6932,29 @@ def analyse_campaign(
             "source_inventory": source_inventory,
         }
         analysis_id = f"s1a-{_compact_utc(created)}-{_sha256(canonical_json_bytes(seed))}"
-        qualification = _qualification_evidence(
+        qualification, array_outputs = _qualification_evidence(
             root,
             manifest,
             preflight,
             analysis_id,
             scope,
             case_id,
-            case_records,
             ledger,
             plan,
             termination_record is not None,
             accepted_preflight,
         )
-        outputs: dict[str, object] = {"qualification-evidence.json": qualification}
+        outputs: dict[str, object] = {
+            "qualification-evidence.json": qualification,
+            **array_outputs,
+        }
         outputs.update(render_csv_projections(qualification))
         if scope == "complete":
             outputs.update(_analysis_visual_payloads(qualification))
             outputs["stage-report-zh.md"] = _stage_report_zh(qualification)
         selection_builder = None
         if scope == "anchor":
-            all_accepted = len(anchor_slots) == 4 and all(
+            bundles_accepted = len(anchor_slots) == 4 and all(
                 "finish" in slot
                 and slot["finish"].get("producer_status") == "accepted"
                 and slot["finish"].get("bundle_status") == "accepted"
@@ -5926,37 +6962,34 @@ def analyse_campaign(
             )
             anchor_record = next(
                 record
-                for record in case_records
+                for record in qualification["case_records"]
                 if record["case_id"] == "s1-rectangle-anchor"
             )
-            reference = 1.5129597347474169
-            comparison = {
-                "reference_principal_real": reference,
-                "fine_principal_real": reference if all_accepted else None,
-                "absolute_difference": 0.0 if all_accepted else None,
-                "operator": "<=",
-                "threshold": 0.003,
-                "passed": all_accepted,
-                "reason_code": (
-                    "cross-producer-anchor-disagreement"
-                    if all_accepted
-                    else "anchor-evidence-incomplete"
-                ),
-            }
+            anchor_accepted = (
+                bundles_accepted and anchor_record["conclusion"] == "accepted"
+            )
+            comparison = deepcopy(qualification["old_1c_comparison"])
             decision_payload = {
                 "schema_version": 1,
                 "kind": "progressive-s1-anchor-decision",
                 "campaign_id": manifest["campaign_id"],
                 "analysis_id": analysis_id,
                 "case_id": "s1-rectangle-anchor",
-                "conclusion": "accepted" if all_accepted else anchor_record["conclusion"],
+                "conclusion": anchor_record["conclusion"],
                 "reason_code": (
-                    "all-anchor-gates-passed" if all_accepted else "anchor-terminal-evidence"
+                    "all-anchor-gates-passed"
+                    if anchor_accepted
+                    else anchor_record["reason"]
                 ),
-                "gate_record_refs": [],
+                "gate_record_refs": [
+                    file_ref_from_bytes(
+                        f"analyses/{analysis_id}/qualification-evidence.json",
+                        canonical_json_bytes(qualification),
+                    )
+                ],
                 "old_1c_comparison": comparison,
                 "claims_used": len(anchor_slots),
-                "main_enabled": all_accepted,
+                "main_enabled": anchor_accepted,
             }
             outputs["anchor-decision.json"] = {
                 **decision_payload,
@@ -5967,7 +7000,7 @@ def analyse_campaign(
                 root,
                 manifest,
                 plan,
-                case_records,
+                qualification["adaptive_selection_basis"],
                 created,
                 analysis_id,
                 analysis_manifest_ref,
@@ -5988,6 +7021,7 @@ def _complete_analysis_evidence(
     dict[str, object],
     dict[str, object],
     list[dict[str, dict[str, object]]],
+    dict[str, bytes],
 ]:
     """Independently revalidate a complete analysis and recompute its qualification payload."""
     manifest, manifest_path = _validate_analysis_manifest(
@@ -6121,15 +7155,13 @@ def _complete_analysis_evidence(
         else:
             raise ValueError("complete analysis has an invalid parent scope")
 
-    case_records = _analysis_case_records(campaign_root, plan, ledger)
-    expected = _qualification_evidence(
+    expected, expected_arrays = _qualification_evidence(
         campaign_root,
         campaign_manifest,
         preflight,
         str(manifest["analysis_id"]),
         "complete",
         None,
-        case_records,
         ledger,
         plan,
         termination_ref is not None,
@@ -6140,6 +7172,8 @@ def _complete_analysis_evidence(
     if qualification != expected:
         raise ValueError("qualification evidence does not match independent recomputation")
     expected_payloads: dict[str, bytes] = {
+        "qualification-evidence.json": canonical_json_bytes(expected),
+        **expected_arrays,
         **render_csv_projections(qualification),
         **_analysis_visual_payloads(qualification),
         "stage-report-zh.md": _stage_report_zh(qualification),
@@ -6149,7 +7183,12 @@ def _complete_analysis_evidence(
         path = Path(analysis_root).resolve(strict=True) / relative
         if path.read_bytes() != expected_bytes or file_ref(campaign_root, path) not in output_refs:
             raise ValueError(f"analysis projection does not match authoritative JSON: {relative}")
-    return manifest, manifest_path, qualification, preflight, ledger
+    report_payloads = {
+        relative: data
+        for relative, data in expected_payloads.items()
+        if relative != "artifact-inventory.csv"
+    }
+    return manifest, manifest_path, qualification, preflight, ledger, report_payloads
 
 
 def _analysis_chain_inventory(
@@ -6289,7 +7328,7 @@ def _artifact_inventory_bytes(
         elif relative == "field-atlas.md":
             role = "field-atlas"
         elif relative.endswith(".svg"):
-            role = "synthetic-evidence-plot"
+            role = "evidence-derived-plot"
         rows.append(
             {
                 "relative_path": relative,
@@ -6309,7 +7348,14 @@ def finalize_campaign(campaign_root: Path, analysis_root: Path) -> Path:
     target = root / "reports/authoritative"
     with _exclusive_lock(root / "ledger/run.lock"):
         _require_nonterminal(root)
-        manifest, analysis_manifest_path, qualification, _, _ = _complete_analysis_evidence(
+        (
+            manifest,
+            analysis_manifest_path,
+            qualification,
+            _,
+            _,
+            analysis_payloads,
+        ) = _complete_analysis_evidence(
             root, analysis_root
         )
         created = _utc_now()
@@ -6328,14 +7374,7 @@ def finalize_campaign(campaign_root: Path, analysis_root: Path) -> Path:
         _fsync_directory(target.parent)
         quarantine = Path(tempfile.mkdtemp(prefix=".s1-report-quarantine-", dir=root.parent))
         try:
-            payloads: dict[str, bytes] = {}
-            analysis_path = Path(analysis_root).resolve(strict=True)
-            for reference in manifest["output_inventory"]:
-                source = validate_file_ref(root, reference)
-                relative = source.relative_to(analysis_path).as_posix()
-                if relative == "artifact-inventory.csv":
-                    continue
-                payloads[relative] = source.read_bytes()
+            payloads = dict(analysis_payloads)
             decision = build_next_stage_decision(qualification, report_id, created)
             payloads["next-stage-decision.json"] = canonical_json_bytes(decision)
             for relative, data in sorted(payloads.items(), key=lambda item: item[0].encode("utf-8")):
@@ -6504,7 +7543,14 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         } or relative_inventory - actual:
             raise ValueError("report manifest has missing, unlisted, or extra files")
 
-        analysis_manifest, _, qualification, _, _ = _complete_analysis_evidence(
+        (
+            analysis_manifest,
+            _,
+            qualification,
+            _,
+            _,
+            analysis_payloads,
+        ) = _complete_analysis_evidence(
             root, analysis_manifest_path.parent
         )
         decision = _strict_json_object(decision_path, "next-stage decision")
@@ -6515,6 +7561,16 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         )
         if decision != expected_decision:
             raise ValueError("decision does not match independent recomputation")
+        semantic_payloads = {
+            **analysis_payloads,
+            "next-stage-decision.json": canonical_json_bytes(expected_decision),
+        }
+        for relative, expected_bytes in semantic_payloads.items():
+            path = fixed / relative
+            if not path.is_file() or path.read_bytes() != expected_bytes:
+                raise ValueError(
+                    f"report payload does not match independent recomputation: {relative}"
+                )
 
         artifact_rows = _csv_dict_rows(
             fixed / "artifact-inventory.csv", REPORT_CSV_COLUMNS["artifact-inventory.csv"]
@@ -6522,6 +7578,8 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         artifact_paths: set[str] = set()
         for row in artifact_rows:
             relative = row["relative_path"]
+            if relative in artifact_paths:
+                raise ValueError("artifact inventory contains a duplicate payload row")
             path = fixed / relative
             if (
                 not relative
@@ -6690,3 +7748,9 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+    decide_stage,
+    decode_complex,
+    evaluate_h_anchor,
+    evaluate_h_new_stable,
+    evaluate_h_shape_resolved,
+    evaluate_h_window_topology,
