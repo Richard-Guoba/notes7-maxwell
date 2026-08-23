@@ -78,6 +78,29 @@ PLANNED_CASE_FINGERPRINTS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+ADAPTIVE_CASE_FINGERPRINTS: Mapping[str, str] = MappingProxyType(
+    {
+        "s1-rectangle-anchor--m1-ultrafine": "de7044e2742075f437d3b0d038067342a96c3a0f38552c02cb2a3c0ff0367e74",
+        "s1-rectangle-anchor--d8-fine": "d2475deef38fc255bebad13dc501e3d5fc84a01202d106c3554ba3f136224f60",
+        "s1-circle-equal-area--m1-ultrafine": "500c9973082f09418ab555c118b4f11dd5411be9056660da80bfeb8e2c822ad9",
+        "s1-circle-equal-area--d8-fine": "37bb59a09674ec2423480dd83cf3ae1ad7f6066235e9e82b98f975459f7e1ca8",
+        "s1-ellipse-equal-area-ar2p2--m1-ultrafine": (
+            "205cfab30f0833a7111010ab6f89d09e8c5b3555cf0031818339684f10b26090"
+        ),
+        "s1-ellipse-equal-area-ar2p2--d8-fine": "0a201bc3071b67e484b67c9bf1a5c5406a914ad29b34e61ae914aec7ccda0c80",
+        "s1-trapezoid-equal-area--m1-ultrafine": "a27cf7809701d2152a637a1ff12f663d1b5de30093bfb255743356471ec505c9",
+        "s1-trapezoid-equal-area--d8-fine": "0ec341887bcc67bdfdba67256bd81502a8c2e1cccd19071b0194dfc3c6c00c9b",
+        "s1-slot-g0p10--m1-ultrafine": "bbd1b1f11c692b5d50491e814f5f5ddf04209c00c86afacf110ff2402c81681c",
+        "s1-slot-g0p10--d8-fine": "e5a7138736881ebb8f66aaf3061c139981eb6fbc76fb6426210eca8ab7cb93f9",
+        "s1-ridge-equal-area--m1-ultrafine": "12ded104cb14d3285978f7c79f3e97061df2ff95d9055078f3d3a7a53fab3ffe",
+        "s1-ridge-equal-area--d8-fine": "2c3dd2fd585fcb76f8cde016c2d4436c5d2e8b5b55bf0117c1a50583df7ca706",
+        "s1-hybrid-disconnected-g0p10--m1-ultrafine": (
+            "9d08c1a111c2d2621be960b03e488efb79c3987bb2caf9afdede7279eb8cdcb9"
+        ),
+        "s1-hybrid-disconnected-g0p10--d8-fine": "7db904b225675e3c52431b3aea51654fe0b25cd446b7b28b95e65f5567d85f53",
+    }
+)
+
 SOLVER_SOURCE_FILES = (
     "bin/notes7-modes",
     "notes/07_photon_modes_waveguides_and_loss/experiments/__init__.py",
@@ -200,9 +223,14 @@ def planned_input_contract(
     )
     record = materialize_case(load_case(case_path).materialized_record(), expected.level)
     fingerprint = case_fingerprint(validate_case(record))
-    if expected.planned_id in PLANNED_CASE_FINGERPRINTS:
-        if fingerprint != PLANNED_CASE_FINGERPRINTS[expected.planned_id]:
-            raise ValueError("contract-owned planned input fingerprint has drifted")
+    frozen_fingerprint = PLANNED_CASE_FINGERPRINTS.get(
+        expected.planned_id,
+        ADAPTIVE_CASE_FINGERPRINTS.get(expected.planned_id),
+    )
+    if frozen_fingerprint is None:
+        raise ValueError("valid invocation has no contract-owned frozen fingerprint")
+    if fingerprint != frozen_fingerprint:
+        raise ValueError("contract-owned planned input fingerprint has drifted")
     return record, fingerprint
 
 
