@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 from types import MappingProxyType
 from typing import Callable
 import warnings
@@ -2128,7 +2129,15 @@ def test_classifier_closed_statuses_and_frozen_priority() -> None:
 
 
 def _file_ref(name: str) -> dict[str, object]:
-    return {"relative_path": f"ledger/{name}.json", "bytes": 1, "sha256": "a" * 64}
+    ordinal_match = re.match(r"(\d+)", name)
+    assert ordinal_match is not None
+    ordinal = int(ordinal_match.group(1))
+    event_hash = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    return {
+        "relative_path": f"ledger/events/s1e-{ordinal}-finish-{event_hash}.json",
+        "bytes": 1,
+        "sha256": "a" * 64,
+    }
 
 
 COMMON_REASON_MAP = {
@@ -2192,7 +2201,12 @@ def test_common_failure_excludes_numerical_process_and_physics_reasons(reason: s
 
 
 def test_common_failure_deduplicates_case_attempts_and_reducer_uses_frozen_tie_break() -> None:
-    from scripts.progressive_s1_analysis import common_failure_evidence, reduce_common_blocker
+    from scripts.progressive_s1_analysis import (
+        CommonFailureEvidence,
+        canonical_json_bytes,
+        common_failure_evidence,
+        reduce_common_blocker,
+    )
 
     reason_a, key_a = next(iter(COMMON_REASON_MAP.items()))
     reason_b, key_b = tuple(COMMON_REASON_MAP.items())[1]
@@ -2227,6 +2241,23 @@ def test_common_failure_deduplicates_case_attempts_and_reducer_uses_frozen_tie_b
     assert reduce_common_blocker((*first, *simultaneous)) == (
         f"common-evidence-definition-failure:{min(key_a, key_b)}"
     )
+    serialized = canonical_json_bytes([asdict(item) for item in (*first, *second)])
+    reloaded = tuple(
+        CommonFailureEvidence(
+            case_id=item["case_id"],
+            common_failure_key=item["common_failure_key"],
+            triggering_reason_codes=tuple(item["triggering_reason_codes"]),
+            source_refs=tuple(item["source_refs"]),
+        )
+        for item in json.loads(serialized)
+    )
+    assert set(asdict(reloaded[0])) == {
+        "case_id",
+        "common_failure_key",
+        "triggering_reason_codes",
+        "source_refs",
+    }
+    assert reduce_common_blocker(reloaded) == f"common-evidence-definition-failure:{key_b}"
     assert reduce_common_blocker(first) is None
 
 
@@ -2237,13 +2268,39 @@ def _selection_case(
     domain_score: float,
     rescuable: bool = True,
 ) -> dict[str, object]:
+    from scripts.progressive_s1_analysis import GateRecord
+
+    def score_gate(kind: str, score: float) -> object:
+        left_level, right_level = (
+            ("m1-medium", "m1-fine")
+            if kind == "mesh"
+            else ("m1-fine", "d6-fine")
+        )
+        observed = min(1e8, score * 1e-4)
+        return GateRecord(
+            case_id,
+            "track-000",
+            kind,
+            left_level,
+            right_level,
+            "delta-neff",
+            observed,
+            "<=",
+            1e-4,
+            observed <= 1e-4,
+            "neff-drift",
+        )
+
     return {
         "case_id": case_id,
         "artifact_valid": True,
         "mesh_comparison_available": True,
         "domain_comparison_available": True,
+        "quality_rescuable": True,
         "rescuable": rescuable,
-        "direction_scores": {"mesh": mesh_score, "domain": domain_score},
+        "order_failed": False,
+        "gates": (score_gate("mesh", mesh_score), score_gate("domain", domain_score)),
+        "direction_scores": {"mesh": 0.0, "domain": 1e12},
     }
 
 
@@ -2282,7 +2339,19 @@ def test_compare_tracks_cutoff_score_is_finite_at_and_near_cutoff() -> None:
     near_cutoff = next(item for item in near_gates if item.metric == "cutoff-use")
     assert near_cutoff.observed == 1e12
     selected = select_adaptive_specs(
-        ({"case_id": exact_tracks["case_id"], "artifact_valid": True, "rescuable": True, "gates": exact_gates},)
+        (
+            {
+                **_selection_case(
+                    exact_tracks["case_id"], mesh_score=0.0, domain_score=0.25
+                ),
+                "gates": (
+                    *exact_gates,
+                    *_selection_case(
+                        exact_tracks["case_id"], mesh_score=0.0, domain_score=0.25
+                    )["gates"][1:],
+                ),
+            },
+        )
     )
     assert selected["selected"][0]["kind"] == "mesh"
 
@@ -2337,6 +2406,24 @@ def test_unrescuable_order_artifact_and_quality_cases_are_excluded() -> None:
     assert select_adaptive_specs(records)["selected"] == ()
 
 
+def test_adaptive_selection_fails_closed_on_sparse_or_caller_scored_records() -> None:
+    from scripts.progressive_s1_analysis import select_adaptive_specs
+
+    arbitrary = {
+        "case_id": "s1-circle-equal-area",
+        "direction_scores": {"mesh": 1e12, "domain": 0.0},
+    }
+    missing_quality = {
+        **_selection_case("s1-ellipse-equal-area-ar2p2", mesh_score=20.0, domain_score=1.0),
+    }
+    missing_quality.pop("quality_rescuable")
+    missing_comparison = {
+        **_selection_case("s1-hybrid-disconnected-g0p10", mesh_score=30.0, domain_score=1.0),
+    }
+    missing_comparison.pop("domain_comparison_available")
+    assert select_adaptive_specs((arbitrary, missing_quality, missing_comparison))["selected"] == ()
+
+
 def test_hypothesis_truth_tables_and_common_d6_evidence() -> None:
     from scripts.progressive_s1_analysis import (
         evaluate_h_anchor,
@@ -2355,17 +2442,34 @@ def test_hypothesis_truth_tables_and_common_d6_evidence() -> None:
     assert evaluate_h_new_stable(refuting)["outcome"] == "refuted"
     assert evaluate_h_new_stable(refuting[:-1])["outcome"] == "inconclusive"
 
+    def shape_drift(
+        track_id: str,
+        kind: str,
+        left_level: str,
+        right_level: str,
+        delta: float,
+    ) -> dict[str, object]:
+        return {
+            "track_id": track_id,
+            "comparison_kind": kind,
+            "left_level": left_level,
+            "right_level": right_level,
+            "delta_n_eff": delta,
+        }
+
     shape_cases = (
         {
             "case_id": "a",
             "conclusion": "accepted",
             "equal_area_eligible": True,
             "principal_track_stable": True,
+            "principal_track_id": "track-a",
+            "adaptive_kind": "mesh",
             "d6_principal_real": 1.50,
             "comparison_drifts": [
-                {"pair": "m1-medium:m1-fine", "delta_n_eff": 9e-3, "superseded": True},
-                {"pair": "m1-fine:m1-ultrafine", "delta_n_eff": 1e-3},
-                {"pair": "m1-fine:d6-fine", "delta_n_eff": 2e-3},
+                shape_drift("track-a", "mesh", "m1-medium", "m1-fine", 9e-3),
+                shape_drift("track-a", "mesh", "m1-fine", "m1-ultrafine", 1e-3),
+                shape_drift("track-a", "domain", "m1-fine", "d6-fine", 2e-3),
             ],
         },
         {
@@ -2373,8 +2477,13 @@ def test_hypothesis_truth_tables_and_common_d6_evidence() -> None:
             "conclusion": "accepted",
             "equal_area_eligible": True,
             "principal_track_stable": True,
+            "principal_track_id": "track-b",
+            "adaptive_kind": None,
             "d6_principal_real": 1.52,
-            "comparison_drifts": [3e-3],
+            "comparison_drifts": [
+                shape_drift("track-b", "mesh", "m1-medium", "m1-fine", 3e-3),
+                shape_drift("track-b", "domain", "m1-fine", "d6-fine", 1e-3),
+            ],
         },
     )
     shape = evaluate_h_shape_resolved(shape_cases)
@@ -2386,6 +2495,24 @@ def test_hypothesis_truth_tables_and_common_d6_evidence() -> None:
     )
     assert evaluate_h_shape_resolved(equal_boundary)["outcome"] == "refuted"
     assert evaluate_h_shape_resolved(shape_cases[:1])["outcome"] == "inconclusive"
+    rescue_only = (
+        {
+            **shape_cases[0],
+            "comparison_drifts": (
+                shape_drift("track-a", "mesh", "m1-fine", "m1-ultrafine", 1e-3),
+                shape_drift("track-a", "domain", "m1-fine", "d6-fine", 2e-3),
+            ),
+        },
+        shape_cases[1],
+    )
+    incomplete = evaluate_h_shape_resolved(rescue_only)
+    assert incomplete["outcome"] == "inconclusive"
+    assert incomplete["incomplete_case_ids"] == ("a",)
+    unlabelled = (
+        shape_cases[0],
+        {**shape_cases[1], "comparison_drifts": (3e-3, 1e-3)},
+    )
+    assert evaluate_h_shape_resolved(unlabelled)["outcome"] == "inconclusive"
 
     topology = (
         {"case_id": "connected", "conclusion": "accepted", "geometry_connectivity": "connected", "d6_bound_tracks_stable": True, "d6_returned_bound_track_count": 2},
@@ -2431,16 +2558,39 @@ def test_stage_decision_priority_and_all_stop_states() -> None:
         "conclusion": "accepted",
         "stage_state": "complete-enabled",
         "anchor_accepted": True,
-        "usable_new_shape": True,
         "final_audit_complete": True,
         "evidence_complete": True,
         "claims_used": 30,
     }
-    assert decide_stage(({**base, "anchor_accepted": False, "anchor_mismatch": True},), True)["decision"] == "stop-complete"
-    assert decide_stage(({**base, "usable_new_shape": False},), True)["decision"] == "stop-complete"
-    assert decide_stage(({**base, "stage_state": "adaptive-enabled", "termination_requested": True, "selected_adaptive_terminal": False},), True)["decision"] == "stop-complete"
-    assert decide_stage(({**base, "claims_used": 34, "evidence_complete": False},), True)["decision"] == "stop-complete"
-    advance = decide_stage((base,), True)
+    usable_new = {
+        "case_id": "s1-circle-equal-area",
+        "conclusion": "accepted",
+        "reliable_returned_bound_track": True,
+    }
+    assert decide_stage(
+        ({**base, "anchor_accepted": False, "anchor_mismatch": True}, usable_new), True
+    )["decision"] == "stop-complete"
+    assert decide_stage((base,), True)["decision"] == "stop-complete"
+    assert decide_stage(
+        (
+            {
+                **base,
+                "stage_state": "adaptive-enabled",
+                "termination_requested": True,
+                "selected_adaptive_terminal": False,
+            },
+            usable_new,
+        ),
+        True,
+    )["decision"] == "stop-complete"
+    assert decide_stage(
+        ({**base, "claims_used": 34, "evidence_complete": False}, usable_new), True
+    )["decision"] == "stop-complete"
+    for missing in ("anchor_accepted", "evidence_complete", "stage_state"):
+        sparse = dict(base)
+        sparse.pop(missing)
+        assert decide_stage((sparse, usable_new), True)["decision"] == "stop-complete"
+    advance = decide_stage((base, usable_new), True)
     assert advance == {
         "decision": "advance",
         "blocker_reason": None,
@@ -2506,6 +2656,9 @@ def test_anchor_comparison_boundary_and_case_status_are_exact() -> None:
     )
     assert violation["outcome"] == "refuted"
     assert violation["old_1c_comparison"]["passed"] is False
+    missing = evaluate_h_anchor({"numerical_identity_valid": True})
+    assert missing["outcome"] == "inconclusive"
+    assert missing["old_1c_comparison"]["passed"] is None
 
     gate = GateRecord(
         "s1-rectangle-anchor",
@@ -2654,3 +2807,61 @@ def test_compare_tracks_uses_unique_canonical_metrics_for_degenerate_scalar_gate
     assert all(
         item.passed is False for item in violated if item.metric == "effective-area-drift"
     )
+
+
+def test_compare_tracks_emits_bound_gate_per_member_of_mixed_degenerate_cluster() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    tracks = _gate_tracks()
+    endpoints = tracks["tracks"][0]["endpoints"]
+    for endpoint_index, endpoint in enumerate(endpoints):
+        second = deepcopy(endpoint["members"][0])
+        second["raw_mode_index"] = 1
+        second["bound"] = endpoint_index == 0
+        second["n_eff"] = {"real": 1.44005 if endpoint_index == 0 else 1.43995, "imag": 0.0}
+        endpoint["members"] = (*endpoint["members"], second)
+        endpoint["raw_mode_indices"] = (0, 1)
+    comparison = tracks["comparisons"][0]
+    assignment = comparison["assignments"][0]
+    assignment["left_raw_mode_indices"] = (0, 1)
+    assignment["right_raw_mode_indices"] = (0, 1)
+    assignment["bottleneck"] = {
+        "pairs": ((0, 0), (1, 1)),
+        "maximum_delta_n_eff": 1e-4,
+    }
+    comparison["cluster_edges"] = (
+        {
+            "left_raw_mode_indices": (0, 1),
+            "right_raw_mode_indices": (0, 1),
+            "q": 1.0,
+            "grids": {"161": {}, "81": {}},
+        },
+    )
+    canonical_metrics = tuple(
+        {
+            "canonical_index": index,
+            "effective_area_um2": 1.0,
+            "confinement": 0.8,
+            "te_fraction": 0.7,
+        }
+        for index in range(2)
+    )
+    comparison["canonical_clusters"] = (
+        {
+            "left_raw_mode_indices": (0, 1),
+            "right_raw_mode_indices": (0, 1),
+            "stable_subspace": True,
+            "canonical_individuals_stable": True,
+            "canonical_metrics": {
+                "left": {"161": canonical_metrics, "81": canonical_metrics},
+                "right": {"161": canonical_metrics, "81": canonical_metrics},
+            },
+        },
+    )
+    gates = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    bound_gates = [item for item in gates if item.metric == "bound-classification"]
+    assert len(bound_gates) == 2
+    assert sum(item.passed is False for item in bound_gates) == 1
+    assert classify_case(
+        tracks["case_id"], gates, {"m1-medium": "accepted", "m1-fine": "accepted"}
+    )[:2] == ("grid-sensitive", "bound-classification-crossing")

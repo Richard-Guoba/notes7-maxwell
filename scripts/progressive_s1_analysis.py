@@ -16,7 +16,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 from types import MappingProxyType
-from typing import Iterable, Mapping, Sequence
+from typing import Mapping, Sequence
 import zipfile
 
 import numpy as np
@@ -39,6 +39,9 @@ SOURCE_ROLES = frozenset({"implementation-worktree", "project-root", "results-ro
 FIXED_RESULTS_ROOT = Path("/home/guoba/projects/summer-research/maxwell-results")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
+_FINISH_EVENT_REF_RE = re.compile(
+    r"ledger/events/s1e-(?P<ordinal>[0-9]+)-finish-[0-9a-f]{64}\.json\Z"
+)
 
 _BUNDLE_FILES = frozenset(
     {
@@ -2966,23 +2969,57 @@ def compare_tracks(
                     observed,
                 )
             )
-        left_bound = any(bool(member["bound"]) for member, _ in paired_members)
-        right_bound = any(bool(member["bound"]) for _, member in paired_members)
-        records.append(
-            _gate(
-                case_id,
-                track_id,
-                comparison_kind,
-                left_level,
-                right_level,
-                "bound-classification",
-                0.0 if left_bound == right_bound else 1.0,
-                "==",
-                0.0,
-                left_bound == right_bound,
-                "bound-classification-crossing",
+        for left_member, right_member in paired_members:
+            left_bound = bool(left_member["bound"])
+            right_bound = bool(right_member["bound"])
+            member_track_id = (
+                f"{track_id}/member-{int(left_member['raw_mode_index'])}"
+                f"-{int(right_member['raw_mode_index'])}"
             )
-        )
+            records.append(
+                _gate(
+                    case_id,
+                    member_track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    "bound-classification",
+                    0.0 if left_bound == right_bound else 1.0,
+                    "==",
+                    0.0,
+                    left_bound == right_bound,
+                    "bound-classification-crossing",
+                )
+            )
+            if left_bound != right_bound or not left_bound:
+                delta_neff = abs(
+                    decode_complex(right_member["n_eff"])
+                    - decode_complex(left_member["n_eff"])
+                )
+                cutoff_distance = min(
+                    abs(decode_complex(member["n_eff"]).real - 1.44)
+                    for member in (left_member, right_member)
+                )
+                cutoff_use = (
+                    _SCORE_CAP
+                    if cutoff_distance <= 1e-12
+                    else min(_SCORE_CAP, max(1e-4, delta_neff) / cutoff_distance)
+                )
+                records.append(
+                    _gate(
+                        case_id,
+                        member_track_id,
+                        comparison_kind,
+                        left_level,
+                        right_level,
+                        "cutoff-use",
+                        cutoff_use,
+                        "<",
+                        1.0,
+                        cutoff_use < 1.0,
+                        "cutoff-sensitive",
+                    )
+                )
         edge = _edge_for_assignment(comparison, assignment)
         for grid_points in (161, 81):
             overlap: float | None = None
@@ -3070,36 +3107,6 @@ def compare_tracks(
                         canonical,
                     )
                 )
-        if left_bound != right_bound or not left_bound:
-            delta_neff = max(
-                abs(decode_complex(right_member["n_eff"]) - decode_complex(left_member["n_eff"]))
-                for left_member, right_member in paired_members
-            )
-            cutoff_distance = min(
-                abs(decode_complex(member["n_eff"]).real - 1.44)
-                for pair in paired_members
-                for member in pair
-            )
-            cutoff_use = (
-                _SCORE_CAP
-                if cutoff_distance <= 1e-12
-                else min(_SCORE_CAP, max(1e-4, delta_neff) / cutoff_distance)
-            )
-            records.append(
-                _gate(
-                    case_id,
-                    track_id,
-                    comparison_kind,
-                    left_level,
-                    right_level,
-                    "cutoff-use",
-                    cutoff_use,
-                    "<",
-                    1.0,
-                    cutoff_use < 1.0,
-                    "cutoff-sensitive",
-                )
-            )
     if applicable and not bound_pairs:
         relevant = [record for record in records if record.metric == "cutoff-use"]
         far_from_cutoff = bool(relevant) and all(record.passed for record in relevant)
@@ -3288,34 +3295,23 @@ def classify_case(
     return "accepted", "all-applicable-gates-passed", "numerically-qualified"
 
 
-class _OrdinalSourceRefs(list[Mapping[str, object]]):
-    """JSON-list-compatible FileRefs carrying non-serialized reducer ordering."""
-
-    def __init__(self, values: Iterable[Mapping[str, object]], first_finish_ordinal: int):
-        super().__init__(values)
-        self.first_finish_ordinal = first_finish_ordinal
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, Sequence):
-            return tuple(self) == tuple(other)
-        return False
-
-    def _immutable(self, *args: object, **kwargs: object) -> None:
-        del args, kwargs
-        raise TypeError("CommonFailureEvidence source_refs are immutable")
-
-    __delitem__ = _immutable
-    __iadd__ = _immutable
-    __imul__ = _immutable
-    __setitem__ = _immutable
-    append = _immutable
-    clear = _immutable
-    extend = _immutable
-    insert = _immutable
-    pop = _immutable
-    remove = _immutable
-    reverse = _immutable
-    sort = _immutable
+def _finish_event_ordinal(reference: Mapping[str, object]) -> int:
+    if not isinstance(reference, Mapping) or set(reference) != FILE_REF_KEYS:
+        raise ValueError("common failure source_refs must be exact FileRefs")
+    relative_path = reference["relative_path"]
+    if not isinstance(relative_path, str):
+        raise ValueError("common failure source_refs must identify finish events")
+    _checked_relative_path(relative_path)
+    match = _FINISH_EVENT_REF_RE.fullmatch(relative_path)
+    if match is None:
+        raise ValueError("common failure source_refs must identify finish events")
+    size = reference["bytes"]
+    digest = reference["sha256"]
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise ValueError("common failure source_refs require valid FileRef sizes")
+    if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
+        raise ValueError("common failure source_refs require valid FileRef hashes")
+    return int(match.group("ordinal"))
 
 
 def common_failure_evidence(
@@ -3341,29 +3337,23 @@ def common_failure_evidence(
         )
         if not mapped_reasons:
             continue
-        ordinal = record.get("finish_ordinal")
-        if isinstance(ordinal, bool) or not isinstance(ordinal, int) or ordinal < 0:
-            raise ValueError("mapped reason evidence requires a non-negative finish_ordinal")
         refs = record.get("source_refs")
         if not isinstance(refs, Sequence) or isinstance(refs, (str, bytes)) or not refs:
             raise ValueError("mapped reason evidence requires at least one finish-event FileRef")
+        validated_refs = tuple((reference, _finish_event_ordinal(reference)) for reference in refs)
         for reason, key in mapped_reasons:
             group = grouped.setdefault(
                 key,
-                {"reasons": set(), "refs": {}, "ordinal": ordinal},
+                {"reasons": set(), "refs": {}},
             )
             group["reasons"].add(reason)
-            group["ordinal"] = min(group["ordinal"], ordinal)
-            for reference in refs:
-                if not isinstance(reference, Mapping) or set(reference) != FILE_REF_KEYS:
-                    raise ValueError("common failure source_refs must be exact FileRefs")
+            for reference, ordinal in validated_refs:
                 frozen = dict(reference)
-                group["refs"][canonical_json_bytes(frozen)] = frozen
+                group["refs"][canonical_json_bytes(frozen)] = (frozen, ordinal)
     evidence: list[CommonFailureEvidence] = []
     for key, group in grouped.items():
-        references = _OrdinalSourceRefs(
-            (group["refs"][identity] for identity in sorted(group["refs"])),
-            int(group["ordinal"]),
+        references = tuple(
+            group["refs"][identity][0] for identity in sorted(group["refs"])
         )
         evidence.append(
             CommonFailureEvidence(
@@ -3377,7 +3367,7 @@ def common_failure_evidence(
         sorted(
             evidence,
             key=lambda item: (
-                getattr(item.source_refs, "first_finish_ordinal", _SCORE_CAP),
+                min(_finish_event_ordinal(reference) for reference in item.source_refs),
                 item.common_failure_key,
             ),
         )
@@ -3387,10 +3377,14 @@ def common_failure_evidence(
 def reduce_common_blocker(records: Sequence[CommonFailureEvidence]) -> str | None:
     """Return the frozen blocker reason when two independent cases share a key."""
     by_key: dict[str, dict[str, float]] = {}
-    for position, record in enumerate(records):
+    for record in records:
         if not isinstance(record, CommonFailureEvidence):
             raise TypeError("common blocker records must be CommonFailureEvidence")
-        ordinal = float(getattr(record.source_refs, "first_finish_ordinal", _SCORE_CAP + position))
+        if not record.source_refs:
+            raise ValueError("common blocker evidence requires a finish-event FileRef")
+        ordinal = float(
+            min(_finish_event_ordinal(reference) for reference in record.source_refs)
+        )
         cases = by_key.setdefault(record.common_failure_key, {})
         cases[record.case_id] = min(cases.get(record.case_id, math.inf), ordinal)
     candidates: list[tuple[float, str]] = []
@@ -3417,30 +3411,23 @@ def _score_from_gates(gates: Sequence[GateRecord], kind: str) -> float | None:
     for gate in relevant:
         if gate.observed is None:
             continue
+        if not math.isfinite(gate.observed):
+            return None
         if gate.metric == "cutoff-use":
-            component = gate.observed
+            component = max(0.0, gate.observed)
         elif gate.metric in {"overlap-161", "overlap-81"}:
             component = max(0.0, (1.0 - gate.observed) / 0.02)
         elif gate.operator == "<=" and gate.threshold > 0.0:
-            component = abs(gate.observed) / gate.threshold
+            component = max(0.0, gate.observed / gate.threshold)
         else:
             continue
         components.append(min(_SCORE_CAP, component))
-    return min(_SCORE_CAP, max(components, default=0.0))
+    if not components:
+        return None
+    return min(_SCORE_CAP, max(components))
 
 
 def _candidate_scores(record: Mapping[str, object]) -> tuple[float | None, float | None]:
-    explicit = record.get("direction_scores")
-    if isinstance(explicit, Mapping):
-        result: list[float | None] = []
-        for kind in ("mesh", "domain"):
-            value = explicit.get(kind)
-            if value is None:
-                result.append(None)
-            else:
-                number = _finite_number(value, f"{kind}_score")
-                result.append(min(_SCORE_CAP, max(0.0, number)))
-        return result[0], result[1]
     gates = record.get("gates", ())
     if not isinstance(gates, Sequence) or any(not isinstance(gate, GateRecord) for gate in gates):
         return None, None
@@ -3448,11 +3435,17 @@ def _candidate_scores(record: Mapping[str, object]) -> tuple[float | None, float
 
 
 def _unrescuable(record: Mapping[str, object]) -> bool:
-    if record.get("artifact_valid") is False or record.get("rescuable") is False:
+    if record.get("artifact_valid") is not True:
+        return True
+    if record.get("mesh_comparison_available") is not True:
+        return True
+    if record.get("domain_comparison_available") is not True:
+        return True
+    if record.get("quality_rescuable") is not True or record.get("rescuable") is not True:
         return True
     if record.get("comparisons_available") is False:
         return True
-    if record.get("order_failed") or record.get("per_bundle_quality_terminal"):
+    if record.get("order_failed") is not False or record.get("per_bundle_quality_terminal"):
         return True
     if record.get("conclusion") in {
         "failed",
@@ -3481,15 +3474,9 @@ def select_adaptive_specs(case_records: Sequence[Mapping[str, object]]) -> objec
         if not isinstance(case_id, str) or not case_id or _unrescuable(record):
             continue
         mesh_score, domain_score = _candidate_scores(record)
-        if record.get("mesh_comparison_available") is False:
-            mesh_score = None
-        if record.get("domain_comparison_available") is False:
-            domain_score = None
-        if mesh_score is None and domain_score is None:
+        if mesh_score is None or domain_score is None:
             continue
-        if domain_score is None or (
-            mesh_score is not None and (mesh_score > domain_score or abs(mesh_score - domain_score) <= 1e-12)
-        ):
+        if mesh_score > domain_score or abs(mesh_score - domain_score) <= 1e-12:
             kind = "mesh"
             score = float(mesh_score)
         else:
@@ -3526,17 +3513,25 @@ def select_adaptive_specs(case_records: Sequence[Mapping[str, object]]) -> objec
 
 
 def evaluate_h_anchor(anchor_record: Mapping[str, object]) -> dict[str, object]:
-    valid = bool(anchor_record.get("numerical_identity_valid"))
+    valid = anchor_record.get("numerical_identity_valid") is True
     observed: float | None = None
     if anchor_record.get("fine_principal_real") is not None:
         fine_principal = _finite_number(
             anchor_record["fine_principal_real"], "fine_principal_real"
         )
         observed = abs(fine_principal - 1.5129597347474169)
-        anchor_passed = observed <= 0.003
+        anchor_passed: bool | None = observed <= 0.003
+    elif isinstance(anchor_record.get("old_1c_gate_passed"), bool):
+        anchor_passed = anchor_record["old_1c_gate_passed"]
     else:
-        anchor_passed = bool(anchor_record.get("old_1c_gate_passed"))
-    outcome = "supported" if valid and anchor_passed else "refuted" if valid else "inconclusive"
+        anchor_passed = None
+    outcome = (
+        "supported"
+        if valid and anchor_passed is True
+        else "refuted"
+        if valid and anchor_passed is False
+        else "inconclusive"
+    )
     return {
         "hypothesis": "H-anchor",
         "outcome": outcome,
@@ -3546,7 +3541,7 @@ def evaluate_h_anchor(anchor_record: Mapping[str, object]) -> dict[str, object]:
             "absolute_difference": observed,
             "operator": "<=",
             "threshold": 0.003,
-            "passed": anchor_passed if valid else False,
+            "passed": anchor_passed,
             "reason_code": "cross-producer-anchor-disagreement",
         },
     }
@@ -3568,13 +3563,63 @@ def evaluate_h_new_stable(case_records: Sequence[Mapping[str, object]]) -> dict[
     return {"hypothesis": "H-new-stable", "outcome": outcome}
 
 
-def _drift_values(record: Mapping[str, object]) -> tuple[float, ...]:
-    values: list[float] = []
-    for item in record.get("comparison_drifts", ()):
-        value = item.get("delta_n_eff") if isinstance(item, Mapping) else item
-        number = _finite_number(value, "comparison delta_n_eff")
-        values.append(abs(number))
-    return tuple(values)
+_ORDER_CASE_IDS = frozenset({"s1-slot-g0p10", "s1-ridge-equal-area"})
+
+
+def _expected_shape_drift_pairs(
+    record: Mapping[str, object],
+) -> frozenset[tuple[str, str, str]] | None:
+    if "adaptive_kind" not in record or record["adaptive_kind"] not in {
+        None,
+        "mesh",
+        "domain",
+    }:
+        return None
+    pairs = {
+        ("mesh", "m1-medium", "m1-fine"),
+        ("domain", "m1-fine", "d6-fine"),
+    }
+    if record.get("case_id") in _ORDER_CASE_IDS:
+        pairs.add(("order", "m1-fine", "o2-fine"))
+    if record["adaptive_kind"] == "mesh":
+        pairs.add(("mesh", "m1-fine", "m1-ultrafine"))
+    elif record["adaptive_kind"] == "domain":
+        pairs.add(("domain", "d6-fine", "d8-fine"))
+    return frozenset(pairs)
+
+
+def _complete_shape_drift_values(record: Mapping[str, object]) -> tuple[float, ...] | None:
+    principal_track_id = record.get("principal_track_id")
+    expected = _expected_shape_drift_pairs(record)
+    raw_drifts = record.get("comparison_drifts")
+    if (
+        not isinstance(principal_track_id, str)
+        or not principal_track_id
+        or expected is None
+        or not isinstance(raw_drifts, Sequence)
+        or isinstance(raw_drifts, (str, bytes))
+    ):
+        return None
+    observed: dict[tuple[str, str, str], float] = {}
+    for item in raw_drifts:
+        if not isinstance(item, Mapping) or item.get("track_id") != principal_track_id:
+            return None
+        label = (
+            item.get("comparison_kind"),
+            item.get("left_level"),
+            item.get("right_level"),
+        )
+        if label not in expected or label in observed:
+            return None
+        try:
+            observed[label] = abs(
+                _finite_number(item.get("delta_n_eff"), "comparison delta_n_eff")
+            )
+        except ValueError:
+            return None
+    if frozenset(observed) != expected:
+        return None
+    return tuple(observed[label] for label in sorted(observed))
 
 
 def evaluate_h_shape_resolved(case_records: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -3587,28 +3632,40 @@ def evaluate_h_shape_resolved(case_records: Sequence[Mapping[str, object]]) -> d
         and record.get("d6_principal_real") is not None
     ]
     eligible.sort(key=lambda record: record["case_id"])
+    drift_values = {
+        str(record["case_id"]): _complete_shape_drift_values(record) for record in eligible
+    }
+    incomplete_case_ids = tuple(
+        case_id for case_id, values in drift_values.items() if values is None
+    )
     envelopes = {
-        str(record["case_id"]): max((1e-4, *_drift_values(record))) for record in eligible
+        case_id: max((1e-4, *values))
+        for case_id, values in drift_values.items()
+        if values is not None
     }
     pairs: list[dict[str, object]] = []
-    for index, left in enumerate(eligible):
-        for right in eligible[index + 1 :]:
-            left_id = str(left["case_id"])
-            right_id = str(right["case_id"])
-            separation = abs(float(left["d6_principal_real"]) - float(right["d6_principal_real"]))
-            threshold = envelopes[left_id] + envelopes[right_id]
-            pairs.append(
-                {
-                    "left_case_id": left_id,
-                    "right_case_id": right_id,
-                    "d6_separation": separation,
-                    "envelope_sum": threshold,
-                    "resolved": separation > threshold,
-                }
-            )
+    if not incomplete_case_ids:
+        for index, left in enumerate(eligible):
+            for right in eligible[index + 1 :]:
+                left_id = str(left["case_id"])
+                right_id = str(right["case_id"])
+                separation = abs(
+                    _finite_number(left["d6_principal_real"], "d6_principal_real")
+                    - _finite_number(right["d6_principal_real"], "d6_principal_real")
+                )
+                threshold = envelopes[left_id] + envelopes[right_id]
+                pairs.append(
+                    {
+                        "left_case_id": left_id,
+                        "right_case_id": right_id,
+                        "d6_separation": separation,
+                        "envelope_sum": threshold,
+                        "resolved": separation > threshold,
+                    }
+                )
     outcome = (
         "inconclusive"
-        if len(eligible) < 2
+        if len(eligible) < 2 or incomplete_case_ids
         else "supported"
         if any(pair["resolved"] for pair in pairs)
         else "refuted"
@@ -3617,6 +3674,7 @@ def evaluate_h_shape_resolved(case_records: Sequence[Mapping[str, object]]) -> d
         "hypothesis": "H-shape-resolved",
         "outcome": outcome,
         "eligible_case_ids": tuple(str(record["case_id"]) for record in eligible),
+        "incomplete_case_ids": incomplete_case_ids,
         "envelopes": envelopes,
         "pairs": tuple(pairs),
     }
@@ -3696,21 +3754,45 @@ def decide_stage(
             "recommendation_only": False,
             "s2_authorized": False,
         }
-    stop = (
-        any(bool(record.get("termination_requested")) for record in records)
-        or any(
-            int(record.get("claims_used", 0)) >= 34 and not bool(record.get("evidence_complete"))
-            for record in records
-        )
-        or any(bool(record.get("anchor_mismatch")) or record.get("anchor_accepted") is False for record in records)
-        or not any(bool(record.get("usable_new_shape")) for record in records)
-        or not records
+    summaries = tuple(record for record in records if "stage_state" in record)
+    summary = summaries[0] if len(summaries) == 1 else None
+    claims_used = summary.get("claims_used") if summary is not None else None
+    claims_valid = (
+        isinstance(claims_used, int)
+        and not isinstance(claims_used, bool)
+        and 0 <= claims_used <= 34
     )
-    complete_enabled = any(record.get("stage_state") == "complete-enabled" for record in records)
-    final_audit_complete = bool(records) and all(
-        bool(record.get("final_audit_complete")) for record in records
+    termination_requested = any(
+        record.get("termination_requested") is True for record in records
     )
-    if stop or not complete_enabled or not final_audit_complete:
+    incomplete_hard_cap = (
+        summary is not None
+        and claims_valid
+        and claims_used >= 34
+        and summary.get("evidence_complete") is not True
+    )
+    anchor_mismatch = any(
+        record.get("anchor_mismatch") is True for record in records
+    )
+    usable_new_shape = any(
+        record.get("case_id") != "s1-rectangle-anchor"
+        and record.get("conclusion") == "accepted"
+        and record.get("reliable_returned_bound_track") is True
+        for record in records
+    )
+    can_advance = (
+        summary is not None
+        and summary.get("stage_state") == "complete-enabled"
+        and summary.get("anchor_accepted") is True
+        and summary.get("evidence_complete") is True
+        and summary.get("final_audit_complete") is True
+        and claims_valid
+        and usable_new_shape
+        and not termination_requested
+        and not incomplete_hard_cap
+        and not anchor_mismatch
+    )
+    if not can_advance:
         return {
             "decision": "stop-complete",
             "blocker_reason": None,
