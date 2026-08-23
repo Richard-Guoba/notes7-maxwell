@@ -379,12 +379,16 @@ def file_ref_from_bytes(relative_path: str, data: bytes) -> dict[str, object]:
     return {"relative_path": relative.as_posix(), "bytes": len(data), "sha256": _sha256(data)}
 
 
-def encode_array_ref(root: Path, value: object) -> dict[str, object]:
-    """Publish a finite numeric array as content-addressed canonical NPY bytes."""
+def _encode_array_ref(
+    root: Path,
+    value: object,
+    *,
+    allow_nonfinite: bool,
+) -> dict[str, object]:
     array = np.asarray(value)
     dtype = "<c16" if np.iscomplexobj(array) else "<f8"
     canonical = np.ascontiguousarray(array, dtype=np.dtype(dtype))
-    if not np.all(np.isfinite(canonical)):
+    if not allow_nonfinite and not np.all(np.isfinite(canonical)):
         raise ValueError("canonical array must contain only finite values")
     stream = BytesIO()
     np.save(stream, canonical, allow_pickle=False)
@@ -411,8 +415,22 @@ def encode_array_ref(root: Path, value: object) -> dict[str, object]:
     return {"file": file_ref(evidence_root, target), "dtype": dtype, "shape": list(canonical.shape)}
 
 
-def decode_array_ref(root: Path, record: object) -> np.ndarray:
-    """Authenticate and decode an ArrayRef without pickle or implicit casting."""
+def encode_array_ref(root: Path, value: object) -> dict[str, object]:
+    """Publish a finite numeric array as content-addressed canonical NPY bytes."""
+    return _encode_array_ref(root, value, allow_nonfinite=False)
+
+
+def encode_raw_diagnostic_array_ref(root: Path, value: object) -> dict[str, object]:
+    """Publish exact raw diagnostic bytes, including non-finite numeric payloads."""
+    return _encode_array_ref(root, value, allow_nonfinite=True)
+
+
+def _decode_array_ref(
+    root: Path,
+    record: object,
+    *,
+    allow_nonfinite: bool,
+) -> np.ndarray:
     if not isinstance(record, Mapping) or set(record) != ARRAY_REF_KEYS:
         raise ValueError("ArrayRef has an unknown or missing key")
     dtype = record["dtype"]
@@ -430,9 +448,19 @@ def decode_array_ref(root: Path, record: object) -> np.ndarray:
         raise ValueError("ArrayRef file is not a valid non-pickle NPY array") from error
     if array.dtype.str != dtype or list(array.shape) != shape or not array.flags.c_contiguous:
         raise ValueError("ArrayRef dtype, shape, or contiguity does not match its payload")
-    if not np.all(np.isfinite(array)):
+    if not allow_nonfinite and not np.all(np.isfinite(array)):
         raise ValueError("ArrayRef payload contains a non-finite value")
     return array
+
+
+def decode_array_ref(root: Path, record: object) -> np.ndarray:
+    """Authenticate and decode a finite ArrayRef without pickle or implicit casting."""
+    return _decode_array_ref(root, record, allow_nonfinite=False)
+
+
+def decode_raw_diagnostic_array_ref(root: Path, record: object) -> np.ndarray:
+    """Authenticate an exact raw diagnostic ArrayRef, retaining non-finite bytes."""
+    return _decode_array_ref(root, record, allow_nonfinite=True)
 
 
 # Explicit aliases make the encoding vocabulary discoverable to later stages.
@@ -1058,6 +1086,103 @@ def power_overlap(
     }
 
 
+def audit_anchor_seed_contract(
+    bundle: BundleEvidence,
+    phi: float = 0.731,
+) -> dict[str, object]:
+    """Audit the first coarse anchor's eight producer fields under a fixed phase copy."""
+    _require_bundle(bundle, "bundle")
+    if bundle.case_id != "s1-rectangle-anchor" or bundle.level_id != "m1-coarse":
+        raise ValueError("anchor seed contract requires the m1-coarse rectangle anchor bundle")
+    phase_value = float(phi)
+    if not math.isfinite(phase_value):
+        raise ValueError("anchor seed phase must be finite")
+    phase_factor = np.exp(1j * phase_value)
+    mode_records: list[dict[str, object]] = []
+    aggregate_reasons: list[str] = []
+    for mode_index in sorted(mode.raw_mode_index for mode in bundle.modes):
+        grid_records: dict[str, dict[str, object]] = {}
+        mode_reasons: list[str] = []
+        for grid_points in _COMMON_GRID_POINTS:
+            x_um, y_um, sampled = _sample_fields(bundle, (mode_index,), grid_points)
+            original = _mode_field_view(sampled, mode_index)
+            phased = {
+                component: np.ascontiguousarray(value * phase_factor)
+                for component, value in original.items()
+            }
+            overlap = _power_overlap_from_sampled(original, phased, x_um, y_um)
+            left_self_record = overlap["left_self_product"]
+            right_self_record = overlap["right_self_product"]
+            self_products_finite_positive = False
+            if left_self_record is not None and right_self_record is not None:
+                left_self = decode_complex(left_self_record)
+                right_self = decode_complex(right_self_record)
+                self_products_finite_positive = bool(
+                    math.isfinite(left_self.real)
+                    and math.isfinite(left_self.imag)
+                    and math.isfinite(right_self.real)
+                    and math.isfinite(right_self.imag)
+                    and left_self.real > 0.0
+                    and right_self.real > 0.0
+                )
+            phase_rotation_record = overlap["phase_rotation"]
+            wrapped_phase_error: float | None = None
+            if phase_rotation_record is not None:
+                recovered = np.angle(decode_complex(phase_rotation_record))
+                wrapped_phase_error = abs(
+                    math.remainder(float(recovered) + phase_value, 2.0 * math.pi)
+                )
+            reasons = list(str(reason) for reason in overlap["reason_codes"])
+            raw_overlap = overlap["raw_overlap"]
+            if raw_overlap is None or abs(float(raw_overlap) - 1.0) > 1e-10:
+                reasons.append("anchor-seed-self-overlap")
+            if wrapped_phase_error is None or wrapped_phase_error > 1e-10:
+                reasons.append("anchor-seed-phase-recovery")
+            if not self_products_finite_positive:
+                reasons.append("anchor-seed-self-product")
+            reasons = list(dict.fromkeys(reasons))
+            mode_reasons.extend(reasons)
+            grid_records[str(grid_points)] = {
+                "grid_points": grid_points,
+                "cross_product": overlap["cross_product"],
+                "left_self_product": left_self_record,
+                "right_self_product": right_self_record,
+                "raw_overlap": raw_overlap,
+                "overlap": overlap["overlap"],
+                "phase_rotation": phase_rotation_record,
+                "wrapped_phase_error_rad": wrapped_phase_error,
+                "self_products_finite_positive": self_products_finite_positive,
+                "passed": not reasons,
+                "reason_codes": tuple(reasons),
+            }
+        mode_reasons = list(dict.fromkeys(mode_reasons))
+        aggregate_reasons.extend(mode_reasons)
+        mode_records.append(
+            {
+                "raw_mode_index": mode_index,
+                "grids": grid_records,
+                "passed": not mode_reasons,
+                "reason_codes": tuple(mode_reasons),
+            }
+        )
+    aggregate_reasons = list(dict.fromkeys(aggregate_reasons))
+    passed = not aggregate_reasons and len(mode_records) == _MODE_COUNT
+    return {
+        "schema_version": 1,
+        "kind": "progressive-s1-anchor-seed-contract",
+        "case_id": bundle.case_id,
+        "level_id": bundle.level_id,
+        "manifest_sha256": bundle.manifest_sha256,
+        "phi_rad": phase_value,
+        "common_window_um": [-1.9, 1.9, -1.9, 1.9],
+        "common_grid_points": _COMMON_GRID_POINTS,
+        "modes": tuple(mode_records),
+        "passed": passed,
+        "status": "accepted" if passed else "measurement-invalid",
+        "reason_codes": tuple(aggregate_reasons),
+    }
+
+
 def _mode_clusters(modes: Sequence[ModeEvidence]) -> tuple[tuple[int, ...], ...]:
     """Apply the frozen descending-neff, left-to-right longest-prefix partition."""
     ordered = sorted(modes, key=lambda mode: (-mode.n_eff.real, mode.raw_mode_index))
@@ -1209,6 +1334,23 @@ def _cluster_product_matrices(
                 y_um,
             )
     return left_gram, right_gram, cross
+
+
+def _eligible_raw_overlap_scores(
+    raw_overlap_161: object,
+    raw_overlap_81: object,
+    valid_161: object,
+    valid_81: object,
+) -> np.ndarray:
+    """Return two-grid singleton scores from admissible raw overlaps only."""
+    raw_first = np.asarray(raw_overlap_161, dtype=float)
+    raw_second = np.asarray(raw_overlap_81, dtype=float)
+    valid_first = np.asarray(valid_161, dtype=bool)
+    valid_second = np.asarray(valid_81, dtype=bool)
+    if not (raw_first.shape == raw_second.shape == valid_first.shape == valid_second.shape):
+        raise ValueError("raw overlap and admissibility matrices must have identical shapes")
+    admissible = valid_first & valid_second & np.isfinite(raw_first) & np.isfinite(raw_second)
+    return np.where(admissible, np.minimum(raw_first, raw_second), np.nan)
 
 
 def _maximum_weight_cluster_assignment(
@@ -1403,12 +1545,11 @@ def _finite_or_none(value: object) -> float | None:
     return None
 
 
-def _finite_array_payload(value: object) -> tuple[np.ndarray, bool]:
-    array = np.asarray(value)
-    valid = bool(np.all(np.isfinite(array)))
-    if valid:
-        return array, True
-    return np.where(np.isfinite(array), array, 0), False
+def _finite_complex_or_none(value: object) -> dict[str, float] | None:
+    result = complex(value)
+    if not (math.isfinite(result.real) and math.isfinite(result.imag)):
+        return None
+    return encode_complex(result)
 
 
 def _canonicalize_eigenpairs(
@@ -1593,13 +1734,13 @@ def _combined_fields(
     }
 
 
-def _sampled_canonical_metrics(
+def _realized_core_mask_and_epsilon(
     bundle: BundleEvidence,
-    fields: Mapping[str, np.ndarray],
     x_um: np.ndarray,
     y_um: np.ndarray,
-) -> dict[str, float]:
-    """Recompute the frozen sampled scalar formulas for one canonical field."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Realize the validated case's material regions on one explicit (y,x) grid."""
+    _require_bundle(bundle, "bundle")
     input_record = _deep_thaw(bundle.input_record)
     if not isinstance(input_record, dict):
         raise ValueError("bundle input record cannot be reconstructed for canonical metrics")
@@ -1616,6 +1757,31 @@ def _sampled_canonical_metrics(
     realized = unary_union(tuple(regions.polygons.values()))
     if realized.is_empty or not realized.is_valid:
         raise ValueError("realized canonical core polygon is invalid")
+    return epsilon, core_mask
+
+
+def _validate_sampled_canonical_metric_values(
+    effective_area: float,
+    confinement: float,
+    te_fraction: float,
+) -> None:
+    values = (effective_area, confinement, te_fraction)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("canonical sampled metric is non-finite")
+    if effective_area <= 0.0 or not (0.0 <= confinement <= 1.0) or not (
+        0.0 <= te_fraction <= 1.0
+    ):
+        raise ValueError("canonical sampled metric is outside its physical range")
+
+
+def _sampled_canonical_metrics(
+    bundle: BundleEvidence,
+    fields: Mapping[str, np.ndarray],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> dict[str, float]:
+    """Recompute the frozen sampled scalar formulas for one canonical field."""
+    epsilon, core_mask = _realized_core_mask_and_epsilon(bundle, x_um, y_um)
     transverse_intensity = np.abs(fields["Ex"]) ** 2 + np.abs(fields["Ey"]) ** 2
     total_electric_intensity = transverse_intensity + np.abs(fields["Ez"]) ** 2
     transverse_integral = _integrate_2d(transverse_intensity, x_um, y_um).real
@@ -1632,17 +1798,11 @@ def _sampled_canonical_metrics(
     effective_area = transverse_integral**2 / fourth_integral
     confinement = weighted_core / weighted_total
     te_fraction = ex_integral / transverse_integral
-    values = (effective_area, confinement, te_fraction)
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError("canonical sampled metric is non-finite")
-    if effective_area <= 0.0 or not (-1e-12 <= confinement <= 1.0 + 1e-12) or not (
-        -1e-12 <= te_fraction <= 1.0 + 1e-12
-    ):
-        raise ValueError("canonical sampled metric is outside its physical range")
+    _validate_sampled_canonical_metric_values(effective_area, confinement, te_fraction)
     return {
         "effective_area_um2": float(effective_area),
-        "confinement": float(np.clip(confinement, 0.0, 1.0)),
-        "te_fraction": float(np.clip(te_fraction, 0.0, 1.0)),
+        "confinement": float(confinement),
+        "te_fraction": float(te_fraction),
     }
 
 
@@ -1678,6 +1838,9 @@ def _canonical_overlap_records(
             {
                 "canonical_index": canonical_index,
                 "grid_points": grid_points,
+                "cross_product": overlap["cross_product"],
+                "left_self_product": overlap["left_self_product"],
+                "right_self_product": overlap["right_self_product"],
                 "raw_overlap": overlap["raw_overlap"],
                 "overlap": overlap["overlap"],
                 "phase_rotation": overlap["phase_rotation"],
@@ -1704,14 +1867,18 @@ def _persist_subspace(root: Path, record: Mapping[str, object]) -> dict[str, obj
         "sigma_display",
         "Vh",
     )
-    arrays = {name: _finite_array_payload(record[name]) for name in array_names}
+    arrays = {name: np.asarray(record[name]) for name in array_names}
     return {
-        **{name: encode_array_ref(root, arrays[name][0]) for name in array_names},
-        "arrays_valid": all(item[1] for item in arrays.values()),
+        **{
+            name: encode_raw_diagnostic_array_ref(root, arrays[name])
+            for name in array_names
+        },
+        "arrays_valid": all(np.all(np.isfinite(array)) for array in arrays.values()),
         "left_condition": _finite_or_none(record["left_condition"]),
         "right_condition": _finite_or_none(record["right_condition"]),
         "passed": record["passed"],
-        "stable": record["stable"],
+        "field_stable": record["stable"],
+        "stable": False,
         "reason_codes": record["reason_codes"],
     }
 
@@ -1726,10 +1893,13 @@ def _persist_canonical(root: Path, record: Mapping[str, object]) -> dict[str, ob
         "residuals",
         "gaps",
     )
-    arrays = {name: _finite_array_payload(record[name]) for name in array_names}
+    arrays = {name: np.asarray(record[name]) for name in array_names}
     return {
-        **{name: encode_array_ref(root, arrays[name][0]) for name in array_names},
-        "arrays_valid": all(item[1] for item in arrays.values()),
+        **{
+            name: encode_raw_diagnostic_array_ref(root, arrays[name])
+            for name in array_names
+        },
+        "arrays_valid": all(np.all(np.isfinite(array)) for array in arrays.values()),
         "D_condition": _finite_or_none(record["D_condition"]),
         "residual_records": record["residual_records"],
         "original_eigensolver_columns": record["original_eigensolver_columns"],
@@ -1748,11 +1918,11 @@ def _full_overlap_grid(
     indices = tuple(range(_MODE_COUNT))
     x_um, y_um, left_sampled = _sample_fields(left, indices, grid_points)
     _, _, right_sampled = _sample_fields(right, indices, grid_points)
-    raw_overlap = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=float)
-    clipped_overlap = np.zeros_like(raw_overlap)
+    raw_overlap = np.full((_MODE_COUNT, _MODE_COUNT), np.nan, dtype=float)
+    clipped_overlap = np.full_like(raw_overlap, np.nan)
     valid = np.zeros_like(raw_overlap)
-    cross = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=complex)
-    phase = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=complex)
+    cross = np.full((_MODE_COUNT, _MODE_COUNT), complex(np.nan, np.nan), dtype=complex)
+    phase = np.full((_MODE_COUNT, _MODE_COUNT), complex(np.nan, np.nan), dtype=complex)
     left_self_raw = np.empty((_MODE_COUNT,), dtype=complex)
     right_self_raw = np.empty((_MODE_COUNT,), dtype=complex)
     reason_records: list[dict[str, object]] = []
@@ -1774,7 +1944,7 @@ def _full_overlap_grid(
                 left_self_raw[left_index],
                 right_self_raw[right_index],
             )
-            cross[left_index, right_index] = cross_value if record["cross_product"] is not None else 0j
+            cross[left_index, right_index] = cross_value
             if record["raw_overlap"] is not None:
                 raw_overlap[left_index, right_index] = record["raw_overlap"]
             if record["overlap"] is not None and not record["reason_codes"]:
@@ -1793,8 +1963,6 @@ def _full_overlap_grid(
                 )
     left_self_valid = np.isfinite(left_self_raw.real) & np.isfinite(left_self_raw.imag)
     right_self_valid = np.isfinite(right_self_raw.real) & np.isfinite(right_self_raw.imag)
-    left_self = np.where(left_self_valid, left_self_raw, 0.0 + 0.0j)
-    right_self = np.where(right_self_valid, right_self_raw, 0.0 + 0.0j)
     return (
         {
             "grid_points": grid_points,
@@ -1804,8 +1972,8 @@ def _full_overlap_grid(
             "valid_array": valid,
             "cross_product_array": cross,
             "phase_rotation_array": phase,
-            "left_self_product_array": left_self,
-            "right_self_product_array": right_self,
+            "left_self_product_array": left_self_raw,
+            "right_self_product_array": right_self_raw,
             "left_self_valid_array": left_self_valid.astype(float),
             "right_self_valid_array": right_self_valid.astype(float),
             "invalid_pairs": tuple(reason_records),
@@ -1819,13 +1987,17 @@ def _persist_overlap_grid(root: Path, record: Mapping[str, object]) -> dict[str,
     return {
         "grid_points": record["grid_points"],
         "window_um": record["window_um"],
-        "raw_overlap": encode_array_ref(root, record["raw_overlap_array"]),
-        "overlap": encode_array_ref(root, record["overlap_array"]),
+        "raw_overlap": encode_raw_diagnostic_array_ref(root, record["raw_overlap_array"]),
+        "overlap": encode_raw_diagnostic_array_ref(root, record["overlap_array"]),
         "valid": encode_array_ref(root, record["valid_array"]),
-        "cross_product": encode_array_ref(root, record["cross_product_array"]),
-        "phase_rotation": encode_array_ref(root, record["phase_rotation_array"]),
-        "left_self_product": encode_array_ref(root, record["left_self_product_array"]),
-        "right_self_product": encode_array_ref(root, record["right_self_product_array"]),
+        "cross_product": encode_raw_diagnostic_array_ref(root, record["cross_product_array"]),
+        "phase_rotation": encode_raw_diagnostic_array_ref(root, record["phase_rotation_array"]),
+        "left_self_product": encode_raw_diagnostic_array_ref(
+            root, record["left_self_product_array"]
+        ),
+        "right_self_product": encode_raw_diagnostic_array_ref(
+            root, record["right_self_product_array"]
+        ),
         "left_self_valid": encode_array_ref(root, record["left_self_valid_array"]),
         "right_self_valid": encode_array_ref(root, record["right_self_valid_array"]),
         "invalid_pairs": record["invalid_pairs"],
@@ -1973,17 +2145,11 @@ def track_adjacent_modes(
         overlap_grids[str(grid_points)] = _persist_overlap_grid(root, grid_record)
         if grid_record["invalid_pairs"]:
             measurement_reasons.append("power-overlap-invalid")
-    both_valid = (
-        np.asarray(overlap_raw[161]["valid_array"], dtype=bool)
-        & np.asarray(overlap_raw[81]["valid_array"], dtype=bool)
-    )
-    individual_scores = np.where(
-        both_valid,
-        np.minimum(
-            overlap_raw[161]["overlap_array"],
-            overlap_raw[81]["overlap_array"],
-        ),
-        np.nan,
+    individual_scores = _eligible_raw_overlap_scores(
+        overlap_raw[161]["raw_overlap_array"],
+        overlap_raw[81]["raw_overlap_array"],
+        overlap_raw[161]["valid_array"],
+        overlap_raw[81]["valid_array"],
     )
     left_order = tuple(index for cluster in left_clusters for index in cluster)
     right_order = tuple(index for cluster in right_clusters for index in cluster)
@@ -2023,6 +2189,7 @@ def track_adjacent_modes(
                 "dimension": len(left_indices),
                 "q": None,
                 "eligible": False,
+                "field_stable": False,
                 "stable": False,
                 "grids": {},
                 "reason_codes": (),
@@ -2036,18 +2203,18 @@ def track_adjacent_modes(
                 if math.isfinite(q):
                     edge["q"] = q
                     edge["eligible"] = q > _REAL_EDGE_THRESHOLD
-                    edge["stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
+                    edge["field_stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
                 else:
                     edge["reason_codes"] = ("power-overlap-invalid",)
                 edge["grids"] = {
                     str(grid_points): {
-                        "raw_overlap": float(
+                        "raw_overlap": _finite_or_none(
                             overlap_raw[grid_points]["raw_overlap_array"][left_index, right_index]
                         ),
-                        "overlap": float(
+                        "overlap": _finite_or_none(
                             overlap_raw[grid_points]["overlap_array"][left_index, right_index]
                         ),
-                        "phase_rotation": encode_complex(
+                        "phase_rotation": _finite_complex_or_none(
                             overlap_raw[grid_points]["phase_rotation_array"][left_index, right_index]
                         ),
                     }
@@ -2083,7 +2250,7 @@ def track_adjacent_modes(
                     q = float(min(np.min(record["sigma_raw"]) for record in raw_grid_records))
                     edge["q"] = q
                     edge["eligible"] = q > _REAL_EDGE_THRESHOLD
-                    edge["stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
+                    edge["field_stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
                 elif reasons:
                     measurement_reasons.extend(reasons)
             if edge["q"] is not None:
@@ -2133,8 +2300,14 @@ def track_adjacent_modes(
             for ambiguity in ambiguities
         )
         assignment["identity_resolved"] = bool(bottleneck["passed"] and not has_ambiguity)
-        assignment["stable"] = bool(edge["stable"] and bottleneck["passed"])
-        if len(left_indices) > 1 and edge["stable"]:
+        assignment["stable"] = bool(edge["field_stable"] and bottleneck["passed"])
+        edge["stable"] = assignment["stable"]
+        if len(left_indices) > 1:
+            for grid_record in edge["grids"].values():
+                grid_record["stable"] = bool(
+                    grid_record["field_stable"] and bottleneck["passed"]
+                )
+        if len(left_indices) > 1 and assignment["stable"]:
             canonical = _canonical_cluster_evidence(
                 root,
                 left,

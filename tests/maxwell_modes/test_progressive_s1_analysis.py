@@ -930,6 +930,42 @@ def test_power_overlap_is_phase_invariant_and_recovers_rotation(grid_points: int
     assert record["reason_codes"] == ()
 
 
+def test_anchor_seed_contract_audits_and_persists_all_eight_modes() -> None:
+    from scripts.progressive_s1_analysis import (
+        audit_anchor_seed_contract,
+        canonical_json_bytes,
+    )
+
+    bundle = replace(
+        _tracking_bundle(level_id="m1-coarse"),
+        case_id="s1-rectangle-anchor",
+    )
+
+    record = audit_anchor_seed_contract(bundle)
+
+    assert record["case_id"] == "s1-rectangle-anchor"
+    assert record["level_id"] == "m1-coarse"
+    assert record["phi_rad"] == 0.731
+    assert record["common_grid_points"] == (161, 81)
+    assert record["passed"] is True
+    assert record["status"] == "accepted"
+    assert [item["raw_mode_index"] for item in record["modes"]] == list(range(8))
+    for mode in record["modes"]:
+        assert set(mode["grids"]) == {"161", "81"}
+        assert mode["passed"] is True
+        for grid in mode["grids"].values():
+            assert grid["raw_overlap"] == pytest.approx(1.0, abs=1e-10)
+            assert grid["overlap"] == pytest.approx(1.0, abs=1e-10)
+            assert grid["wrapped_phase_error_rad"] <= 1e-10
+            assert grid["self_products_finite_positive"] is True
+            assert set(grid["cross_product"]) == {"real", "imag"}
+            assert set(grid["left_self_product"]) == {"real", "imag"}
+            assert set(grid["right_self_product"]) == {"real", "imag"}
+    persisted = json.loads(canonical_json_bytes(record))
+    assert persisted["kind"] == "progressive-s1-anchor-seed-contract"
+    assert len(persisted["modes"]) == 8
+
+
 @pytest.mark.parametrize(("domain_um", "count"), [(4.0, 41), (6.0, 61), (8.0, 81)])
 @pytest.mark.parametrize("grid_points", [161, 81])
 def test_power_overlap_uses_only_fixed_common_window(
@@ -1073,6 +1109,35 @@ def test_tracking_maximum_weight_tie_uses_lexicographically_smallest_raw_tuple()
     )
 
     assert [item["right_raw_mode_indices"] for item in assignment] == [(2,), (6,)]
+
+
+def test_tracking_singleton_assignment_uses_admissible_raw_overlap_not_display_clip() -> None:
+    from scripts.progressive_s1_analysis import (
+        _eligible_raw_overlap_scores,
+        _maximum_weight_cluster_assignment,
+    )
+
+    raw_161 = np.array([[1.0000001, 1.0000002]])
+    raw_81 = np.array([[1.0000001, 1.0000002]])
+    display_161 = np.clip(raw_161, 0.0, 1.0)
+    display_81 = np.clip(raw_81, 0.0, 1.0)
+    valid = np.ones((1, 2), dtype=bool)
+
+    scores = _eligible_raw_overlap_scores(raw_161, raw_81, valid, valid)
+    assignment = _maximum_weight_cluster_assignment(
+        ((0,),),
+        ((1,), (2,)),
+        scores,
+    )
+    display_tie = _maximum_weight_cluster_assignment(
+        ((0,),),
+        ((1,), (2,)),
+        np.minimum(display_161, display_81),
+    )
+
+    assert scores.tolist() == [[1.0000001, 1.0000002]]
+    assert assignment[0]["right_raw_mode_indices"] == (2,)
+    assert display_tie[0]["right_raw_mode_indices"] == (1,)
 
 
 @pytest.mark.parametrize(("above_margin", "ambiguous"), [(False, True), (True, False)])
@@ -1239,6 +1304,21 @@ def test_tracking_failed_bottleneck_leaves_conclusion_identity_unresolved(tmp_pa
     )
 
     assert assignment["bottleneck"]["passed"] is False
+    assert assignment["stable"] is False
+    edge = next(
+        item
+        for item in record["cluster_edges"]
+        if item["left_raw_mode_indices"] == (0, 1)
+        and item["right_raw_mode_indices"] == (0, 1)
+    )
+    assert edge["field_stable"] is True
+    assert edge["stable"] is False
+    assert all(grid["field_stable"] is True for grid in edge["grids"].values())
+    assert all(grid["stable"] is False for grid in edge["grids"].values())
+    assert not any(
+        cluster["left_raw_mode_indices"] == (0, 1)
+        for cluster in record["canonical_clusters"]
+    )
     assert all(
         set(pair["left_n_eff"]) == {"real", "imag"}
         and set(pair["right_n_eff"]) == {"real", "imag"}
@@ -1282,7 +1362,12 @@ def test_build_tracking_never_propagates_failed_bottleneck_identity(tmp_path: Pa
 
 
 def test_tracking_nonfinite_self_product_persists_invalid_evidence(tmp_path: Path) -> None:
-    from scripts.progressive_s1_analysis import decode_array_ref, track_adjacent_modes
+    from scripts.progressive_s1_analysis import (
+        canonical_json_bytes,
+        decode_array_ref,
+        decode_raw_diagnostic_array_ref,
+        track_adjacent_modes,
+    )
 
     left = _tracking_bundle()
     fields = dict(left.fields)
@@ -1296,9 +1381,14 @@ def test_tracking_nonfinite_self_product_persists_invalid_evidence(tmp_path: Pat
 
     grid = record["overlap_grids"]["161"]
     left_self_valid = decode_array_ref(tmp_path, grid["left_self_valid"])
+    left_self_raw = decode_raw_diagnostic_array_ref(tmp_path, grid["left_self_product"])
+    cross_raw = decode_raw_diagnostic_array_ref(tmp_path, grid["cross_product"])
     assert record["measurement_status"] == "measurement-invalid"
     assert left_self_valid[0] == 0.0
+    assert not np.isfinite(left_self_raw[0])
+    assert not np.all(np.isfinite(cross_raw[0]))
     assert grid["invalid_pairs"]
+    assert json.loads(canonical_json_bytes(record))["measurement_status"] == "measurement-invalid"
 
 
 def test_tracking_raw_sigma_overshoot_boundary_is_inclusive() -> None:
@@ -1444,7 +1534,7 @@ def test_tracking_canonical_columns_ignore_eigensolver_permutation_and_phase() -
 
 
 def test_tracking_endpoint_canonical_pairing_uses_nested_81_fields() -> None:
-    from scripts.progressive_s1_analysis import _canonical_overlap_records
+    from scripts.progressive_s1_analysis import _canonical_overlap_records, decode_complex
 
     bundle = _tracking_bundle(clustered=2)
     coefficients = np.eye(2, dtype=complex)
@@ -1463,6 +1553,16 @@ def test_tracking_endpoint_canonical_pairing_uses_nested_81_fields() -> None:
     assert all(item["overlap"] == pytest.approx(1.0, abs=1e-12) for item in records)
     assert all(item["passed"] is True for item in records)
     assert all(item["grid_points"] == 81 for item in records)
+    for item in records:
+        cross = decode_complex(item["cross_product"])
+        left_self = decode_complex(item["left_self_product"])
+        right_self = decode_complex(item["right_self_product"])
+        phase = decode_complex(item["phase_rotation"])
+        assert np.isfinite([cross.real, cross.imag, left_self.real, left_self.imag]).all()
+        assert left_self.real > 0.0
+        assert right_self == pytest.approx(left_self, abs=1e-12)
+        assert cross == pytest.approx(left_self * np.exp(0.731j), rel=1e-12, abs=1e-12)
+        assert np.angle(phase) == pytest.approx(-0.731, abs=1e-10)
 
 
 def test_tracking_cross_level_canonical_individuals_are_stable() -> None:
@@ -1502,6 +1602,61 @@ def test_tracking_successful_canonical_basis_persists_sampled_metrics(tmp_path: 
             assert all(item["effective_area_um2"] > 0.0 for item in grid_records)
             assert all(0.0 <= item["confinement"] <= 1.0 for item in grid_records)
             assert all(0.0 <= item["te_fraction"] <= 1.0 for item in grid_records)
+
+
+def test_sampled_canonical_metrics_match_independent_slot_mask_and_formulas() -> None:
+    from scripts.progressive_s1_analysis import (
+        _realized_core_mask_and_epsilon,
+        _sampled_canonical_metrics,
+    )
+
+    project_root = Path(__file__).resolve().parents[2]
+    slot_record = load_case(
+        project_root / "cases/research/progressive_s1/slot-g0p10.json"
+    ).materialized_record()
+    bundle = replace(
+        _tracking_bundle(),
+        case_id="s1-slot-g0p10",
+        input_record=MappingProxyType(slot_record),
+    )
+    axis = np.linspace(-1.9, 1.9, 81)
+    x_grid, y_grid = np.meshgrid(axis, axis, indexing="xy")
+    expected_mask = (
+        (np.abs(y_grid) <= 0.15)
+        & (
+            ((x_grid >= -0.38) & (x_grid <= -0.05))
+            | ((x_grid >= 0.05) & (x_grid <= 0.38))
+        )
+    )
+    expected_epsilon = np.where(expected_mask, 2.0**2, 1.44**2)
+    fields = {
+        "Ex": np.full(x_grid.shape, 2.0 + 0.0j),
+        "Ey": np.full(x_grid.shape, 1.0 + 0.0j),
+        "Ez": np.full(x_grid.shape, 3.0 + 0.0j),
+    }
+
+    epsilon, core_mask = _realized_core_mask_and_epsilon(bundle, axis, axis)
+    metrics = _sampled_canonical_metrics(bundle, fields, axis, axis)
+    integrate = lambda value: np.trapezoid(np.trapezoid(value, x=axis, axis=1), x=axis)
+    expected_confinement = integrate(expected_mask * expected_epsilon * 14.0) / integrate(
+        expected_epsilon * 14.0
+    )
+
+    assert np.array_equal(core_mask, expected_mask)
+    assert np.array_equal(epsilon, expected_epsilon)
+    assert metrics["effective_area_um2"] == pytest.approx(3.8**2, abs=2e-14)
+    assert metrics["confinement"] == pytest.approx(expected_confinement, abs=2e-15)
+    assert metrics["te_fraction"] == pytest.approx(4.0 / 5.0, abs=2e-15)
+
+
+def test_sampled_canonical_metric_range_is_exact_without_epsilon_clipping() -> None:
+    from scripts.progressive_s1_analysis import _validate_sampled_canonical_metric_values
+
+    _validate_sampled_canonical_metric_values(1.0, 0.0, 1.0)
+    with pytest.raises(ValueError, match="physical range"):
+        _validate_sampled_canonical_metric_values(1.0, np.nextafter(1.0, np.inf), 0.5)
+    with pytest.raises(ValueError, match="physical range"):
+        _validate_sampled_canonical_metric_values(1.0, 0.5, np.nextafter(0.0, -np.inf))
 
 
 def test_tracking_preserves_stable_subspace_when_canonical_individual_fails() -> None:
@@ -1571,3 +1726,54 @@ def test_tracking_complex_and_array_refs_round_trip_exact_bytes_and_hash(
         assert reference["file"]["bytes"] == len(payload)
         assert reference["file"]["sha256"] == hashlib.sha256(payload).hexdigest()
     assert observed_allow_pickle == [False, False]
+
+
+def test_raw_diagnostic_array_ref_round_trips_nonfinite_bytes_without_weakening_array_ref(
+    tmp_path: Path,
+) -> None:
+    from scripts.progressive_s1_analysis import (
+        canonical_json_bytes,
+        decode_array_ref,
+        decode_raw_diagnostic_array_ref,
+        encode_raw_diagnostic_array_ref,
+    )
+
+    value = np.array(
+        [[complex(np.nan, 1.0), complex(np.inf, -np.inf)], [complex(-0.0, np.nan), 2.0j]],
+        dtype=np.dtype("<c16"),
+    )
+    expected = np.ascontiguousarray(value, dtype=np.dtype("<c16"))
+
+    reference = encode_raw_diagnostic_array_ref(tmp_path, value)
+    decoded = decode_raw_diagnostic_array_ref(tmp_path, reference)
+
+    assert decoded.tobytes(order="C") == expected.tobytes(order="C")
+    assert json.loads(canonical_json_bytes(reference))["dtype"] == "<c16"
+    with pytest.raises(ValueError, match="non-finite"):
+        decode_array_ref(tmp_path, reference)
+
+
+def test_invalid_subspace_and_canonical_persistence_keeps_exact_raw_matrix_bytes(
+    tmp_path: Path,
+) -> None:
+    from scripts.progressive_s1_analysis import (
+        _canonical_te_basis,
+        _persist_canonical,
+        _persist_subspace,
+        _subspace_from_product_matrices,
+        decode_raw_diagnostic_array_ref,
+    )
+
+    gram = np.array([[complex(np.nan, 3.0)]], dtype=np.dtype("<c16"))
+    subspace = _subspace_from_product_matrices(gram, np.eye(1), np.eye(1))
+    canonical = _canonical_te_basis(gram, np.eye(1), (0,))
+
+    stored_subspace = _persist_subspace(tmp_path, subspace)
+    stored_canonical = _persist_canonical(tmp_path, canonical)
+
+    persisted_gram = decode_raw_diagnostic_array_ref(tmp_path, stored_subspace["left_gram"])
+    persisted_t = decode_raw_diagnostic_array_ref(tmp_path, stored_canonical["T"])
+    assert persisted_gram.tobytes() == np.ascontiguousarray(subspace["left_gram"]).tobytes()
+    assert persisted_t.tobytes() == np.ascontiguousarray(canonical["T"]).tobytes()
+    assert stored_subspace["arrays_valid"] is False
+    assert stored_canonical["arrays_valid"] is False
