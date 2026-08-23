@@ -16,7 +16,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 from types import MappingProxyType
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 import zipfile
 
 import numpy as np
@@ -29,7 +29,7 @@ from shapely.ops import unary_union
 from experiments.maxwell_modes.artifacts import case_fingerprint
 from experiments.maxwell_modes.geometry import build_regions
 from experiments.maxwell_modes.schema import validate_case
-from scripts.progressive_s1_contract import InvocationSpec, planned_input_contract
+from scripts.progressive_s1_contract import InvocationSpec, adaptive_spec, planned_input_contract
 
 
 FILE_REF_KEYS = frozenset({"relative_path", "bytes", "sha256"})
@@ -162,6 +162,29 @@ class BundleEvidence:
     fields: Mapping[tuple[int, str], np.ndarray]
     bundle_status: str
     reason_codes: Sequence[str]
+
+
+@dataclass(frozen=True)
+class GateRecord:
+    case_id: str
+    track_id: str
+    comparison_kind: str
+    left_level: str
+    right_level: str
+    metric: str
+    observed: float | None
+    operator: str
+    threshold: float
+    passed: bool
+    reason_code: str
+
+
+@dataclass(frozen=True)
+class CommonFailureEvidence:
+    case_id: str
+    common_failure_key: str
+    triggering_reason_codes: Sequence[str]
+    source_refs: Sequence[Mapping[str, object]]
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -2406,12 +2429,20 @@ def build_mode_tracks(
             "track_id": track_id,
             "level_id": bundle.level_id,
             "manifest_sha256": bundle.manifest_sha256,
+            "bundle_status": bundle.bundle_status,
+            "reason_codes": tuple(bundle.reason_codes),
             "raw_mode_indices": tuple(cluster),
             "members": tuple(
                 {
                     "raw_mode_index": raw_mode_index,
                     "n_eff": encode_complex(modes[raw_mode_index].n_eff),
                     "bound": modes[raw_mode_index].bound,
+                    "effective_area_um2": modes[raw_mode_index].effective_area_um2,
+                    "confinement": modes[raw_mode_index].confinement,
+                    "te_fraction": modes[raw_mode_index].te_fraction,
+                    "power_w": modes[raw_mode_index].power_w,
+                    "power_error": modes[raw_mode_index].power_error,
+                    "eigenpair_residual": modes[raw_mode_index].eigenpair_residual,
                 }
                 for raw_mode_index in cluster
             ),
@@ -2479,4 +2510,1216 @@ def build_mode_tracks(
                 for member in endpoint_record["members"]
             )
         ),
+    }
+
+
+_COMPARISON_PAIRS = MappingProxyType(
+    {
+        "mesh": frozenset(
+            {
+                ("m1-medium", "m1-fine"),
+                ("m1-fine", "m1-ultrafine"),
+            }
+        ),
+        "domain": frozenset(
+            {
+                ("m1-fine", "d6-fine"),
+                ("d6-fine", "d8-fine"),
+            }
+        ),
+        "order": frozenset({("m1-fine", "o2-fine")}),
+    }
+)
+_UPPER_GATE_LIMITS = MappingProxyType(
+    {
+        "imaginary-neff": 1e-8,
+        "eigen-residual": 1e-8,
+        "power-normalization": 1e-6,
+        "delta-neff": 1e-4,
+        "effective-area-drift": 0.01,
+        "confinement-drift": 0.01,
+        "te-fraction-drift": 0.01,
+    }
+)
+_UPPER_GATE_REASONS = MappingProxyType(
+    {
+        "imaginary-neff": "imaginary-neff-quality",
+        "eigen-residual": "eigen-residual-quality",
+        "power-normalization": "power-normalization-quality",
+        "delta-neff": "neff-drift",
+        "effective-area-drift": "effective-area-drift",
+        "confinement-drift": "confinement-drift",
+        "te-fraction-drift": "te-fraction-drift",
+    }
+)
+_QUALITY_REASON_CODES = frozenset(
+    {
+        "imaginary-neff-quality",
+        "eigen-residual-quality",
+        "power-normalization-quality",
+        "bundle-measurement-invalid",
+        "power-overlap-invalid",
+        "mode-identity-ambiguous",
+        "mode-identity-unresolved",
+        "canonical-individual-metrics-unidentifiable",
+    }
+)
+_CANONICAL_FAILURE_FRAGMENTS = (
+    "canonical",
+    "gram",
+    "subspace",
+    "tau",
+    "generalized-residual",
+)
+_COMMON_FAILURE_KEYS = MappingProxyType(
+    {
+        "artifact-file-set-contract": "artifact:file-set:v1",
+        "artifact-manifest-contract": "artifact:manifest:v1",
+        "artifact-input-contract": "artifact:canonical-input:v1",
+        "artifact-fingerprint-contract": "artifact:fingerprint:v1",
+        "artifact-environment-contract": "artifact:producer-environment:v1",
+        "artifact-field-array-contract": "artifact:field-array:v1",
+        "artifact-mode-index-contract": "artifact:mode-index:v1",
+        "measurement-field-axis-contract": "measurement:field-axis:v1",
+        "measurement-poynting-definition-contract": "measurement:poynting-definition:v1",
+        "measurement-overlap-definition-contract": "measurement:overlap-definition:v1",
+        "measurement-core-mask-definition-contract": "measurement:core-mask-definition:v1",
+    }
+)
+_CLOSED_CASE_STATUSES = frozenset(
+    {
+        "accepted",
+        "rejected-physics",
+        "grid-sensitive",
+        "sensitivity-failed",
+        "measurement-invalid",
+        "failed",
+        "unsupported",
+    }
+)
+_SCORE_CAP = 1e12
+
+
+def _mapping_value(record: object, name: str, default: object = None) -> object:
+    if isinstance(record, Mapping):
+        return record.get(name, default)
+    return getattr(record, name, default)
+
+
+def _comparison_for_pair(
+    tracks: Mapping[str, object], left_level: str, right_level: str
+) -> Mapping[str, object] | None:
+    for comparison in tracks.get("comparisons", ()):
+        if not isinstance(comparison, Mapping):
+            continue
+        left = comparison.get("left", {})
+        right = comparison.get("right", {})
+        if (
+            isinstance(left, Mapping)
+            and isinstance(right, Mapping)
+            and left.get("level_id") == left_level
+            and right.get("level_id") == right_level
+        ):
+            return comparison
+    return None
+
+
+def _endpoint_by_level(track: Mapping[str, object], level_id: str) -> Mapping[str, object] | None:
+    for endpoint in track.get("endpoints", ()):
+        if isinstance(endpoint, Mapping) and endpoint.get("level_id") == level_id:
+            return endpoint
+    return None
+
+
+def _member_by_raw(endpoint: Mapping[str, object], raw_index: int) -> Mapping[str, object]:
+    for member in endpoint.get("members", ()):
+        if isinstance(member, Mapping) and member.get("raw_mode_index") == raw_index:
+            return member
+    raise ValueError(f"track endpoint is missing raw mode index {raw_index}")
+
+
+def _gate(
+    case_id: str,
+    track_id: str,
+    kind: str,
+    left_level: str,
+    right_level: str,
+    metric: str,
+    observed: float | None,
+    operator: str,
+    threshold: float,
+    passed: bool,
+    reason_code: str,
+) -> GateRecord:
+    if observed is not None and not math.isfinite(observed):
+        raise ValueError("GateRecord observed values must be finite or null")
+    return GateRecord(
+        case_id,
+        track_id,
+        kind,
+        left_level,
+        right_level,
+        metric,
+        observed,
+        operator,
+        threshold,
+        bool(passed),
+        reason_code,
+    )
+
+
+def _upper_gate(
+    case_id: str,
+    track_id: str,
+    kind: str,
+    left_level: str,
+    right_level: str,
+    metric: str,
+    observed: float,
+) -> GateRecord:
+    value = float(observed)
+    limit = _UPPER_GATE_LIMITS[metric]
+    return _gate(
+        case_id,
+        track_id,
+        kind,
+        left_level,
+        right_level,
+        metric,
+        value,
+        "<=",
+        limit,
+        math.isfinite(value) and value <= limit,
+        _UPPER_GATE_REASONS[metric],
+    )
+
+
+def _relative_metric_drift(left: float, right: float) -> float:
+    if right == 0.0:
+        return 0.0 if left == 0.0 else _SCORE_CAP
+    return min(_SCORE_CAP, abs(left - right) / abs(right))
+
+
+def _edge_for_assignment(
+    comparison: Mapping[str, object], assignment: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    left_indices = tuple(assignment.get("left_raw_mode_indices", ()))
+    right_indices = tuple(assignment.get("right_raw_mode_indices", ()))
+    for edge in comparison.get("cluster_edges", ()):
+        if (
+            isinstance(edge, Mapping)
+            and tuple(edge.get("left_raw_mode_indices", ())) == left_indices
+            and tuple(edge.get("right_raw_mode_indices", ())) == right_indices
+        ):
+            return edge
+    return None
+
+
+def _assignment_for_track(
+    comparison: Mapping[str, object], track_id: str
+) -> Mapping[str, object] | None:
+    for assignment in comparison.get("assignments", ()):
+        if isinstance(assignment, Mapping) and assignment.get("track_id") == track_id:
+            return assignment
+    return None
+
+
+def _canonical_cluster_for_assignment(
+    comparison: Mapping[str, object], assignment: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    left_indices = tuple(assignment.get("left_raw_mode_indices", ()))
+    right_indices = tuple(assignment.get("right_raw_mode_indices", ()))
+    for cluster in comparison.get("canonical_clusters", ()):
+        if (
+            isinstance(cluster, Mapping)
+            and tuple(cluster.get("left_raw_mode_indices", ())) == left_indices
+            and tuple(cluster.get("right_raw_mode_indices", ())) == right_indices
+        ):
+            return cluster
+    return None
+
+
+def _canonical_scalar_gates(
+    case_id: str,
+    track_id: str,
+    kind: str,
+    left_level: str,
+    right_level: str,
+    cluster: Mapping[str, object],
+) -> tuple[GateRecord, ...]:
+    metrics = cluster.get("canonical_metrics")
+    if not cluster.get("canonical_individuals_stable") or not isinstance(metrics, Mapping):
+        return (
+            _gate(
+                case_id,
+                track_id,
+                kind,
+                left_level,
+                right_level,
+                "canonical-individual-identifiability",
+                None,
+                "==",
+                1.0,
+                False,
+                "canonical-individual-metrics-unidentifiable",
+            ),
+        )
+    try:
+        left_grids = metrics["left"]
+        right_grids = metrics["right"]
+        left_161 = tuple(left_grids["161"])
+        left_81 = tuple(left_grids["81"])
+        right_161 = tuple(right_grids["161"])
+        right_81 = tuple(right_grids["81"])
+    except (KeyError, TypeError):
+        return (
+            _gate(
+                case_id,
+                track_id,
+                kind,
+                left_level,
+                right_level,
+                "canonical-individual-identifiability",
+                None,
+                "==",
+                1.0,
+                False,
+                "canonical-individual-metrics-unidentifiable",
+            ),
+        )
+    records: list[GateRecord] = []
+    if not (len(left_161) == len(left_81) == len(right_161) == len(right_81)):
+        return (
+            _gate(
+                case_id,
+                track_id,
+                kind,
+                left_level,
+                right_level,
+                "canonical-individual-identifiability",
+                None,
+                "==",
+                1.0,
+                False,
+                "canonical-individual-metrics-unidentifiable",
+            ),
+        )
+    for index, (l161, l81, r161, r81) in enumerate(
+        zip(left_161, left_81, right_161, right_81, strict=True)
+    ):
+        canonical_track = f"{track_id}/canonical-{index}"
+        for metric, key in (
+            ("effective-area-drift", "effective_area_um2"),
+            ("confinement-drift", "confinement"),
+            ("te-fraction-drift", "te_fraction"),
+        ):
+            values = tuple(float(record[key]) for record in (l161, l81, r161, r81))
+            if metric == "effective-area-drift":
+                observed = (
+                    _relative_metric_drift(values[0], values[2])
+                    + _relative_metric_drift(values[1], values[0])
+                    + _relative_metric_drift(values[3], values[2])
+                )
+            else:
+                observed = (
+                    abs(values[0] - values[2])
+                    + abs(values[1] - values[0])
+                    + abs(values[3] - values[2])
+                )
+            records.append(
+                _upper_gate(
+                    case_id,
+                    canonical_track,
+                    kind,
+                    left_level,
+                    right_level,
+                    metric,
+                    observed,
+                )
+            )
+    return tuple(records)
+
+
+def compare_tracks(
+    tracks: object,
+    comparison_kind: str,
+    left_level: str,
+    right_level: str,
+) -> Sequence[GateRecord]:
+    """Apply the frozen quality, identity, drift, overlap, and cutoff gates."""
+    if not isinstance(tracks, Mapping):
+        raise TypeError("tracks must be a mapping produced by build_mode_tracks")
+    if comparison_kind not in _COMPARISON_PAIRS:
+        raise ValueError(f"unknown comparison kind: {comparison_kind!r}")
+    if (left_level, right_level) not in _COMPARISON_PAIRS[comparison_kind]:
+        raise ValueError("comparison levels are not a frozen formal or rescue pair")
+    case_id = tracks.get("case_id")
+    if not isinstance(case_id, str) or not case_id:
+        raise ValueError("tracks must carry a non-empty case_id")
+    comparison = _comparison_for_pair(tracks, left_level, right_level)
+    paired_tracks: list[tuple[Mapping[str, object], Mapping[str, object], Mapping[str, object]]] = []
+    for track in tracks.get("tracks", ()):
+        if not isinstance(track, Mapping):
+            continue
+        left = _endpoint_by_level(track, left_level)
+        right = _endpoint_by_level(track, right_level)
+        if left is not None and right is not None:
+            paired_tracks.append((track, left, right))
+    bound_pairs = [
+        item
+        for item in paired_tracks
+        if any(bool(member.get("bound")) for endpoint in item[1:] for member in endpoint.get("members", ()))
+    ]
+    if bound_pairs:
+        applicable = bound_pairs
+    else:
+        seed = tracks.get("seed_identity")
+        seed_track_id = seed.get("track_id") if isinstance(seed, Mapping) else None
+        if seed_track_id is None and paired_tracks:
+            seed_track_id = max(
+                paired_tracks,
+                key=lambda item: max(
+                    decode_complex(member["n_eff"]).real
+                    for endpoint in item[1:]
+                    for member in endpoint.get("members", ())
+                ),
+            )[0].get("track_id")
+        applicable = [item for item in paired_tracks if item[0].get("track_id") == seed_track_id]
+    records: list[GateRecord] = []
+    for track, left, right in applicable:
+        track_id = str(track.get("track_id"))
+        assignment = _assignment_for_track(comparison, track_id) if comparison is not None else None
+        if comparison is None or assignment is None or not assignment.get("identity_resolved"):
+            records.append(
+                _gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    "mode-identity",
+                    None,
+                    "==",
+                    1.0,
+                    False,
+                    "mode-identity-unresolved",
+                )
+            )
+            continue
+        left_indices = tuple(int(value) for value in assignment.get("left_raw_mode_indices", ()))
+        right_indices = tuple(int(value) for value in assignment.get("right_raw_mode_indices", ()))
+        bottleneck = assignment.get("bottleneck")
+        raw_pairs = bottleneck.get("pairs", ()) if isinstance(bottleneck, Mapping) else ()
+        pairs = tuple((int(a), int(b)) for a, b in raw_pairs)
+        if not pairs and len(left_indices) == len(right_indices):
+            pairs = tuple(zip(left_indices, right_indices, strict=True))
+        paired_members = tuple(
+            (_member_by_raw(left, left_raw), _member_by_raw(right, right_raw))
+            for left_raw, right_raw in pairs
+        )
+        if not paired_members:
+            records.append(
+                _gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    "mode-identity",
+                    None,
+                    "==",
+                    1.0,
+                    False,
+                    "mode-identity-unresolved",
+                )
+            )
+            continue
+        for metric, observed in (
+            (
+                "imaginary-neff",
+                max(abs(decode_complex(member["n_eff"]).imag) for pair in paired_members for member in pair),
+            ),
+            (
+                "eigen-residual",
+                max(float(member["eigenpair_residual"]) for pair in paired_members for member in pair),
+            ),
+            (
+                "power-normalization",
+                max(abs(float(member["power_error"])) for pair in paired_members for member in pair),
+            ),
+            (
+                "delta-neff",
+                max(
+                    abs(decode_complex(right_member["n_eff"]) - decode_complex(left_member["n_eff"]))
+                    for left_member, right_member in paired_members
+                ),
+            ),
+        ):
+            records.append(
+                _upper_gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    metric,
+                    observed,
+                )
+            )
+        left_bound = any(bool(member["bound"]) for member, _ in paired_members)
+        right_bound = any(bool(member["bound"]) for _, member in paired_members)
+        records.append(
+            _gate(
+                case_id,
+                track_id,
+                comparison_kind,
+                left_level,
+                right_level,
+                "bound-classification",
+                0.0 if left_bound == right_bound else 1.0,
+                "==",
+                0.0,
+                left_bound == right_bound,
+                "bound-classification-crossing",
+            )
+        )
+        edge = _edge_for_assignment(comparison, assignment)
+        for grid_points in (161, 81):
+            overlap: float | None = None
+            if edge is not None:
+                grids = edge.get("grids")
+                grid = grids.get(str(grid_points)) if isinstance(grids, Mapping) else None
+                if isinstance(grid, Mapping):
+                    candidate = grid.get("overlap")
+                    if candidate is None:
+                        candidate = edge.get("q")
+                    if candidate is not None:
+                        overlap = float(candidate)
+            records.append(
+                _gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    f"overlap-{grid_points}",
+                    overlap,
+                    ">=",
+                    0.98,
+                    overlap is not None and math.isfinite(overlap) and overlap >= 0.98,
+                    "power-overlap-stability" if overlap is not None else "power-overlap-invalid",
+                )
+            )
+        if len(paired_members) == 1:
+            left_member, right_member = paired_members[0]
+            scalar_observations = (
+                (
+                    "effective-area-drift",
+                    _relative_metric_drift(
+                        float(left_member["effective_area_um2"]),
+                        float(right_member["effective_area_um2"]),
+                    ),
+                ),
+                (
+                    "confinement-drift",
+                    abs(float(left_member["confinement"]) - float(right_member["confinement"])),
+                ),
+                (
+                    "te-fraction-drift",
+                    abs(float(left_member["te_fraction"]) - float(right_member["te_fraction"])),
+                ),
+            )
+            records.extend(
+                _upper_gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    metric,
+                    observed,
+                )
+                for metric, observed in scalar_observations
+            )
+        else:
+            canonical = _canonical_cluster_for_assignment(comparison, assignment)
+            if canonical is None:
+                records.append(
+                    _gate(
+                        case_id,
+                        track_id,
+                        comparison_kind,
+                        left_level,
+                        right_level,
+                        "canonical-individual-identifiability",
+                        None,
+                        "==",
+                        1.0,
+                        False,
+                        "canonical-individual-metrics-unidentifiable",
+                    )
+                )
+            else:
+                records.extend(
+                    _canonical_scalar_gates(
+                        case_id,
+                        track_id,
+                        comparison_kind,
+                        left_level,
+                        right_level,
+                        canonical,
+                    )
+                )
+        if left_bound != right_bound or not left_bound:
+            delta_neff = max(
+                abs(decode_complex(right_member["n_eff"]) - decode_complex(left_member["n_eff"]))
+                for left_member, right_member in paired_members
+            )
+            cutoff_distance = min(
+                abs(decode_complex(member["n_eff"]).real - 1.44)
+                for pair in paired_members
+                for member in pair
+            )
+            cutoff_use = (
+                _SCORE_CAP
+                if cutoff_distance <= 1e-12
+                else min(_SCORE_CAP, max(1e-4, delta_neff) / cutoff_distance)
+            )
+            records.append(
+                _gate(
+                    case_id,
+                    track_id,
+                    comparison_kind,
+                    left_level,
+                    right_level,
+                    "cutoff-use",
+                    cutoff_use,
+                    "<",
+                    1.0,
+                    cutoff_use < 1.0,
+                    "cutoff-sensitive",
+                )
+            )
+    if applicable and not bound_pairs:
+        relevant = [record for record in records if record.metric == "cutoff-use"]
+        far_from_cutoff = bool(relevant) and all(record.passed for record in relevant)
+        records.append(
+            _gate(
+                case_id,
+                str(applicable[0][0].get("track_id")),
+                comparison_kind,
+                left_level,
+                right_level,
+                "requested-bound-track",
+                0.0,
+                ">=",
+                1.0,
+                not far_from_cutoff,
+                "no-bound-found-in-requested-eight",
+            )
+        )
+    if comparison is not None and comparison.get("measurement_status") == "measurement-invalid":
+        reasons = tuple(str(reason) for reason in comparison.get("measurement_reason_codes", ()))
+        reason = (
+            "canonical-individual-metrics-unidentifiable"
+            if any(any(fragment in item for fragment in _CANONICAL_FAILURE_FRAGMENTS) for item in reasons)
+            else (reasons[0] if reasons else "bundle-measurement-invalid")
+        )
+        records.append(
+            _gate(
+                case_id,
+                "comparison",
+                comparison_kind,
+                left_level,
+                right_level,
+                "measurement-contract",
+                None,
+                "==",
+                1.0,
+                False,
+                reason,
+            )
+        )
+    if comparison is not None and not comparison.get("identity_resolved", False):
+        tracking_reasons = tuple(
+            str(reason) for reason in comparison.get("tracking_reason_codes", ())
+        )
+        records.append(
+            _gate(
+                case_id,
+                "comparison",
+                comparison_kind,
+                left_level,
+                right_level,
+                "mode-identity",
+                None,
+                "==",
+                1.0,
+                False,
+                tracking_reasons[0] if tracking_reasons else "mode-identity-unresolved",
+            )
+        )
+    return tuple(records)
+
+
+def _final_pair_for_kind(kind: str, bundle_states: Mapping[str, str]) -> tuple[str, str]:
+    if kind == "mesh":
+        return (
+            ("m1-fine", "m1-ultrafine")
+            if "m1-ultrafine" in bundle_states
+            else ("m1-medium", "m1-fine")
+        )
+    if kind == "domain":
+        return (
+            ("d6-fine", "d8-fine")
+            if "d8-fine" in bundle_states
+            else ("m1-fine", "d6-fine")
+        )
+    return ("m1-fine", "o2-fine")
+
+
+def classify_case(
+    case_id: str,
+    gates: Sequence[GateRecord],
+    bundle_states: Mapping[str, str],
+) -> tuple[str | None, str, str | None]:
+    """Reduce complete gate evidence using the frozen seven-status precedence."""
+    if not isinstance(case_id, str) or not case_id:
+        raise ValueError("case_id must be non-empty")
+    if not isinstance(bundle_states, Mapping):
+        raise TypeError("bundle_states must be a mapping")
+    records = tuple(gates)
+    if any(not isinstance(record, GateRecord) or record.case_id != case_id for record in records):
+        raise ValueError("every gate must be a GateRecord for the requested case")
+    values = tuple(bundle_states.values())
+    if not bundle_states or any(value in {None, "reserved", "spawned"} for value in values):
+        return None, "evidence-incomplete", None
+    if bundle_states.get("workflow") == "unsupported" or "unsupported-workflow" in values:
+        return "unsupported", "unsupported-geometry-or-physics", None
+    if any(value == "failed" for value in values):
+        return "failed", "producer-bundle-incomplete", None
+    if any(value == "measurement-invalid" for value in values):
+        return "measurement-invalid", "bundle-measurement-invalid", "screening"
+    required_pairs = tuple(
+        (kind, left_level, right_level)
+        for kind, pairs in _COMPARISON_PAIRS.items()
+        for left_level, right_level in pairs
+        if left_level in bundle_states and right_level in bundle_states
+    )
+    if any(
+        not any(
+            record.comparison_kind == kind
+            and record.left_level == left_level
+            and record.right_level == right_level
+            for record in records
+        )
+        for kind, left_level, right_level in required_pairs
+    ):
+        return None, "evidence-incomplete", None
+    quality_failures = [
+        record
+        for record in records
+        if not record.passed
+        and (
+            record.reason_code in _QUALITY_REASON_CODES
+            or record.metric
+            in {
+                "imaginary-neff",
+                "eigen-residual",
+                "power-normalization",
+                "mode-identity",
+                "canonical-individual-identifiability",
+                "measurement-contract",
+            }
+        )
+    ]
+    if quality_failures:
+        return "measurement-invalid", quality_failures[0].reason_code, "screening"
+    anchor_failures = [
+        record
+        for record in records
+        if not record.passed and record.reason_code == "cross-producer-anchor-disagreement"
+    ]
+    if anchor_failures:
+        return "sensitivity-failed", "cross-producer-anchor-disagreement", "converged"
+    directional: dict[str, list[GateRecord]] = {"mesh": [], "domain": [], "order": []}
+    for kind in directional:
+        final_pair = _final_pair_for_kind(kind, bundle_states)
+        directional[kind] = [
+            record
+            for record in records
+            if record.comparison_kind == kind
+            and (record.left_level, record.right_level) == final_pair
+            and not record.passed
+            and record.reason_code != "no-bound-found-in-requested-eight"
+        ]
+        crossings = [
+            record
+            for record in directional[kind]
+            if record.reason_code == "bound-classification-crossing"
+        ]
+        if crossings:
+            directional[kind] = crossings + [
+                record for record in directional[kind] if record not in crossings
+            ]
+    if directional["domain"]:
+        return "sensitivity-failed", directional["domain"][0].reason_code, "converged"
+    if directional["order"]:
+        return "sensitivity-failed", directional["order"][0].reason_code, "converged"
+    if directional["mesh"]:
+        return "grid-sensitive", directional["mesh"][0].reason_code, "screening"
+    no_bound = [
+        record
+        for record in records
+        if not record.passed
+        and record.reason_code == "no-bound-found-in-requested-eight"
+        and record.comparison_kind in {"mesh", "domain", "order"}
+        and (record.left_level, record.right_level)
+        == _final_pair_for_kind(record.comparison_kind, bundle_states)
+    ]
+    if no_bound:
+        return (
+            "unsupported",
+            "spectral-coverage-insufficient-for-no-bound",
+            "numerically-qualified",
+        )
+    if bundle_states.get("independent-physical-gate") == "rejected-physics":
+        return "rejected-physics", "independent-physical-gate", "numerically-qualified"
+    return "accepted", "all-applicable-gates-passed", "numerically-qualified"
+
+
+class _OrdinalSourceRefs(list[Mapping[str, object]]):
+    """JSON-list-compatible FileRefs carrying non-serialized reducer ordering."""
+
+    def __init__(self, values: Iterable[Mapping[str, object]], first_finish_ordinal: int):
+        super().__init__(values)
+        self.first_finish_ordinal = first_finish_ordinal
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Sequence):
+            return tuple(self) == tuple(other)
+        return False
+
+    def _immutable(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise TypeError("CommonFailureEvidence source_refs are immutable")
+
+    __delitem__ = _immutable
+    __iadd__ = _immutable
+    __imul__ = _immutable
+    __setitem__ = _immutable
+    append = _immutable
+    clear = _immutable
+    extend = _immutable
+    insert = _immutable
+    pop = _immutable
+    remove = _immutable
+    reverse = _immutable
+    sort = _immutable
+
+
+def common_failure_evidence(
+    case_id: str,
+    reason_records: Sequence[Mapping[str, object]],
+) -> Sequence[CommonFailureEvidence]:
+    """Map only the frozen definition failures and collapse attempts per case/key."""
+    if not isinstance(case_id, str) or not case_id:
+        raise ValueError("case_id must be non-empty")
+    grouped: dict[str, dict[str, object]] = {}
+    for record in reason_records:
+        if not isinstance(record, Mapping):
+            raise TypeError("reason records must be mappings")
+        raw_reasons = record.get("reason_codes")
+        if raw_reasons is None:
+            raw_reasons = (record.get("reason_code"),)
+        if isinstance(raw_reasons, str):
+            raw_reasons = (raw_reasons,)
+        mapped_reasons = tuple(
+            (reason, _COMMON_FAILURE_KEYS[reason])
+            for reason in raw_reasons
+            if reason in _COMMON_FAILURE_KEYS
+        )
+        if not mapped_reasons:
+            continue
+        ordinal = record.get("finish_ordinal")
+        if isinstance(ordinal, bool) or not isinstance(ordinal, int) or ordinal < 0:
+            raise ValueError("mapped reason evidence requires a non-negative finish_ordinal")
+        refs = record.get("source_refs")
+        if not isinstance(refs, Sequence) or isinstance(refs, (str, bytes)) or not refs:
+            raise ValueError("mapped reason evidence requires at least one finish-event FileRef")
+        for reason, key in mapped_reasons:
+            group = grouped.setdefault(
+                key,
+                {"reasons": set(), "refs": {}, "ordinal": ordinal},
+            )
+            group["reasons"].add(reason)
+            group["ordinal"] = min(group["ordinal"], ordinal)
+            for reference in refs:
+                if not isinstance(reference, Mapping) or set(reference) != FILE_REF_KEYS:
+                    raise ValueError("common failure source_refs must be exact FileRefs")
+                frozen = dict(reference)
+                group["refs"][canonical_json_bytes(frozen)] = frozen
+    evidence: list[CommonFailureEvidence] = []
+    for key, group in grouped.items():
+        references = _OrdinalSourceRefs(
+            (group["refs"][identity] for identity in sorted(group["refs"])),
+            int(group["ordinal"]),
+        )
+        evidence.append(
+            CommonFailureEvidence(
+                case_id,
+                key,
+                tuple(sorted(group["reasons"])),
+                references,
+            )
+        )
+    return tuple(
+        sorted(
+            evidence,
+            key=lambda item: (
+                getattr(item.source_refs, "first_finish_ordinal", _SCORE_CAP),
+                item.common_failure_key,
+            ),
+        )
+    )
+
+
+def reduce_common_blocker(records: Sequence[CommonFailureEvidence]) -> str | None:
+    """Return the frozen blocker reason when two independent cases share a key."""
+    by_key: dict[str, dict[str, float]] = {}
+    for position, record in enumerate(records):
+        if not isinstance(record, CommonFailureEvidence):
+            raise TypeError("common blocker records must be CommonFailureEvidence")
+        ordinal = float(getattr(record.source_refs, "first_finish_ordinal", _SCORE_CAP + position))
+        cases = by_key.setdefault(record.common_failure_key, {})
+        cases[record.case_id] = min(cases.get(record.case_id, math.inf), ordinal)
+    candidates: list[tuple[float, str]] = []
+    for key, cases in by_key.items():
+        if len(cases) >= 2:
+            second_ordinal = sorted(cases.values())[1]
+            candidates.append((second_ordinal, key))
+    if not candidates:
+        return None
+    _, selected_key = min(candidates)
+    return f"common-evidence-definition-failure:{selected_key}"
+
+
+def _score_from_gates(gates: Sequence[GateRecord], kind: str) -> float | None:
+    relevant = [
+        gate
+        for gate in gates
+        if gate.comparison_kind == kind
+        and (gate.left_level, gate.right_level) == _final_pair_for_kind(kind, {})
+    ]
+    if not relevant:
+        return None
+    components: list[float] = []
+    for gate in relevant:
+        if gate.observed is None:
+            continue
+        if gate.metric == "cutoff-use":
+            component = gate.observed
+        elif gate.metric in {"overlap-161", "overlap-81"}:
+            component = max(0.0, (1.0 - gate.observed) / 0.02)
+        elif gate.operator == "<=" and gate.threshold > 0.0:
+            component = abs(gate.observed) / gate.threshold
+        else:
+            continue
+        components.append(min(_SCORE_CAP, component))
+    return min(_SCORE_CAP, max(components, default=0.0))
+
+
+def _candidate_scores(record: Mapping[str, object]) -> tuple[float | None, float | None]:
+    explicit = record.get("direction_scores")
+    if isinstance(explicit, Mapping):
+        result: list[float | None] = []
+        for kind in ("mesh", "domain"):
+            value = explicit.get(kind)
+            if value is None:
+                result.append(None)
+            else:
+                number = _finite_number(value, f"{kind}_score")
+                result.append(min(_SCORE_CAP, max(0.0, number)))
+        return result[0], result[1]
+    gates = record.get("gates", ())
+    if not isinstance(gates, Sequence) or any(not isinstance(gate, GateRecord) for gate in gates):
+        return None, None
+    return _score_from_gates(gates, "mesh"), _score_from_gates(gates, "domain")
+
+
+def _unrescuable(record: Mapping[str, object]) -> bool:
+    if record.get("artifact_valid") is False or record.get("rescuable") is False:
+        return True
+    if record.get("comparisons_available") is False:
+        return True
+    if record.get("order_failed") or record.get("per_bundle_quality_terminal"):
+        return True
+    if record.get("conclusion") in {
+        "failed",
+        "measurement-invalid",
+        "unsupported",
+        "rejected-physics",
+    }:
+        return True
+    gates = record.get("gates", ())
+    if isinstance(gates, Sequence):
+        for gate in gates:
+            if not isinstance(gate, GateRecord) or gate.passed:
+                continue
+            if gate.comparison_kind == "order" or gate.reason_code in _QUALITY_REASON_CODES:
+                return True
+    return False
+
+
+def select_adaptive_specs(case_records: Sequence[Mapping[str, object]]) -> object:
+    """Select and materialize at most two frozen adaptive specs deterministically."""
+    candidates: list[dict[str, object]] = []
+    for record in case_records:
+        if not isinstance(record, Mapping):
+            raise TypeError("case records must be mappings")
+        case_id = record.get("case_id")
+        if not isinstance(case_id, str) or not case_id or _unrescuable(record):
+            continue
+        mesh_score, domain_score = _candidate_scores(record)
+        if record.get("mesh_comparison_available") is False:
+            mesh_score = None
+        if record.get("domain_comparison_available") is False:
+            domain_score = None
+        if mesh_score is None and domain_score is None:
+            continue
+        if domain_score is None or (
+            mesh_score is not None and (mesh_score > domain_score or abs(mesh_score - domain_score) <= 1e-12)
+        ):
+            kind = "mesh"
+            score = float(mesh_score)
+        else:
+            kind = "domain"
+            score = float(domain_score)
+        candidates.append(
+            {
+                "case_id": case_id,
+                "mesh_score": mesh_score,
+                "domain_score": domain_score,
+                "score": min(_SCORE_CAP, score),
+                "kind": kind,
+            }
+        )
+    candidates.sort(key=lambda item: (-item["score"], item["case_id"]))
+    ranked = tuple({**item, "rank": rank} for rank, item in enumerate(candidates, start=1))
+    selected: list[dict[str, object]] = []
+    project_root = Path(__file__).resolve().parents[1]
+    for item in ranked[:2]:
+        spec = adaptive_spec(item["case_id"], item["kind"])
+        input_record, fingerprint = planned_input_contract(project_root, spec)
+        selected.append(
+            {
+                "rank": item["rank"],
+                "case_id": item["case_id"],
+                "kind": item["kind"],
+                "planned_id": spec.planned_id,
+                "level_id": spec.level.level_id,
+                "input_sha256": _sha256(canonical_json_bytes(input_record)),
+                "case_fingerprint": fingerprint,
+            }
+        )
+    return {"candidate_scores": ranked, "selected": tuple(selected)}
+
+
+def evaluate_h_anchor(anchor_record: Mapping[str, object]) -> dict[str, object]:
+    valid = bool(anchor_record.get("numerical_identity_valid"))
+    observed: float | None = None
+    if anchor_record.get("fine_principal_real") is not None:
+        fine_principal = _finite_number(
+            anchor_record["fine_principal_real"], "fine_principal_real"
+        )
+        observed = abs(fine_principal - 1.5129597347474169)
+        anchor_passed = observed <= 0.003
+    else:
+        anchor_passed = bool(anchor_record.get("old_1c_gate_passed"))
+    outcome = "supported" if valid and anchor_passed else "refuted" if valid else "inconclusive"
+    return {
+        "hypothesis": "H-anchor",
+        "outcome": outcome,
+        "old_1c_comparison": {
+            "reference_principal_real": 1.5129597347474169,
+            "fine_principal_real": anchor_record.get("fine_principal_real"),
+            "absolute_difference": observed,
+            "operator": "<=",
+            "threshold": 0.003,
+            "passed": anchor_passed if valid else False,
+            "reason_code": "cross-producer-anchor-disagreement",
+        },
+    }
+
+
+def evaluate_h_new_stable(case_records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    supported = any(
+        record.get("conclusion") == "accepted"
+        and bool(record.get("reliable_returned_bound_track"))
+        for record in case_records
+    )
+    complete_refutation = len(case_records) == 6 and all(
+        bool(record.get("complete"))
+        and bool(record.get("returned_window_evidence_valid"))
+        and not bool(record.get("reliable_returned_bound_track"))
+        for record in case_records
+    )
+    outcome = "supported" if supported else "refuted" if complete_refutation else "inconclusive"
+    return {"hypothesis": "H-new-stable", "outcome": outcome}
+
+
+def _drift_values(record: Mapping[str, object]) -> tuple[float, ...]:
+    values: list[float] = []
+    for item in record.get("comparison_drifts", ()):
+        value = item.get("delta_n_eff") if isinstance(item, Mapping) else item
+        number = _finite_number(value, "comparison delta_n_eff")
+        values.append(abs(number))
+    return tuple(values)
+
+
+def evaluate_h_shape_resolved(case_records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    eligible = [
+        record
+        for record in case_records
+        if record.get("conclusion") == "accepted"
+        and bool(record.get("equal_area_eligible"))
+        and bool(record.get("principal_track_stable"))
+        and record.get("d6_principal_real") is not None
+    ]
+    eligible.sort(key=lambda record: record["case_id"])
+    envelopes = {
+        str(record["case_id"]): max((1e-4, *_drift_values(record))) for record in eligible
+    }
+    pairs: list[dict[str, object]] = []
+    for index, left in enumerate(eligible):
+        for right in eligible[index + 1 :]:
+            left_id = str(left["case_id"])
+            right_id = str(right["case_id"])
+            separation = abs(float(left["d6_principal_real"]) - float(right["d6_principal_real"]))
+            threshold = envelopes[left_id] + envelopes[right_id]
+            pairs.append(
+                {
+                    "left_case_id": left_id,
+                    "right_case_id": right_id,
+                    "d6_separation": separation,
+                    "envelope_sum": threshold,
+                    "resolved": separation > threshold,
+                }
+            )
+    outcome = (
+        "inconclusive"
+        if len(eligible) < 2
+        else "supported"
+        if any(pair["resolved"] for pair in pairs)
+        else "refuted"
+    )
+    return {
+        "hypothesis": "H-shape-resolved",
+        "outcome": outcome,
+        "eligible_case_ids": tuple(str(record["case_id"]) for record in eligible),
+        "envelopes": envelopes,
+        "pairs": tuple(pairs),
+    }
+
+
+def evaluate_h_window_topology(case_records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    eligible = [
+        record
+        for record in case_records
+        if record.get("conclusion") == "accepted"
+        and bool(record.get("d6_bound_tracks_stable"))
+        and record.get("geometry_connectivity") in {"connected", "disconnected"}
+        and isinstance(record.get("d6_returned_bound_track_count"), int)
+    ]
+    eligible.sort(key=lambda record: record["case_id"])
+    pairs: list[dict[str, object]] = []
+    for left in eligible:
+        for right in eligible:
+            if left["geometry_connectivity"] != "connected" or right["geometry_connectivity"] != "disconnected":
+                continue
+            left_count = int(left["d6_returned_bound_track_count"])
+            right_count = int(right["d6_returned_bound_track_count"])
+            pairs.append(
+                {
+                    "connected_case_id": left["case_id"],
+                    "disconnected_case_id": right["case_id"],
+                    "connected_count": left_count,
+                    "disconnected_count": right_count,
+                    "different": left_count != right_count,
+                }
+            )
+    return {
+        "hypothesis": "H-window-topology",
+        "outcome": "supported" if any(pair["different"] for pair in pairs) else "inconclusive",
+        "pairs": tuple(pairs),
+    }
+
+
+def count_claim_events(events: Sequence[Mapping[str, object]]) -> int:
+    return sum(_mapping_value(event, "kind") == "claim" for event in events)
+
+
+def count_retry_claims(events: Sequence[Mapping[str, object]]) -> int:
+    return sum(
+        _mapping_value(event, "kind") == "claim"
+        and (
+            _mapping_value(event, "retry_parent") is not None
+            or int(_mapping_value(event, "attempt_number", 1)) > 1
+        )
+        for event in events
+    )
+
+
+def decide_stage(
+    case_records: Sequence[Mapping[str, object]],
+    audit_valid: bool,
+) -> object:
+    """Apply the frozen blocked/stop/advance priority without authorizing S2."""
+    records = tuple(case_records)
+    if not audit_valid:
+        return {
+            "decision": "blocked",
+            "blocker_reason": "preflight-or-audit-invalid",
+            "recommendation_only": False,
+            "s2_authorized": False,
+        }
+    common_records = tuple(
+        evidence
+        for record in records
+        for evidence in record.get("common_failure_evidence", ())
+    )
+    common_blocker = reduce_common_blocker(common_records)
+    if common_blocker is not None:
+        return {
+            "decision": "blocked",
+            "blocker_reason": common_blocker,
+            "recommendation_only": False,
+            "s2_authorized": False,
+        }
+    stop = (
+        any(bool(record.get("termination_requested")) for record in records)
+        or any(
+            int(record.get("claims_used", 0)) >= 34 and not bool(record.get("evidence_complete"))
+            for record in records
+        )
+        or any(bool(record.get("anchor_mismatch")) or record.get("anchor_accepted") is False for record in records)
+        or not any(bool(record.get("usable_new_shape")) for record in records)
+        or not records
+    )
+    complete_enabled = any(record.get("stage_state") == "complete-enabled" for record in records)
+    final_audit_complete = bool(records) and all(
+        bool(record.get("final_audit_complete")) for record in records
+    )
+    if stop or not complete_enabled or not final_audit_complete:
+        return {
+            "decision": "stop-complete",
+            "blocker_reason": None,
+            "recommendation_only": False,
+            "s2_authorized": False,
+        }
+    return {
+        "decision": "advance",
+        "blocker_reason": None,
+        "recommendation_only": True,
+        "s2_authorized": False,
     }

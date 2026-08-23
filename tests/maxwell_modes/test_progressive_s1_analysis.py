@@ -1777,3 +1777,880 @@ def test_invalid_subspace_and_canonical_persistence_keeps_exact_raw_matrix_bytes
     assert persisted_t.tobytes() == np.ascontiguousarray(canonical["T"]).tobytes()
     assert stored_subspace["arrays_valid"] is False
     assert stored_canonical["arrays_valid"] is False
+
+
+def _gate_tracks(
+    *,
+    case_id: str = "s1-circle-equal-area",
+    kind: str = "mesh",
+    left_level: str = "m1-medium",
+    right_level: str = "m1-fine",
+    left_neff: complex = 1.5 + 0.0j,
+    right_neff: complex = 1.5 + 0.0j,
+    left_bound: bool = True,
+    right_bound: bool = True,
+    left_area: float = 0.2,
+    right_area: float = 0.2,
+    left_confinement: float = 0.8,
+    right_confinement: float = 0.8,
+    left_te: float = 0.7,
+    right_te: float = 0.7,
+    left_power_error: float = 0.0,
+    right_power_error: float = 0.0,
+    left_residual: float = 0.0,
+    right_residual: float = 0.0,
+    overlap_161: float = 1.0,
+    overlap_81: float = 1.0,
+    identity_resolved: bool = True,
+    measurement_status: str = "accepted",
+    measurement_reasons: tuple[str, ...] = (),
+) -> dict[str, object]:
+    def member(
+        neff: complex,
+        bound: bool,
+        area: float,
+        confinement: float,
+        te: float,
+        power_error: float,
+        residual: float,
+    ) -> dict[str, object]:
+        return {
+            "raw_mode_index": 0,
+            "n_eff": {"real": neff.real, "imag": neff.imag},
+            "bound": bound,
+            "effective_area_um2": area,
+            "confinement": confinement,
+            "te_fraction": te,
+            "power_error": power_error,
+            "eigenpair_residual": residual,
+        }
+
+    return {
+        "case_id": case_id,
+        "tracks": (
+            {
+                "track_id": "track-000",
+                "endpoints": (
+                    {
+                        "level_id": left_level,
+                        "bundle_status": "accepted",
+                        "reason_codes": (),
+                        "members": (
+                            member(
+                                left_neff,
+                                left_bound,
+                                left_area,
+                                left_confinement,
+                                left_te,
+                                left_power_error,
+                                left_residual,
+                            ),
+                        ),
+                    },
+                    {
+                        "level_id": right_level,
+                        "bundle_status": "accepted",
+                        "reason_codes": (),
+                        "members": (
+                            member(
+                                right_neff,
+                                right_bound,
+                                right_area,
+                                right_confinement,
+                                right_te,
+                                right_power_error,
+                                right_residual,
+                            ),
+                        ),
+                    },
+                ),
+            },
+        ),
+        "comparisons": (
+            {
+                "left": {"level_id": left_level},
+                "right": {"level_id": right_level},
+                "identity_resolved": identity_resolved,
+                "tracking_reason_codes": () if identity_resolved else ("mode-identity-unresolved",),
+                "measurement_status": measurement_status,
+                "measurement_reason_codes": measurement_reasons,
+                "cluster_edges": (
+                    {
+                        "left_raw_mode_indices": (0,),
+                        "right_raw_mode_indices": (0,),
+                        "grids": {
+                            "161": {"overlap": overlap_161},
+                            "81": {"overlap": overlap_81},
+                        },
+                    },
+                ),
+                "assignments": (
+                    {
+                        "track_id": "track-000",
+                        "dummy": False,
+                        "identity_resolved": identity_resolved,
+                        "stable": identity_resolved and overlap_161 >= 0.98 and overlap_81 >= 0.98,
+                        "left_raw_mode_indices": (0,),
+                        "right_raw_mode_indices": (0,),
+                        "bottleneck": {
+                            "pairs": ((0, 0),),
+                            "maximum_delta_n_eff": abs(right_neff - left_neff),
+                        },
+                    },
+                ),
+                "canonical_clusters": (),
+            },
+        ),
+        "comparison_kind": kind,
+    }
+
+
+@pytest.mark.parametrize(
+    ("metric", "limit", "kwargs"),
+    (
+        ("imaginary-neff", 1e-8, {"right_neff": 1.5 + 1e-8j}),
+        ("eigen-residual", 1e-8, {"right_residual": 1e-8}),
+        ("power-normalization", 1e-6, {"right_power_error": 1e-6}),
+        ("delta-neff", 1e-4, {"left_neff": 0.0, "right_neff": 1e-4}),
+        (
+            "effective-area-drift",
+            0.01,
+            {"left_area": 9.699316359596756, "right_area": 9.603283524353223},
+        ),
+        ("confinement-drift", 0.01, {"left_confinement": 0.01, "right_confinement": 0.0}),
+        ("te-fraction-drift", 0.01, {"left_te": 0.01, "right_te": 0.0}),
+    ),
+)
+def test_compare_tracks_upper_gates_pass_equality_and_fail_next_float(
+    metric: str, limit: float, kwargs: dict[str, object]
+) -> None:
+    from scripts.progressive_s1_analysis import compare_tracks
+
+    exact = compare_tracks(_gate_tracks(**kwargs), "mesh", "m1-medium", "m1-fine")
+    gate = next(item for item in exact if item.metric == metric and item.track_id == "track-000")
+    assert gate.observed == pytest.approx(limit)
+    assert gate.passed is True
+
+    violated = dict(kwargs)
+    key = next(key for key in kwargs if key.startswith("right") or key.startswith("left"))
+    value = kwargs[key]
+    if metric == "imaginary-neff":
+        violated["right_neff"] = complex(value.real, np.nextafter(limit, np.inf))
+    elif metric == "delta-neff":
+        right_neff = complex(kwargs["right_neff"])
+        violated["right_neff"] = complex(np.nextafter(right_neff.real, np.inf), right_neff.imag)
+    elif metric == "effective-area-drift":
+        violated["left_area"] = np.nextafter(kwargs["left_area"], np.inf)
+    else:
+        base = {"right_residual": 0.0, "right_power_error": 0.0}.get(key)
+        if base is not None:
+            violated[key] = np.nextafter(limit, np.inf)
+        elif key == "left_confinement":
+            violated[key] = np.nextafter(limit, np.inf)
+        else:
+            violated[key] = np.nextafter(limit, np.inf)
+    failed = compare_tracks(_gate_tracks(**violated), "mesh", "m1-medium", "m1-fine")
+    failed_gate = next(item for item in failed if item.metric == metric and item.track_id == "track-000")
+    assert failed_gate.passed is False
+
+
+@pytest.mark.parametrize("grid", [161, 81])
+def test_compare_tracks_overlap_gates_pass_equality_and_fail_next_float_below(grid: int) -> None:
+    from scripts.progressive_s1_analysis import compare_tracks
+
+    key = f"overlap_{grid}"
+    exact = compare_tracks(
+        _gate_tracks(**{key: 0.98}), "mesh", "m1-medium", "m1-fine"
+    )
+    assert next(item for item in exact if item.metric == key.replace("_", "-")).passed is True
+    failed = compare_tracks(
+        _gate_tracks(**{key: np.nextafter(0.98, -np.inf)}),
+        "mesh",
+        "m1-medium",
+        "m1-fine",
+    )
+    assert next(item for item in failed if item.metric == key.replace("_", "-")).passed is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "levels", "expected"),
+    (
+        ("mesh", ("m1-medium", "m1-fine"), "grid-sensitive"),
+        ("mesh", ("m1-fine", "m1-ultrafine"), "grid-sensitive"),
+        ("domain", ("m1-fine", "d6-fine"), "sensitivity-failed"),
+        ("domain", ("d6-fine", "d8-fine"), "sensitivity-failed"),
+        ("order", ("m1-fine", "o2-fine"), "sensitivity-failed"),
+    ),
+)
+def test_final_formal_bound_crossings_have_exact_directional_status(
+    kind: str, levels: tuple[str, str], expected: str
+) -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    tracks = _gate_tracks(
+        kind=kind,
+        left_level=levels[0],
+        right_level=levels[1],
+        left_bound=True,
+        right_bound=False,
+        left_neff=1.44005,
+        right_neff=1.43995,
+    )
+    gates = compare_tracks(tracks, kind, *levels)
+    status, reason, _ = classify_case(
+        tracks["case_id"], gates, {levels[0]: "accepted", levels[1]: "accepted"}
+    )
+    assert status == expected
+    assert reason == "bound-classification-crossing"
+
+
+def test_classifier_uses_rescue_pairs_but_preserves_original_failure_evidence() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    formal = compare_tracks(
+        _gate_tracks(right_neff=1.5002), "mesh", "m1-medium", "m1-fine"
+    )
+    rescue = compare_tracks(
+        _gate_tracks(left_level="m1-fine", right_level="m1-ultrafine"),
+        "mesh",
+        "m1-fine",
+        "m1-ultrafine",
+    )
+    status, reason, level = classify_case(
+        "s1-circle-equal-area",
+        (*formal, *rescue),
+        {"m1-medium": "accepted", "m1-fine": "accepted", "m1-ultrafine": "accepted"},
+    )
+    assert any(item.passed is False for item in formal)
+    assert (status, reason, level) == ("accepted", "all-applicable-gates-passed", "numerically-qualified")
+
+
+def test_all_returned_bound_tracks_must_pass_not_only_principal() -> None:
+    from scripts.progressive_s1_analysis import GateRecord, classify_case
+
+    gates = (
+        GateRecord("c", "principal", "mesh", "m1-medium", "m1-fine", "delta-neff", 0.0, "<=", 1e-4, True, "neff-drift"),
+        GateRecord("c", "secondary", "mesh", "m1-medium", "m1-fine", "delta-neff", 2e-4, "<=", 1e-4, False, "neff-drift"),
+    )
+    assert classify_case("c", gates, {"m1-medium": "accepted", "m1-fine": "accepted"})[:2] == (
+        "grid-sensitive",
+        "neff-drift",
+    )
+
+
+def test_no_bound_is_unsupported_only_after_valid_numerical_evidence() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    tracks = _gate_tracks(left_bound=False, right_bound=False, left_neff=1.42, right_neff=1.42001)
+    gates = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    assert classify_case(
+        tracks["case_id"], gates, {"m1-medium": "accepted", "m1-fine": "accepted"}
+    ) == (
+        "unsupported",
+        "spectral-coverage-insufficient-for-no-bound",
+        "numerically-qualified",
+    )
+
+    for kwargs, reason in (
+        ({"right_residual": np.nextafter(1e-8, np.inf)}, "eigen-residual-quality"),
+        ({"right_power_error": np.nextafter(1e-6, np.inf)}, "power-normalization-quality"),
+        (
+            {
+                "measurement_status": "measurement-invalid",
+                "measurement_reasons": ("power-overlap-invalid",),
+            },
+            "power-overlap-invalid",
+        ),
+    ):
+        invalid_tracks = _gate_tracks(
+            left_bound=False,
+            right_bound=False,
+            left_neff=1.42,
+            right_neff=1.42001,
+            **kwargs,
+        )
+        invalid = compare_tracks(invalid_tracks, "mesh", "m1-medium", "m1-fine")
+        assert classify_case(
+            invalid_tracks["case_id"],
+            invalid,
+            {"m1-medium": "accepted", "m1-fine": "accepted"},
+        )[:2] == ("measurement-invalid", reason)
+
+
+@pytest.mark.parametrize(
+    ("measurement_reason", "expected_reason"),
+    (
+        ("gram-not-hermitian", "canonical-individual-metrics-unidentifiable"),
+        ("gram-not-positive-definite", "canonical-individual-metrics-unidentifiable"),
+        ("gram-condition-number", "canonical-individual-metrics-unidentifiable"),
+        ("canonical-tau-range", "canonical-individual-metrics-unidentifiable"),
+        ("canonical-generalized-residual", "canonical-individual-metrics-unidentifiable"),
+        ("canonical-tau-gap", "canonical-individual-metrics-unidentifiable"),
+        ("canonical-individual-identity-unstable", "canonical-individual-metrics-unidentifiable"),
+    ),
+)
+def test_stable_degenerate_subspace_with_nonunique_individuals_is_measurement_invalid(
+    measurement_reason: str, expected_reason: str
+) -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    tracks = _gate_tracks(
+        measurement_status="measurement-invalid", measurement_reasons=(measurement_reason,)
+    )
+    gates = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    assert classify_case(
+        tracks["case_id"], gates, {"m1-medium": "accepted", "m1-fine": "accepted"}
+    )[:2] == ("measurement-invalid", expected_reason)
+
+
+def test_classifier_closed_statuses_and_frozen_priority() -> None:
+    from scripts.progressive_s1_analysis import GateRecord, classify_case
+
+    pass_gate = GateRecord("c", "t", "mesh", "m1-medium", "m1-fine", "delta-neff", 0.0, "<=", 1e-4, True, "neff-drift")
+    fail_mesh = replace(pass_gate, observed=2e-4, passed=False)
+    fail_domain = replace(fail_mesh, comparison_kind="domain", left_level="m1-fine", right_level="d6-fine")
+    invalid = replace(fail_mesh, metric="eigen-residual", reason_code="eigen-residual-quality")
+    no_bound = replace(fail_mesh, metric="requested-bound-track", reason_code="no-bound-found-in-requested-eight")
+    table = (
+        ({"workflow": "unsupported"}, ("unsupported", "unsupported-geometry-or-physics")),
+        ({"m1-fine": "failed"}, ("failed", "producer-bundle-incomplete")),
+        ({"m1-fine": "measurement-invalid"}, ("measurement-invalid", "bundle-measurement-invalid")),
+        ({"m1-fine": "accepted", "d6-fine": "accepted"}, ("sensitivity-failed", "neff-drift"), fail_domain),
+        ({"m1-medium": "accepted", "m1-fine": "accepted"}, ("grid-sensitive", "neff-drift"), fail_mesh),
+        ({"m1-medium": "accepted", "m1-fine": "accepted"}, ("measurement-invalid", "eigen-residual-quality"), invalid),
+        ({"m1-medium": "accepted", "m1-fine": "accepted"}, ("unsupported", "spectral-coverage-insufficient-for-no-bound"), no_bound),
+        ({"m1-medium": "accepted", "m1-fine": "accepted", "independent-physical-gate": "rejected-physics"}, ("rejected-physics", "independent-physical-gate")),
+        ({"m1-medium": "accepted", "m1-fine": "accepted"}, ("accepted", "all-applicable-gates-passed"), pass_gate),
+    )
+    for row in table:
+        states, expected, *specific = row
+        assert classify_case("c", specific or (pass_gate,), states)[:2] == expected
+
+
+def _file_ref(name: str) -> dict[str, object]:
+    return {"relative_path": f"ledger/{name}.json", "bytes": 1, "sha256": "a" * 64}
+
+
+COMMON_REASON_MAP = {
+    "artifact-file-set-contract": "artifact:file-set:v1",
+    "artifact-manifest-contract": "artifact:manifest:v1",
+    "artifact-input-contract": "artifact:canonical-input:v1",
+    "artifact-fingerprint-contract": "artifact:fingerprint:v1",
+    "artifact-environment-contract": "artifact:producer-environment:v1",
+    "artifact-field-array-contract": "artifact:field-array:v1",
+    "artifact-mode-index-contract": "artifact:mode-index:v1",
+    "measurement-field-axis-contract": "measurement:field-axis:v1",
+    "measurement-poynting-definition-contract": "measurement:poynting-definition:v1",
+    "measurement-overlap-definition-contract": "measurement:overlap-definition:v1",
+    "measurement-core-mask-definition-contract": "measurement:core-mask-definition:v1",
+}
+
+
+@pytest.mark.parametrize("reason,key", tuple(COMMON_REASON_MAP.items()))
+def test_common_failure_whitelist_maps_each_reason_to_exact_key(reason: str, key: str) -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence
+
+    evidence = common_failure_evidence(
+        "case-a", ({"reason_code": reason, "finish_ordinal": 7, "source_refs": [_file_ref("7-finish")]},)
+    )
+    assert len(evidence) == 1
+    assert evidence[0].case_id == "case-a"
+    assert evidence[0].common_failure_key == key
+    assert evidence[0].triggering_reason_codes == (reason,)
+    assert tuple(evidence[0].source_refs) == (_file_ref("7-finish"),)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    (
+        "producer-bundle-incomplete",
+        "process-exit-nonzero",
+        "retry-exhausted",
+        "imaginary-neff-quality",
+        "eigen-residual-quality",
+        "power-normalization-quality",
+        "power-overlap-invalid",
+        "gram-not-positive-definite",
+        "canonical-individual-metrics-unidentifiable",
+        "mode-identity-unresolved",
+        "grid-sensitive",
+        "sensitivity-failed",
+        "bound-classification-crossing",
+        "no-bound-found-in-requested-eight",
+        "realized-area-mismatch",
+        "cross-producer-anchor-disagreement",
+        "rejected-physics",
+        "performance-gate",
+    ),
+)
+def test_common_failure_excludes_numerical_process_and_physics_reasons(reason: str) -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence
+
+    assert common_failure_evidence(
+        "case-a", ({"reason_code": reason, "finish_ordinal": 1, "source_refs": [_file_ref("1-finish")]},)
+    ) == ()
+
+
+def test_common_failure_deduplicates_case_attempts_and_reducer_uses_frozen_tie_break() -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence, reduce_common_blocker
+
+    reason_a, key_a = next(iter(COMMON_REASON_MAP.items()))
+    reason_b, key_b = tuple(COMMON_REASON_MAP.items())[1]
+    first = common_failure_evidence(
+        "case-a",
+        (
+            {"reason_code": reason_a, "finish_ordinal": 1, "source_refs": [_file_ref("1-finish")]},
+            {"reason_code": reason_a, "finish_ordinal": 3, "source_refs": [_file_ref("3-finish")]},
+            {"reason_code": reason_b, "finish_ordinal": 2, "source_refs": [_file_ref("2-finish")]},
+        ),
+    )
+    second = common_failure_evidence(
+        "case-b",
+        (
+            {"reason_code": reason_a, "finish_ordinal": 10, "source_refs": [_file_ref("10-finish")]},
+            {"reason_code": reason_b, "finish_ordinal": 9, "source_refs": [_file_ref("9-finish")]},
+        ),
+    )
+    assert len(first) == 2
+    assert next(item for item in first if item.common_failure_key == key_a).source_refs == (
+        _file_ref("1-finish"),
+        _file_ref("3-finish"),
+    )
+    assert reduce_common_blocker((*first, *second)) == f"common-evidence-definition-failure:{key_b}"
+    simultaneous = common_failure_evidence(
+        "case-b",
+        (
+            {"reason_code": reason_a, "finish_ordinal": 10, "source_refs": [_file_ref("10a-finish")]},
+            {"reason_code": reason_b, "finish_ordinal": 10, "source_refs": [_file_ref("10b-finish")]},
+        ),
+    )
+    assert reduce_common_blocker((*first, *simultaneous)) == (
+        f"common-evidence-definition-failure:{min(key_a, key_b)}"
+    )
+    assert reduce_common_blocker(first) is None
+
+
+def _selection_case(
+    case_id: str,
+    *,
+    mesh_score: float,
+    domain_score: float,
+    rescuable: bool = True,
+) -> dict[str, object]:
+    return {
+        "case_id": case_id,
+        "artifact_valid": True,
+        "mesh_comparison_available": True,
+        "domain_comparison_available": True,
+        "rescuable": rescuable,
+        "direction_scores": {"mesh": mesh_score, "domain": domain_score},
+    }
+
+
+def test_adaptive_selection_caps_cutoff_scores_and_uses_frozen_ties() -> None:
+    from scripts.progressive_s1_analysis import select_adaptive_specs
+
+    records = (
+        _selection_case("s1-circle-equal-area", mesh_score=1e12, domain_score=4.0),
+        _selection_case("s1-ellipse-equal-area-ar2p2", mesh_score=1e12, domain_score=1e12),
+        _selection_case("s1-hybrid-disconnected-g0p10", mesh_score=20.0, domain_score=30.0),
+        _selection_case("s1-ridge-equal-area", mesh_score=40.0, domain_score=40.0, rescuable=False),
+    )
+    result = select_adaptive_specs(records)
+    assert [item["case_id"] for item in result["selected"]] == [
+        "s1-circle-equal-area",
+        "s1-ellipse-equal-area-ar2p2",
+    ]
+    assert [item["kind"] for item in result["selected"]] == ["mesh", "mesh"]
+    assert all(item["score"] <= 1e12 for item in result["candidate_scores"])
+    assert len(result["selected"]) <= 2
+    after_extra_result = tuple({**record, "adaptive_result": {"status": "accepted"}} for record in records)
+    assert select_adaptive_specs(after_extra_result) == result
+
+
+def test_compare_tracks_cutoff_score_is_finite_at_and_near_cutoff() -> None:
+    from scripts.progressive_s1_analysis import compare_tracks, select_adaptive_specs
+
+    exact_tracks = _gate_tracks(left_bound=True, right_bound=False, left_neff=1.44, right_neff=1.4399)
+    exact_gates = compare_tracks(exact_tracks, "mesh", "m1-medium", "m1-fine")
+    exact_cutoff = next(item for item in exact_gates if item.metric == "cutoff-use")
+    assert exact_cutoff.observed == 1e12
+    assert np.isfinite(exact_cutoff.observed)
+
+    near_tracks = _gate_tracks(left_bound=True, right_bound=False, left_neff=1.440000000002, right_neff=-1.0)
+    near_gates = compare_tracks(near_tracks, "mesh", "m1-medium", "m1-fine")
+    near_cutoff = next(item for item in near_gates if item.metric == "cutoff-use")
+    assert near_cutoff.observed == 1e12
+    selected = select_adaptive_specs(
+        ({"case_id": exact_tracks["case_id"], "artifact_valid": True, "rescuable": True, "gates": exact_gates},)
+    )
+    assert selected["selected"][0]["kind"] == "mesh"
+
+
+def test_no_bound_cutoff_margin_is_strict_at_equality() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    equal_tracks = _gate_tracks(
+        left_bound=False,
+        right_bound=False,
+        left_neff=1.42,
+        right_neff=1.43,
+    )
+    equal = compare_tracks(equal_tracks, "mesh", "m1-medium", "m1-fine")
+    equal_cutoff = next(item for item in equal if item.metric == "cutoff-use")
+    assert equal_cutoff.observed == 1.0
+    assert equal_cutoff.operator == "<"
+    assert equal_cutoff.passed is False
+    assert next(item for item in equal if item.metric == "requested-bound-track").passed is True
+
+    outside_neff = np.nextafter(1.4399, -np.inf)
+    outside_tracks = _gate_tracks(
+        left_bound=False,
+        right_bound=False,
+        left_neff=outside_neff,
+        right_neff=outside_neff,
+    )
+    outside = compare_tracks(outside_tracks, "mesh", "m1-medium", "m1-fine")
+    assert next(item for item in outside if item.metric == "cutoff-use").passed is True
+    assert classify_case(
+        outside_tracks["case_id"], outside, {"m1-medium": "accepted", "m1-fine": "accepted"}
+    )[:2] == ("unsupported", "spectral-coverage-insufficient-for-no-bound")
+
+
+def test_unrescuable_order_artifact_and_quality_cases_are_excluded() -> None:
+    from scripts.progressive_s1_analysis import select_adaptive_specs
+
+    records = tuple(
+        {
+            **_selection_case(f"case-{index}", mesh_score=100.0 - index, domain_score=1.0),
+            excluded_key: excluded_value,
+        }
+        for index, (excluded_key, excluded_value) in enumerate(
+            (
+                ("artifact_valid", False),
+                ("order_failed", True),
+                ("per_bundle_quality_terminal", True),
+                ("comparisons_available", False),
+            )
+        )
+    )
+    assert select_adaptive_specs(records)["selected"] == ()
+
+
+def test_hypothesis_truth_tables_and_common_d6_evidence() -> None:
+    from scripts.progressive_s1_analysis import (
+        evaluate_h_anchor,
+        evaluate_h_new_stable,
+        evaluate_h_shape_resolved,
+        evaluate_h_window_topology,
+    )
+
+    assert evaluate_h_anchor({"numerical_identity_valid": True, "old_1c_gate_passed": True})["outcome"] == "supported"
+    assert evaluate_h_anchor({"numerical_identity_valid": True, "old_1c_gate_passed": False})["outcome"] == "refuted"
+    assert evaluate_h_anchor({"numerical_identity_valid": False, "old_1c_gate_passed": False})["outcome"] == "inconclusive"
+
+    stable = {"case_id": "new", "conclusion": "accepted", "reliable_returned_bound_track": True, "complete": True, "returned_window_evidence_valid": True}
+    assert evaluate_h_new_stable((stable,))["outcome"] == "supported"
+    refuting = tuple({**stable, "case_id": f"new-{i}", "conclusion": "unsupported", "reliable_returned_bound_track": False} for i in range(6))
+    assert evaluate_h_new_stable(refuting)["outcome"] == "refuted"
+    assert evaluate_h_new_stable(refuting[:-1])["outcome"] == "inconclusive"
+
+    shape_cases = (
+        {
+            "case_id": "a",
+            "conclusion": "accepted",
+            "equal_area_eligible": True,
+            "principal_track_stable": True,
+            "d6_principal_real": 1.50,
+            "comparison_drifts": [
+                {"pair": "m1-medium:m1-fine", "delta_n_eff": 9e-3, "superseded": True},
+                {"pair": "m1-fine:m1-ultrafine", "delta_n_eff": 1e-3},
+                {"pair": "m1-fine:d6-fine", "delta_n_eff": 2e-3},
+            ],
+        },
+        {
+            "case_id": "b",
+            "conclusion": "accepted",
+            "equal_area_eligible": True,
+            "principal_track_stable": True,
+            "d6_principal_real": 1.52,
+            "comparison_drifts": [3e-3],
+        },
+    )
+    shape = evaluate_h_shape_resolved(shape_cases)
+    assert shape["outcome"] == "supported"
+    assert shape["envelopes"] == {"a": 9e-3, "b": 3e-3}
+    equal_boundary = (
+        {**shape_cases[0], "d6_principal_real": 0.0},
+        {**shape_cases[1], "d6_principal_real": 0.012},
+    )
+    assert evaluate_h_shape_resolved(equal_boundary)["outcome"] == "refuted"
+    assert evaluate_h_shape_resolved(shape_cases[:1])["outcome"] == "inconclusive"
+
+    topology = (
+        {"case_id": "connected", "conclusion": "accepted", "geometry_connectivity": "connected", "d6_bound_tracks_stable": True, "d6_returned_bound_track_count": 2},
+        {"case_id": "disconnected", "conclusion": "accepted", "geometry_connectivity": "disconnected", "d6_bound_tracks_stable": True, "d6_returned_bound_track_count": 1},
+    )
+    assert evaluate_h_window_topology(topology)["outcome"] == "supported"
+    assert evaluate_h_window_topology((topology[0], {**topology[1], "d6_returned_bound_track_count": 2}))["outcome"] == "inconclusive"
+    assert evaluate_h_window_topology((topology[0], {**topology[1], "d6_bound_tracks_stable": False}))["outcome"] == "inconclusive"
+
+
+def test_claim_and_retry_counts_and_anchor_retry_invariant() -> None:
+    from scripts.progressive_s1_analysis import count_claim_events, count_retry_claims
+
+    events = tuple(
+        {"kind": "claim", "phase": "main" if index >= 4 else "anchor", "attempt_number": 1, "retry_parent": None}
+        for index in range(32)
+    ) + (
+        {"kind": "claim", "phase": "main", "attempt_number": 2, "retry_parent": {"attempt_id": "a"}},
+        {"kind": "claim", "phase": "adaptive", "attempt_number": 2, "retry_parent": {"attempt_id": "b"}},
+        {"kind": "finish", "phase": "adaptive", "attempt_number": 2, "retry_parent": {"attempt_id": "b"}},
+    )
+    assert count_claim_events(events) <= 34
+    assert count_claim_events(events) == 34
+    assert count_retry_claims(events) <= 2
+    anchor_events = tuple(event for event in events if event.get("phase") == "anchor")
+    assert not any(event["attempt_number"] > 1 for event in anchor_events)
+
+
+def test_stage_decision_priority_and_all_stop_states() -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence, decide_stage
+
+    reason = "artifact-file-set-contract"
+    repeated = (
+        {"case_id": "a", "common_failure_evidence": common_failure_evidence("a", ({"reason_code": reason, "finish_ordinal": 1, "source_refs": [_file_ref("1-finish")]},))},
+        {"case_id": "b", "common_failure_evidence": common_failure_evidence("b", ({"reason_code": reason, "finish_ordinal": 2, "source_refs": [_file_ref("2-finish")]},))},
+    )
+    blocked = decide_stage(repeated, True)
+    assert blocked["decision"] == "blocked"
+    assert blocked["blocker_reason"] == "common-evidence-definition-failure:artifact:file-set:v1"
+
+    base = {
+        "case_id": "s1-rectangle-anchor",
+        "conclusion": "accepted",
+        "stage_state": "complete-enabled",
+        "anchor_accepted": True,
+        "usable_new_shape": True,
+        "final_audit_complete": True,
+        "evidence_complete": True,
+        "claims_used": 30,
+    }
+    assert decide_stage(({**base, "anchor_accepted": False, "anchor_mismatch": True},), True)["decision"] == "stop-complete"
+    assert decide_stage(({**base, "usable_new_shape": False},), True)["decision"] == "stop-complete"
+    assert decide_stage(({**base, "stage_state": "adaptive-enabled", "termination_requested": True, "selected_adaptive_terminal": False},), True)["decision"] == "stop-complete"
+    assert decide_stage(({**base, "claims_used": 34, "evidence_complete": False},), True)["decision"] == "stop-complete"
+    advance = decide_stage((base,), True)
+    assert advance == {
+        "decision": "advance",
+        "blocker_reason": None,
+        "recommendation_only": True,
+        "s2_authorized": False,
+    }
+
+
+def test_two_null_or_different_common_keys_do_not_block() -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence, decide_stage
+
+    records = (
+        {"case_id": "a", "common_failure_evidence": ()},
+        {"case_id": "b", "common_failure_evidence": common_failure_evidence("b", ({"reason_code": "artifact-file-set-contract", "finish_ordinal": 2, "source_refs": [_file_ref("2-finish")]},))},
+        {"case_id": "c", "common_failure_evidence": common_failure_evidence("c", ({"reason_code": "artifact-manifest-contract", "finish_ordinal": 3, "source_refs": [_file_ref("3-finish")]},))},
+    )
+    assert decide_stage(records, True)["decision"] != "blocked"
+
+
+def test_classifier_returns_null_while_required_evidence_is_not_terminal() -> None:
+    from scripts.progressive_s1_analysis import GateRecord, classify_case
+
+    assert classify_case("c", (), {}) == (None, "evidence-incomplete", None)
+    assert classify_case("c", (), {"m1-fine": "spawned"}) == (
+        None,
+        "evidence-incomplete",
+        None,
+    )
+    mesh_gate = GateRecord(
+        "c",
+        "track-000",
+        "mesh",
+        "m1-medium",
+        "m1-fine",
+        "delta-neff",
+        0.0,
+        "<=",
+        1e-4,
+        True,
+        "neff-drift",
+    )
+    assert classify_case(
+        "c",
+        (mesh_gate,),
+        {"m1-medium": "accepted", "m1-fine": "accepted", "d6-fine": "accepted"},
+    ) == (None, "evidence-incomplete", None)
+
+
+def test_anchor_comparison_boundary_and_case_status_are_exact() -> None:
+    from scripts.progressive_s1_analysis import GateRecord, classify_case, evaluate_h_anchor
+
+    anchor = 1.5129597347474169
+    exact = evaluate_h_anchor(
+        {"numerical_identity_valid": True, "fine_principal_real": anchor + 0.003}
+    )
+    assert exact["outcome"] == "supported"
+    assert exact["old_1c_comparison"]["passed"] is True
+    violation = evaluate_h_anchor(
+        {
+            "numerical_identity_valid": True,
+            "fine_principal_real": np.nextafter(anchor + 0.003, np.inf),
+        }
+    )
+    assert violation["outcome"] == "refuted"
+    assert violation["old_1c_comparison"]["passed"] is False
+
+    gate = GateRecord(
+        "s1-rectangle-anchor",
+        "track-000",
+        "anchor",
+        "old-1c",
+        "m1-fine",
+        "anchor-neff-drift",
+        np.nextafter(0.003, np.inf),
+        "<=",
+        0.003,
+        False,
+        "cross-producer-anchor-disagreement",
+    )
+    assert classify_case(
+        "s1-rectangle-anchor", (gate,), {"m1-fine": "accepted"}
+    )[:2] == ("sensitivity-failed", "cross-producer-anchor-disagreement")
+
+
+def test_compare_tracks_rejects_unmatched_returned_bound_track() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    tracks = _gate_tracks()
+    unmatched_member = deepcopy(tracks["tracks"][0]["endpoints"][0]["members"][0])
+    unmatched_member["raw_mode_index"] = 1
+    unmatched = {
+        "track_id": "track-unmatched",
+        "endpoints": (
+            {
+                **tracks["tracks"][0]["endpoints"][0],
+                "raw_mode_indices": (1,),
+                "members": (unmatched_member,),
+            },
+        ),
+    }
+    tracks["tracks"] = (*tracks["tracks"], unmatched)
+    tracks["comparisons"][0]["identity_resolved"] = False
+    tracks["comparisons"][0]["tracking_reason_codes"] = ("mode-identity-unresolved",)
+    gates = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    assert classify_case(
+        tracks["case_id"], gates, {"m1-medium": "accepted", "m1-fine": "accepted"}
+    )[:2] == ("measurement-invalid", "mode-identity-unresolved")
+
+
+def test_classifier_ignores_superseded_no_bound_marker_after_successful_rescue() -> None:
+    from scripts.progressive_s1_analysis import classify_case, compare_tracks
+
+    formal_tracks = _gate_tracks(left_bound=False, right_bound=False, left_neff=1.42, right_neff=1.42001)
+    rescue_tracks = _gate_tracks(
+        left_level="m1-fine",
+        right_level="m1-ultrafine",
+        left_bound=True,
+        right_bound=True,
+    )
+    formal = compare_tracks(formal_tracks, "mesh", "m1-medium", "m1-fine")
+    rescue = compare_tracks(rescue_tracks, "mesh", "m1-fine", "m1-ultrafine")
+    assert classify_case(
+        formal_tracks["case_id"],
+        (*formal, *rescue),
+        {"m1-medium": "accepted", "m1-fine": "accepted", "m1-ultrafine": "accepted"},
+    )[:2] == ("accepted", "all-applicable-gates-passed")
+
+
+def test_excluded_common_failure_reason_does_not_require_finish_evidence() -> None:
+    from scripts.progressive_s1_analysis import common_failure_evidence
+
+    assert common_failure_evidence("case-a", ({"reason_code": "eigen-residual-quality"},)) == ()
+
+
+def test_build_tracks_endpoints_carry_task6_metrics_without_retracking(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import build_mode_tracks
+
+    left = _tracking_bundle(level_id="m1-medium")
+    right = _tracking_bundle(level_id="m1-fine")
+    tracks = build_mode_tracks((left, right), tmp_path)
+    member = tracks["tracks"][0]["endpoints"][0]["members"][0]
+    assert member["effective_area_um2"] == left.modes[0].effective_area_um2
+    assert member["confinement"] == left.modes[0].confinement
+    assert member["te_fraction"] == left.modes[0].te_fraction
+    assert member["power_error"] == left.modes[0].power_error
+    assert member["eigenpair_residual"] == left.modes[0].eigenpair_residual
+
+
+def test_compare_tracks_uses_unique_canonical_metrics_for_degenerate_scalar_gates() -> None:
+    from scripts.progressive_s1_analysis import compare_tracks
+
+    tracks = _gate_tracks()
+    endpoints = tracks["tracks"][0]["endpoints"]
+    for endpoint in endpoints:
+        second = deepcopy(endpoint["members"][0])
+        second["raw_mode_index"] = 1
+        endpoint["members"] = (*endpoint["members"], second)
+        endpoint["raw_mode_indices"] = (0, 1)
+    comparison = tracks["comparisons"][0]
+    assignment = comparison["assignments"][0]
+    assignment["left_raw_mode_indices"] = (0, 1)
+    assignment["right_raw_mode_indices"] = (0, 1)
+    assignment["bottleneck"] = {
+        "pairs": ((0, 0), (1, 1)),
+        "maximum_delta_n_eff": 0.0,
+    }
+    comparison["cluster_edges"] = (
+        {
+            "left_raw_mode_indices": (0, 1),
+            "right_raw_mode_indices": (0, 1),
+            "q": 1.0,
+            "grids": {"161": {}, "81": {}},
+        },
+    )
+
+    def metrics(area: float) -> tuple[dict[str, float], ...]:
+        return tuple(
+            {
+                "canonical_index": index,
+                "effective_area_um2": area,
+                "confinement": 0.8,
+                "te_fraction": 0.7,
+            }
+            for index in range(2)
+        )
+
+    left_area = 9.699316359596756
+    right_area = 9.603283524353223
+    cluster = {
+        "left_raw_mode_indices": (0, 1),
+        "right_raw_mode_indices": (0, 1),
+        "stable_subspace": True,
+        "canonical_individuals_stable": True,
+        "canonical_metrics": {
+            "left": {"161": metrics(left_area), "81": metrics(left_area)},
+            "right": {"161": metrics(right_area), "81": metrics(right_area)},
+        },
+    }
+    comparison["canonical_clusters"] = (cluster,)
+    exact = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    area_gates = [item for item in exact if item.metric == "effective-area-drift"]
+    assert len(area_gates) == 2
+    assert all(item.observed == 0.01 and item.passed for item in area_gates)
+
+    violated_area = np.nextafter(left_area, np.inf)
+    cluster["canonical_metrics"]["left"] = {
+        "161": metrics(violated_area),
+        "81": metrics(violated_area),
+    }
+    violated = compare_tracks(tracks, "mesh", "m1-medium", "m1-fine")
+    assert all(
+        item.passed is False for item in violated if item.metric == "effective-area-drift"
+    )
