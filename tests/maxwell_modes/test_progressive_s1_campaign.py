@@ -766,7 +766,9 @@ def _seed_main_ready_campaign(
             anchor_parents,
             accepted=True,
         )
-    anchor_analysis = _write_anchor_analysis(campaign_root)
+    anchor_analysis = campaign.analyse_campaign(
+        campaign_root, preflight_root, "anchor"
+    )
     message = tmp_path / "main-authorization.txt"
     message.write_text("Approve main/adaptive S1, at most 30 more claims.\n", encoding="utf-8")
     main_authorization = campaign.authorize_campaign(
@@ -939,7 +941,14 @@ def test_authorization_rejects_blocked_alternate_and_unbound_phase_parents(
     campaign_root, authorization, bound_anchor = _seed_main_ready_campaign(
         tmp_path / "parents", monkeypatch
     )
-    alternate_anchor = _write_anchor_analysis(campaign_root, suffix="-alternate")
+    monkeypatch.setattr(
+        campaign, "_utc_now", lambda: "2026-08-23T12:34:57.123456Z"
+    )
+    alternate_anchor = campaign.analyse_campaign(
+        campaign_root,
+        campaign_root / "preflight/authoritative",
+        "anchor",
+    )
     assert alternate_anchor != bound_anchor
     never = _NeverPopen()
     monkeypatch.setattr(campaign, "_POPEN", never)
@@ -2735,6 +2744,83 @@ def test_recover_publishes_complete_staging_without_rerun_and_updates_honest_cou
         "retries": 0,
     }
     assert never.calls == []
+
+
+def test_anchor_qualification_budget_reuses_recovered_complete_execution_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Qualification cannot undercount a recovered published process with no spawn event."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    offsets = {
+        "m1-coarse": 0.0,
+        "m1-medium": 2.0e-5,
+        "m1-fine": 5.0e-5,
+        "d6-fine": 7.0e-5,
+    }
+
+    def write_synthetic_bundle(command: list[str]) -> Path:
+        input_path = Path(command[2])
+        level_id = input_path.stem.rsplit("--", 1)[1]
+        return _write_producer_bundle(
+            campaign_root,
+            input_path,
+            Path(command[4]),
+            distinct_fields=True,
+            principal_neff=1.5129597347474169 + offsets[level_id],
+        )
+
+    def produce_then_crash(command: list[str], _: object) -> object:
+        write_synthetic_bundle(command)
+        raise SystemExit("recover complete anchor evidence")
+
+    monkeypatch.setattr(campaign, "_POPEN", _FakePopen(produce_then_crash))
+    with pytest.raises(SystemExit, match="recover complete"):
+        campaign.run_next(campaign_root, "anchor", authorization)
+    claim = campaign._validated_ledger(campaign_root)[0]["claim"]
+    recovered = _load(campaign.recover_attempt(campaign_root, claim["attempt_id"]))
+    assert recovered["outcome"] == "recovered-complete"
+    assert recovered["process_started"] is True
+    assert "spawn" not in campaign._validated_ledger(campaign_root)[0]
+
+    def produce(command: list[str], _: object) -> object:
+        bundle = write_synthetic_bundle(command)
+        return _FakeProcess(
+            0,
+            json.dumps(
+                {
+                    "status": "accepted",
+                    "case_id": _load(Path(command[2]))["case_id"],
+                    "artifact_directory": str(bundle),
+                    "reference": None,
+                    "capability_limitations": ["fake producer fixture"],
+                }
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(campaign, "_POPEN", _FakePopen(produce))
+    for _ in range(3):
+        campaign.run_next(campaign_root, "anchor", authorization)
+    counts = campaign.execution_counts(campaign_root)
+    assert counts == {
+        "claims": 4,
+        "confirmed_process_starts": 4,
+        "indeterminate_process_starts": 0,
+        "retries": 0,
+    }
+    analysis_root = campaign.analyse_campaign(
+        campaign_root, preflight_root, "anchor"
+    )
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    assert qualification["budget"] == {
+        **counts,
+        "adaptive": 0,
+        "remaining": 30,
+    }
 
 
 def test_recover_confirms_already_published_bundle_after_pre_finish_crash(
@@ -5129,6 +5215,27 @@ def test_verify_recomputes_every_payload_after_self_consistent_downstream_rehash
         ):
             campaign.verify_campaign(campaign_root, report_root)
 
+    for mutation_kind in ("physical-role", "row-order"):
+        for name, payload in pristine.items():
+            (report_root / name).write_bytes(payload)
+        artifact_rows = list(
+            csv.DictReader(
+                pristine["artifact-inventory.csv"].decode("utf-8").splitlines()
+            )
+        )
+        if mutation_kind == "physical-role":
+            artifact_rows[0]["physical_role"] = "self-consistent-forged-role"
+        else:
+            artifact_rows.reverse()
+        mutation = campaign._csv_projection(
+            campaign.REPORT_CSV_COLUMNS["artifact-inventory.csv"], artifact_rows
+        )
+        _rehash_self_consistent_report_payload(
+            campaign_root, report_root, "artifact-inventory.csv", mutation
+        )
+        with pytest.raises(ValueError, match="artifact inventory|recomput|canonical"):
+            campaign.verify_campaign(campaign_root, report_root)
+
 
 def test_finalize_rejects_stale_null_termination_parent_until_reanalysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -5690,6 +5797,56 @@ def test_anchor_decision_uses_real_tracking_gates_not_only_bundle_acceptance(
     assert decision["conclusion"] == rectangle["conclusion"]
     assert decision["reason_code"] == rectangle["reason"]
     assert decision["main_enabled"] is False
+
+
+def test_main_authorization_rejects_rehashed_accepted_decision_over_failed_qualification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forged accepted decision cannot override its authenticated failed gate evidence."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _run_real_synthetic_anchor_analysis(
+        tmp_path, monkeypatch, fine_field_shift_um=0.5
+    )
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    assert qualification["anchor_accepted"] is False
+    decision_path = analysis_root / "anchor-decision.json"
+    decision = _load(decision_path)
+    decision["conclusion"] = "accepted"
+    decision["reason_code"] = "all-anchor-gates-passed"
+    decision["main_enabled"] = True
+    decision_payload = {
+        key: value for key, value in decision.items() if key != "decision_id"
+    }
+    decision["decision_id"] = "s1ad-" + hashlib.sha256(
+        campaign.canonical_json_bytes(decision_payload)
+    ).hexdigest()
+    decision_path.write_bytes(campaign.canonical_json_bytes(decision))
+    manifest_path = analysis_root / "analysis-manifest.json"
+    manifest = _load(manifest_path)
+    manifest["output_inventory"] = [
+        campaign.file_ref(
+            campaign_root, campaign.validate_file_ref(campaign_root, reference)
+        )
+        if not str(reference["relative_path"]).endswith("/anchor-decision.json")
+        else campaign.file_ref(campaign_root, decision_path)
+        for reference in manifest["output_inventory"]
+    ]
+    manifest["output_inventory"].sort(key=lambda reference: reference["relative_path"])
+    manifest_path.write_bytes(campaign.canonical_json_bytes(manifest))
+
+    message = tmp_path / "forged-main-authorization.txt"
+    message.write_text("This failed anchor must not authorize main.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="qualification|anchor"):
+        campaign.authorize_campaign(
+            campaign_root,
+            campaign_root / "preflight/authoritative",
+            "main",
+            message,
+            30,
+            analysis_root,
+        )
+    assert not campaign._fixed_authorization_path(campaign_root, "main").exists()
 
 
 def test_partial_main_rejects_case_parent_created_before_current_termination(

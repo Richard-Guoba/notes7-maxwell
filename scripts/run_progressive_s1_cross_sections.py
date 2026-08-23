@@ -2486,21 +2486,133 @@ def _validate_analysis_manifest(campaign_root: Path, analysis_root: Path, scope:
     return manifest, path
 
 
-def _validate_anchor_analysis(campaign_root: Path, analysis_root: Path) -> tuple[dict[str, object], dict[str, object]]:
+def _validated_anchor_evidence(
+    campaign_root: Path,
+    analysis_root: Path,
+    ledger: Sequence[Mapping[str, object]] | None = None,
+) -> tuple[
+    dict[str, object],
+    dict[str, object],
+    dict[str, object],
+    dict[str, object],
+    dict[str, object],
+]:
+    """Authenticate one anchor manifest and its qualification-derived decision."""
     manifest, manifest_path = _validate_analysis_manifest(campaign_root, analysis_root, "anchor")
-    decision_path = Path(analysis_root).resolve(strict=True) / "anchor-decision.json"
+    resolved = Path(analysis_root).resolve(strict=True)
+    decision_path = resolved / "anchor-decision.json"
     decision = _strict_json_object(decision_path, "anchor decision")
     _require_exact_keys(decision, ANCHOR_DECISION_KEYS, "anchor decision")
     decision_payload = {
         key: deepcopy(value) for key, value in decision.items() if key != "decision_id"
     }
-    decision_digest = _sha256(canonical_json_bytes(decision_payload))
-    if decision["decision_id"] != f"s1ad-{decision_digest}":
+    if decision["decision_id"] != (
+        f"s1ad-{_sha256(canonical_json_bytes(decision_payload))}"
+    ):
         raise ValueError("anchor decision ID does not match its payload")
     output_inventory = manifest["output_inventory"]
     decision_ref = file_ref(campaign_root, decision_path)
-    if decision_ref not in output_inventory:
-        raise ValueError("anchor decision is not bound by its analysis manifest")
+    qualification_path = resolved / "qualification-evidence.json"
+    qualification = _strict_json_object(
+        qualification_path, "anchor qualification evidence"
+    )
+    qualification_ref = file_ref(campaign_root, qualification_path)
+    if decision_ref not in output_inventory or qualification_ref not in output_inventory:
+        raise ValueError("anchor decision/qualification is not bound by its analysis manifest")
+    records = qualification.get("case_records")
+    if not isinstance(records, list):
+        raise ValueError("anchor qualification has no case records")
+    anchor_records = [
+        record
+        for record in records
+        if isinstance(record, Mapping)
+        and record.get("case_id") == "s1-rectangle-anchor"
+    ]
+    if len(anchor_records) != 1:
+        raise ValueError("anchor qualification must contain one rectangle record")
+    anchor_record = anchor_records[0]
+    gate_records = qualification.get("gate_records")
+    budget = qualification.get("budget")
+    qualification_scope = qualification.get("scope")
+    if (
+        qualification.get("schema_version") != 1
+        or qualification.get("kind") != "progressive-s1-qualification-evidence"
+        or qualification.get("campaign_id") != manifest["campaign_id"]
+        or qualification.get("analysis_id") != manifest["analysis_id"]
+        or qualification_scope != {"kind": "anchor", "case_id": None}
+        or not isinstance(gate_records, list)
+        or not isinstance(budget, Mapping)
+        or type(qualification.get("anchor_accepted")) is not bool
+    ):
+        raise ValueError("anchor qualification identity/scope/schema is invalid")
+    if ledger is None:
+        claims_used = budget.get("claims")
+        if type(claims_used) is not int:
+            raise ValueError("anchor qualification claim budget is invalid")
+        bundles_accepted = qualification["anchor_accepted"] is True
+    else:
+        anchor_slots = [
+            slot for slot in ledger if slot["claim"].get("phase") == "anchor"
+        ]
+        claims_used = len(anchor_slots)
+        bundles_accepted = len(anchor_slots) == 4 and all(
+            "finish" in slot
+            and slot["finish"].get("outcome")
+            in {"completed", "recovered-complete"}
+            and slot["finish"].get("producer_status") == "accepted"
+            and slot["finish"].get("bundle_status") == "accepted"
+            and slot["finish"].get("published_bundle") is not None
+            for slot in anchor_slots
+        )
+    evidence_accepted = (
+        qualification["anchor_accepted"] is True
+        and anchor_record.get("conclusion") == "accepted"
+    )
+    expected_main_enabled = bundles_accepted and evidence_accepted
+    expected_reason = (
+        "all-anchor-gates-passed"
+        if expected_main_enabled
+        else anchor_record.get("reason")
+    )
+    if (
+        decision["schema_version"] != 1
+        or decision["kind"] != "progressive-s1-anchor-decision"
+        or decision["campaign_id"] != manifest["campaign_id"]
+        or decision["analysis_id"] != manifest["analysis_id"]
+        or decision["case_id"] != "s1-rectangle-anchor"
+        or decision["conclusion"] != anchor_record.get("conclusion")
+        or decision["reason_code"] != expected_reason
+        or decision["gate_record_refs"] != [qualification_ref]
+        or decision["old_1c_comparison"]
+        != qualification.get("old_1c_comparison")
+        or type(decision["claims_used"]) is not int
+        or decision["claims_used"] != claims_used
+        or decision["main_enabled"] is not expected_main_enabled
+    ):
+        raise ValueError(
+            "anchor decision does not exactly match its authenticated qualification evidence"
+        )
+    return (
+        manifest,
+        file_ref(campaign_root, manifest_path),
+        decision,
+        decision_ref,
+        qualification,
+    )
+
+
+def _validate_anchor_analysis(
+    campaign_root: Path,
+    analysis_root: Path,
+    ledger: Sequence[Mapping[str, object]] | None = None,
+) -> tuple[dict[str, object], dict[str, object]]:
+    (
+        manifest,
+        manifest_ref,
+        decision,
+        decision_ref,
+        _,
+    ) = _validated_anchor_evidence(campaign_root, analysis_root, ledger)
     comparison = _require_exact_keys(
         decision["old_1c_comparison"], OLD_1C_COMPARISON_KEYS, "anchor old-1C comparison"
     )
@@ -2533,32 +2645,15 @@ def _validate_anchor_analysis(campaign_root: Path, analysis_root: Path) -> tuple
         and comparison["reason_code"] == "cross-producer-anchor-disagreement"
     )
     if (
-        type(decision["schema_version"]) is not int
-        or decision["schema_version"] != 1
-        or decision["kind"] != "progressive-s1-anchor-decision"
-        or decision["campaign_id"] != _validated_manifest(campaign_root)["campaign_id"]
-        or decision["analysis_id"] != manifest["analysis_id"]
-        or decision["case_id"] != "s1-rectangle-anchor"
-        or decision["conclusion"] != "accepted"
+        decision["conclusion"] != "accepted"
         or not isinstance(decision["reason_code"], str)
         or not decision["reason_code"]
-        or isinstance(decision["claims_used"], bool)
         or decision["claims_used"] != 4
         or decision["main_enabled"] is not True
         or not comparison_semantics_valid
     ):
         raise ValueError("anchor analysis does not enable main")
-    refs = decision["gate_record_refs"]
-    if not isinstance(refs, list):
-        raise ValueError("anchor decision gate_record_refs must be a list")
-    seen_refs: set[bytes] = set()
-    for reference in refs:
-        validate_file_ref(campaign_root, reference)
-        identity = canonical_json_bytes(reference)
-        if identity in seen_refs or reference not in output_inventory:
-            raise ValueError("anchor gate record refs are duplicate or outside the output inventory")
-        seen_refs.add(identity)
-    return file_ref(campaign_root, manifest_path), decision_ref
+    return manifest_ref, decision_ref
 
 
 def _analysis_seed(manifest: Mapping[str, object]) -> Mapping[str, object]:
@@ -2779,7 +2874,9 @@ def _main_phase_parents(
 ) -> dict[str, object]:
     if anchor_analysis_root is None:
         raise ValueError("main phase requires the exact anchor analysis root")
-    manifest_ref, decision_ref = _validate_anchor_analysis(campaign_root, anchor_analysis_root)
+    manifest_ref, decision_ref = _validate_anchor_analysis(
+        campaign_root, anchor_analysis_root, ledger
+    )
     if (
         manifest_ref != authorization["anchor_analysis_manifest"]
         or decision_ref != authorization["anchor_decision"]
@@ -2940,7 +3037,9 @@ def _adaptive_phase_parents(
         raise ValueError("adaptive phase forbids case analysis root arguments")
     if anchor_analysis_root is None or selection_path is None:
         raise ValueError("adaptive phase requires anchor analysis and fixed selection")
-    anchor_manifest, anchor_decision = _validate_anchor_analysis(campaign_root, anchor_analysis_root)
+    anchor_manifest, anchor_decision = _validate_anchor_analysis(
+        campaign_root, anchor_analysis_root, ledger
+    )
     if (
         anchor_manifest != authorization["anchor_analysis_manifest"]
         or anchor_decision != authorization["anchor_decision"]
@@ -3243,7 +3342,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                     campaign_root, parents["anchor_analysis_manifest"]
                 )
                 exact_manifest, exact_decision = _validate_anchor_analysis(
-                    campaign_root, anchor_path.parent
+                    campaign_root, anchor_path.parent, ledger
                 )
                 if (
                     exact_manifest != parents["anchor_analysis_manifest"]
@@ -4173,7 +4272,9 @@ def authorize_campaign(
                 for slot in ledger
             ):
                 raise ValueError("main authorization requires four accepted published anchor bundles")
-            anchor_manifest_ref, anchor_decision_ref = _validate_anchor_analysis(root, anchor_analysis_root)
+            anchor_manifest_ref, anchor_decision_ref = _validate_anchor_analysis(
+                root, anchor_analysis_root, ledger
+            )
             allowed_actions = [
                 "run-next:main",
                 "run-next:adaptive",
@@ -4591,36 +4692,42 @@ def retry_attempt(
         return _execute_claim(root, claim, producer_root, lock_fd)
 
 
+def _execution_counts_from_ledger(
+    ledger: Sequence[Mapping[str, object]],
+) -> dict[str, int]:
+    """Apply the sole canonical claim/start accounting semantics to a validated ledger."""
+    events = [event for slot in ledger for event in slot.values()]
+    confirmed = sum(
+        1
+        for slot in ledger
+        if "spawn" in slot
+        or (
+            "finish" in slot
+            and slot["finish"].get("process_started") is True
+            and slot["finish"].get("published_bundle") is not None
+        )
+    )
+    indeterminate = sum(
+        1
+        for slot in ledger
+        if "spawn" not in slot
+        and (
+            "finish" not in slot or slot["finish"].get("process_started") is None
+        )
+    )
+    return {
+        "claims": count_claim_events(events),
+        "confirmed_process_starts": confirmed,
+        "indeterminate_process_starts": indeterminate,
+        "retries": count_retry_claims(events),
+    }
+
+
 def execution_counts(campaign_root: Path) -> dict[str, int]:
     """Return conservative claim/start counts without guessing indeterminate processes."""
     root = Path(campaign_root).resolve(strict=True)
     with _exclusive_lock(root / "ledger/run.lock"):
-        ledger = _validated_ledger(root)
-        events = [event for slot in ledger for event in slot.values()]
-        confirmed = sum(
-            1
-            for slot in ledger
-            if "spawn" in slot
-            or (
-                "finish" in slot
-                and slot["finish"].get("process_started") is True
-                and slot["finish"].get("published_bundle") is not None
-            )
-        )
-        indeterminate = sum(
-            1
-            for slot in ledger
-            if "spawn" not in slot
-            and (
-                "finish" not in slot or slot["finish"].get("process_started") is None
-            )
-        )
-        return {
-            "claims": count_claim_events(events),
-            "confirmed_process_starts": confirmed,
-            "indeterminate_process_starts": indeterminate,
-            "retries": count_retry_claims(events),
-        }
+        return _execution_counts_from_ledger(_validated_ledger(root))
 
 
 def _validated_termination_request(
@@ -4747,59 +4854,10 @@ def _generic_anchor_parent(
     analysis_root: Path,
     ledger: Sequence[Mapping[str, object]],
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
-    manifest, manifest_path = _validate_analysis_manifest(
-        campaign_root, analysis_root, "anchor"
+    manifest, manifest_ref, decision, _, _ = _validated_anchor_evidence(
+        campaign_root, analysis_root, ledger
     )
-    decision_path = Path(analysis_root).resolve(strict=True) / "anchor-decision.json"
-    decision = _strict_json_object(decision_path, "anchor decision")
-    _require_exact_keys(decision, ANCHOR_DECISION_KEYS, "anchor decision")
-    _require_content_id(decision, "decision_id", "s1ad-", "anchor decision")
-    anchor_slots = [slot for slot in ledger if slot["claim"].get("phase") == "anchor"]
-    all_accepted = len(anchor_slots) == 4 and all(
-        "finish" in slot
-        and slot["finish"].get("bundle_status") == "accepted"
-        and slot["finish"].get("producer_status") == "accepted"
-        for slot in anchor_slots
-    )
-    qualification = _strict_json_object(
-        Path(analysis_root).resolve(strict=True) / "qualification-evidence.json",
-        "anchor qualification evidence",
-    )
-    records = qualification.get("case_records")
-    if not isinstance(records, list):
-        raise ValueError("anchor qualification has no case records")
-    anchor_record = next(
-        (
-            record
-            for record in records
-            if isinstance(record, Mapping)
-            and record.get("case_id") == "s1-rectangle-anchor"
-        ),
-        None,
-    )
-    if not isinstance(anchor_record, Mapping):
-        raise ValueError("anchor qualification has no rectangle record")
-    expected_main_enabled = all_accepted and anchor_record.get("conclusion") == "accepted"
-    expected_reason = (
-        "all-anchor-gates-passed"
-        if expected_main_enabled
-        else anchor_record.get("reason")
-    )
-    decision_ref = file_ref(campaign_root, decision_path)
-    if (
-        decision["campaign_id"] != manifest["campaign_id"]
-        or decision["analysis_id"] != manifest["analysis_id"]
-        or decision["case_id"] != "s1-rectangle-anchor"
-        or type(decision["claims_used"]) is not int
-        or decision["claims_used"] != len(anchor_slots)
-        or decision["main_enabled"] is not expected_main_enabled
-        or decision["conclusion"] != anchor_record.get("conclusion")
-        or decision["reason_code"] != expected_reason
-        or decision["old_1c_comparison"] != qualification.get("old_1c_comparison")
-        or decision_ref not in manifest["output_inventory"]
-    ):
-        raise ValueError("anchor parent does not bind the current terminal anchor evidence")
-    return manifest, file_ref(campaign_root, manifest_path), decision
+    return manifest, manifest_ref, decision
 
 
 def _validated_case_root_set(
@@ -6036,16 +6094,8 @@ def _qualification_evidence(
     except Exception:
         shutil.rmtree(temporary_root, ignore_errors=True)
         raise
-    claims = len(ledger)
-    confirmed = sum("spawn" in slot for slot in ledger)
-    indeterminate = sum(
-        1
-        for slot in ledger
-        if "finish" in slot and slot["finish"].get("process_started") is None
-    )
-    retries = count_retry_claims(
-        [event for slot in ledger for event in slot.values()]
-    )
+    counts = _execution_counts_from_ledger(ledger)
+    claims = counts["claims"]
     adaptive = sum(
         slot["claim"].get("phase") == "adaptive"
         and slot["claim"].get("attempt_number") == 1
@@ -6101,9 +6151,9 @@ def _qualification_evidence(
         "termination_requested": termination_requested,
         "budget": {
             "claims": claims,
-            "confirmed_process_starts": confirmed,
-            "indeterminate_process_starts": indeterminate,
-            "retries": retries,
+            "confirmed_process_starts": counts["confirmed_process_starts"],
+            "indeterminate_process_starts": counts["indeterminate_process_starts"],
+            "retries": counts["retries"],
             "adaptive": adaptive,
             "remaining": HARD_LIMIT - claims,
         },
@@ -6802,7 +6852,9 @@ def analyse_campaign(
                 raise ValueError("fixed analysis is forbidden after termination")
             if parent_analysis_root is None:
                 raise ValueError("fixed analysis requires the accepted anchor parent")
-            parent_ref, _ = _validate_anchor_analysis(root, parent_analysis_root)
+            parent_ref, _ = _validate_anchor_analysis(
+                root, parent_analysis_root, ledger
+            )
             parent_manifest = _strict_json_object(
                 validate_file_ref(root, parent_ref), "fixed anchor parent"
             )
@@ -6859,7 +6911,9 @@ def analyse_campaign(
                 raw_scope = raw_seed.get("scope") if isinstance(raw_seed, Mapping) else None
                 parent_scope = raw_scope.get("kind") if isinstance(raw_scope, Mapping) else None
                 if parent_scope == "anchor":
-                    parent_ref, _ = _validate_anchor_analysis(root, parent_analysis_root)
+                    parent_ref, _ = _validate_anchor_analysis(
+                        root, parent_analysis_root, ledger
+                    )
                     parent_manifest = raw_parent
                     case_refs, common_records, rooted_ids = _validated_case_root_set(
                         root, case_analysis_roots, ledger, plan
@@ -7086,7 +7140,9 @@ def _complete_analysis_evidence(
             if termination_ref is None and not _anchor_has_terminal_failure(ledger):
                 raise ValueError("complete anchor-terminal predicate is no longer true")
         elif parent_kind == "anchor" and main_present:
-            exact_ref, _ = _validate_anchor_analysis(campaign_root, parent_path.parent)
+            exact_ref, _ = _validate_anchor_analysis(
+                campaign_root, parent_path.parent, ledger
+            )
             if exact_ref != parent_ref:
                 raise ValueError("complete partial-main anchor parent is not exact")
             case_roots: list[Path] = []
@@ -7572,6 +7628,13 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
                     f"report payload does not match independent recomputation: {relative}"
                 )
 
+        expected_artifact_bytes = _artifact_inventory_bytes(
+            semantic_payloads, authority["analysis_manifest"]
+        )
+        if (fixed / "artifact-inventory.csv").read_bytes() != expected_artifact_bytes:
+            raise ValueError(
+                "artifact inventory does not match independent canonical recomputation"
+            )
         artifact_rows = _csv_dict_rows(
             fixed / "artifact-inventory.csv", REPORT_CSV_COLUMNS["artifact-inventory.csv"]
         )
