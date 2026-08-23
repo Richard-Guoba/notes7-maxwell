@@ -5849,6 +5849,77 @@ def test_main_authorization_rejects_rehashed_accepted_decision_over_failed_quali
     assert not campaign._fixed_authorization_path(campaign_root, "main").exists()
 
 
+@pytest.mark.parametrize(
+    ("target", "invalid_version"),
+    [
+        ("qualification", True),
+        ("qualification", 1.0),
+        ("decision", True),
+        ("decision", 1.0),
+    ],
+)
+def test_main_authorization_rejects_rehashed_non_integer_anchor_schema_versions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    invalid_version: object,
+) -> None:
+    """JSON bool/float equality with 1 cannot satisfy an exact integer schema contract."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _run_real_synthetic_anchor_analysis(
+        tmp_path, monkeypatch
+    )
+    qualification_path = analysis_root / "qualification-evidence.json"
+    decision_path = analysis_root / "anchor-decision.json"
+    qualification = _load(qualification_path)
+    decision = _load(decision_path)
+    if target == "qualification":
+        qualification["schema_version"] = invalid_version
+        qualification_path.write_bytes(campaign.canonical_json_bytes(qualification))
+    qualification_ref = campaign.file_ref(campaign_root, qualification_path)
+    decision["gate_record_refs"] = [qualification_ref]
+    if target == "decision":
+        decision["schema_version"] = invalid_version
+    decision_payload = {
+        key: value for key, value in decision.items() if key != "decision_id"
+    }
+    decision["decision_id"] = "s1ad-" + hashlib.sha256(
+        campaign.canonical_json_bytes(decision_payload)
+    ).hexdigest()
+    decision_path.write_bytes(campaign.canonical_json_bytes(decision))
+
+    manifest_path = analysis_root / "analysis-manifest.json"
+    manifest = _load(manifest_path)
+    replacement_refs = {
+        qualification_path.name: qualification_ref,
+        decision_path.name: campaign.file_ref(campaign_root, decision_path),
+    }
+    manifest["output_inventory"] = [
+        replacement_refs[Path(str(reference["relative_path"])).name]
+        if Path(str(reference["relative_path"])).name in replacement_refs
+        else campaign.file_ref(
+            campaign_root, campaign.validate_file_ref(campaign_root, reference)
+        )
+        for reference in manifest["output_inventory"]
+    ]
+    manifest["output_inventory"].sort(key=lambda reference: reference["relative_path"])
+    manifest_path.write_bytes(campaign.canonical_json_bytes(manifest))
+
+    message = tmp_path / f"invalid-{target}-{invalid_version!r}.txt"
+    message.write_text("A non-integer schema version must not authorize main.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="schema|qualification|anchor"):
+        campaign.authorize_campaign(
+            campaign_root,
+            campaign_root / "preflight/authoritative",
+            "main",
+            message,
+            30,
+            analysis_root,
+        )
+    assert not campaign._fixed_authorization_path(campaign_root, "main").exists()
+
+
 def test_partial_main_rejects_case_parent_created_before_current_termination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

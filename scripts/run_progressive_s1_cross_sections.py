@@ -2535,7 +2535,8 @@ def _validated_anchor_evidence(
     budget = qualification.get("budget")
     qualification_scope = qualification.get("scope")
     if (
-        qualification.get("schema_version") != 1
+        type(qualification.get("schema_version")) is not int
+        or qualification.get("schema_version") != 1
         or qualification.get("kind") != "progressive-s1-qualification-evidence"
         or qualification.get("campaign_id") != manifest["campaign_id"]
         or qualification.get("analysis_id") != manifest["analysis_id"]
@@ -2575,7 +2576,8 @@ def _validated_anchor_evidence(
         else anchor_record.get("reason")
     )
     if (
-        decision["schema_version"] != 1
+        type(decision["schema_version"]) is not int
+        or decision["schema_version"] != 1
         or decision["kind"] != "progressive-s1-anchor-decision"
         or decision["campaign_id"] != manifest["campaign_id"]
         or decision["analysis_id"] != manifest["analysis_id"]
