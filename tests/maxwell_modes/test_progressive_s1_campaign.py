@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import csv
 import hashlib
 import json
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -4093,3 +4095,1258 @@ def test_absent_template_uses_authenticated_invocation_plan_as_geometry_evidence
         validate_file_ref(new_root, audit["input"]).is_file()
         for audit in report["geometry_audit"]
     )
+
+
+def _seed_anchor_attempts(
+    campaign_root: Path,
+    authorization: Path,
+    *,
+    count: int,
+    accepted: bool = True,
+) -> None:
+    """Seed exact immutable anchor events without starting a solver process."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    plan = _load(campaign_root / "invocation-plan.json")
+    authorization_record = _load(authorization)
+    parents = campaign._anchor_phase_parents(
+        campaign_root, authorization, authorization_record
+    )
+    entries = [item for item in plan["mandatory"] if item["phase"] == "anchor"]
+    for entry in entries[:count]:
+        _seed_finished_claim(
+            campaign_root,
+            authorization,
+            "anchor",
+            entry,
+            parents,
+            accepted=accepted,
+        )
+
+
+def test_analysis_seed_is_content_addressed_and_freezes_exact_explicit_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing a source byte or implicit latest candidate cannot preserve an analysis ID."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    message = tmp_path / "analysis-stop.txt"
+    message.write_text("Stop before the first claim.\n", encoding="utf-8")
+    termination_path = campaign.terminate_campaign(campaign_root, preflight_root, message)
+    monkeypatch.setattr(campaign, "_utc_now", lambda: "2026-08-23T13:00:00.123456Z")
+
+    analysis_root = campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+    manifest = _load(analysis_root / "analysis-manifest.json")
+    seed = manifest["analysis_seed"]
+    assert set(seed) == {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "created_at_utc",
+        "scope",
+        "parent_analysis_manifest",
+        "termination_request",
+        "analysis_code_inventory",
+        "source_inventory",
+    }
+    assert seed["scope"] == {"kind": "anchor", "case_id": None}
+    assert seed["parent_analysis_manifest"] is None
+    assert seed["termination_request"] == campaign.file_ref(campaign_root, termination_path)
+    assert [item["path"] for item in seed["analysis_code_inventory"]] == list(campaign.RUNTIME_FILES)
+    assert all(
+        set(item) == {"base_role", "path", "bytes", "sha256", "source_commit"}
+        and item["base_role"] == "implementation-worktree"
+        for item in seed["analysis_code_inventory"]
+    )
+    assert all(
+        set(item) == {"relative_path", "bytes", "sha256"}
+        for item in seed["source_inventory"]
+    )
+    assert seed["termination_request"] in seed["source_inventory"]
+    assert manifest["analysis_id"] == "s1a-20260823T130000123456Z-" + hashlib.sha256(
+        campaign.canonical_json_bytes(seed)
+    ).hexdigest()
+    assert analysis_root.name == manifest["analysis_id"]
+    assert campaign._validate_analysis_manifest(campaign_root, analysis_root, "anchor")[0] == manifest
+
+    decoy = campaign_root / "analyses/s1a-20990101T000000000000Z-decoy"
+    decoy.mkdir()
+    (decoy / "analysis-manifest.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="immutable|exist"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+
+
+def test_analysis_seed_rejects_nonterminal_partial_anchor_and_case_argument_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One ordinary coarse success is not terminal, and case scope is iff-bound to case_id."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    _seed_anchor_attempts(campaign_root, authorization, count=1)
+    with pytest.raises(ValueError, match="anchor.*terminal"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+    with pytest.raises(ValueError, match="case_id"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "case")
+    with pytest.raises(ValueError, match="case_id"):
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "complete",
+            case_id="s1-circle-equal-area",
+        )
+
+
+def test_explicit_parent_anchor_analysis_revalidates_early_terminal_at_complete_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial-anchor complete analysis accepts only its exact terminal anchor parent."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    _seed_anchor_attempts(campaign_root, authorization, count=1, accepted=False)
+    anchor_root = campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+    anchor_decision = _load(anchor_root / "anchor-decision.json")
+    assert anchor_decision["conclusion"] == "failed"
+    assert anchor_decision["main_enabled"] is False
+    with pytest.raises(ValueError, match="parent"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "complete")
+    complete_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=anchor_root,
+    )
+    complete_seed = _load(complete_root / "analysis-manifest.json")["analysis_seed"]
+    assert complete_seed["parent_analysis_manifest"] == campaign.file_ref(
+        campaign_root, anchor_root / "analysis-manifest.json"
+    )
+    assert complete_seed["termination_request"] is None
+    assert complete_seed["parent_analysis_manifest"] in complete_seed["source_inventory"]
+
+
+def test_explicit_parent_case_snapshots_are_fresh_and_fixed_selection_is_one_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fixed analysis binds exact fresh d6 case roots and selection cannot hash back into it."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_root, _ = _seed_complete_main_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    case_roots = [
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "case",
+            case_id=case_id,
+        )
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    ]
+    with pytest.raises(ValueError, match="missing, extra, or stale"):
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "fixed",
+            parent_analysis_root=anchor_root,
+            case_analysis_roots=case_roots[:-1],
+        )
+    with pytest.raises(ValueError, match="rectangle|extra"):
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "fixed",
+            parent_analysis_root=anchor_root,
+            case_analysis_roots=[anchor_root, *case_roots],
+        )
+
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
+    manifest = _load(fixed_root / "analysis-manifest.json")
+    selection = _load(fixed_root / "adaptive-selection.json")
+    manifest_ref = campaign.file_ref(campaign_root, fixed_root / "analysis-manifest.json")
+    assert selection["source_analysis_manifest"] == manifest_ref
+    assert all(
+        not item["relative_path"].endswith("adaptive-selection.json")
+        for item in manifest["output_inventory"]
+    )
+    assert {path.name for path in fixed_root.iterdir()} - {
+        Path(item["relative_path"]).name for item in manifest["output_inventory"]
+    } == {"analysis-manifest.json", "adaptive-selection.json"}
+
+    complete_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+    complete_seed = _load(complete_root / "analysis-manifest.json")["analysis_seed"]
+    assert complete_seed["parent_analysis_manifest"] == manifest_ref
+    assert complete_seed["termination_request"] is None
+
+
+def test_qualification_json_is_authoritative_unrounded_and_covers_closed_statuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CSV is only a projection: the JSON retains nulls, exact gates, and all seven statuses."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    statuses = [
+        "accepted",
+        "rejected-physics",
+        "grid-sensitive",
+        "sensitivity-failed",
+        "measurement-invalid",
+        "failed",
+        "unsupported",
+    ]
+    case_records = [
+        {
+            "case_id": case_id,
+            "conclusion": status,
+            "reason": (
+                "future-independent-physical-gate"
+                if status == "rejected-physics"
+                else "spectral-coverage-insufficient-for-no-bound"
+                if status == "unsupported"
+                else f"synthetic-{status}"
+            ),
+            "evidence_level": None if status == "failed" else "numerically-qualified",
+            "common_failure_evidence": [],
+        }
+        for case_id, status in zip(sorted(campaign.CASE_IDS), statuses, strict=True)
+    ]
+    precise = 0.00010000000000000003
+    evidence = {
+        "schema_version": 1,
+        "kind": "progressive-s1-qualification-evidence",
+        "campaign_id": "s1c-synthetic",
+        "analysis_id": "s1a-synthetic",
+        "scope": {"kind": "complete", "case_id": None},
+        "status_vocabulary": campaign.STATUS_DEFINITIONS,
+        "case_records": case_records,
+        "attempts": [
+            {
+                "ordinal": 1,
+                "attempt_id": "s1t-0001-01-synthetic",
+                "planned_id": "synthetic",
+                "retry_parent": None,
+                "case_id": case_records[0]["case_id"],
+                "level_id": "m1-fine",
+                "evidence_role": "mesh",
+                "evidence_level": "numerically-qualified",
+                "input_sha256": "1" * 64,
+                "case_fingerprint": "2" * 64,
+                "raw_manifest_sha256": "3" * 64,
+                "producer_status": "accepted",
+                "attempt_state": "completed",
+                "bundle_status": "accepted",
+                "case_conclusion": "accepted",
+                "exit_code": 0,
+                "duration_s": precise,
+                "bundle_path": "bundles/synthetic",
+            }
+        ],
+        "mode_metrics": [
+            {
+                "case_id": case_records[0]["case_id"],
+                "level_id": "m1-fine",
+                "track_id": "track-principal",
+                "cluster_id": "cluster-000",
+                "raw_mode_index": 0,
+                "bound": True,
+                "re_neff": 1.5000000000000002,
+                "im_neff": 0.0,
+                "re_beta_per_um": 6.000000000000001,
+                "im_beta_per_um": 0.0,
+                "effective_area_um2": None,
+                "confinement": None,
+                "te_fraction": None,
+                "metric_basis": "canonical-unidentifiable",
+                "power_w": 1.0,
+                "power_error": 1e-12,
+                "eigenpair_residual": 1e-12,
+                "fields_sha256": "4" * 64,
+            }
+        ],
+        "convergence_rows": [
+            {
+                "case_id": case_records[0]["case_id"],
+                "track_id": "track-principal",
+                "left_level": "m1-medium",
+                "right_level": "m1-fine",
+                "delta_neff": precise,
+                "field_overlap": 0.9999999999999999,
+                "phase_rotation_rad": -0.731,
+                "effective_area_relative_drift": None,
+                "confinement_drift": None,
+                "te_fraction_drift": None,
+                "gate_pass": True,
+            }
+        ],
+        "sensitivity_rows": [],
+        "rejection_rows": [],
+        "gate_records": [
+            {
+                "case_id": case_records[0]["case_id"],
+                "track_id": "track-principal",
+                "comparison_kind": "mesh",
+                "left_level": "m1-medium",
+                "right_level": "m1-fine",
+                "metric": "delta-neff",
+                "observed": precise,
+                "operator": "<=",
+                "threshold": precise,
+                "passed": True,
+                "reason_code": "neff-drift",
+            }
+        ],
+        "mode_assignments": [
+            {
+                "case_id": case_records[0]["case_id"],
+                "overlap_grids": {"161": {"overlap": 1.0}, "81": {"overlap": 1.0}},
+            }
+        ],
+        "canonical_metrics": [
+            {
+                "cluster_id": "cluster-000",
+                "canonical_index": 0,
+                "unique": False,
+                "tau_raw": None,
+                "generalized_residual": None,
+                "effective_area_um2": None,
+                "confinement": None,
+                "te_fraction": None,
+                "reason_code": "canonical-individual-metrics-unidentifiable",
+            }
+        ],
+        "area_audit": [],
+        "equal_area_eligibility": [],
+        "hypotheses": [
+            {"hypothesis": name, "outcome": "inconclusive"}
+            for name in ("H-anchor", "H-new-stable", "H-shape-resolved", "H-window-topology")
+        ],
+        "old_1c_comparison": {"absolute_difference": None},
+        "common_failure_evidence": [],
+        "common_blocker": None,
+        "budget": {
+            "claims": 1,
+            "confirmed_process_starts": 1,
+            "indeterminate_process_starts": 0,
+            "retries": 0,
+            "adaptive": 0,
+            "remaining": 33,
+        },
+        "lineage": {},
+        "background_evidence": [],
+    }
+    encoded = campaign.canonical_json_bytes(evidence)
+    restored = json.loads(encoded)
+    assert restored["gate_records"][0]["observed"] == precise
+    assert restored["mode_metrics"][0]["effective_area_um2"] is None
+    assert [record["conclusion"] for record in restored["case_records"]] == statuses
+    assert restored["status_vocabulary"]["rejected-physics"]["availability"] == "schema-only"
+    assert restored["status_vocabulary"]["unsupported"]["no_bound_reason"] == (
+        "spectral-coverage-insufficient-for-no-bound"
+    )
+
+    projections = campaign.render_csv_projections(restored)
+    rows = list(csv.DictReader(projections["convergence-summary.csv"].decode().splitlines()))
+    assert rows[0]["delta_neff"] == repr(precise)
+    mode_rows = list(csv.DictReader(projections["mode-metrics.csv"].decode().splitlines()))
+    assert mode_rows[0]["effective_area_um2"] == ""
+
+
+def test_csv_and_background_contracts_are_exact_in_real_complete_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real analyse emits every exact projection column and the frozen background usage limits."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_root, _ = _seed_complete_main_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    case_roots = [
+        campaign.analyse_campaign(campaign_root, preflight_root, "case", case_id=case_id)
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    ]
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
+    complete_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+    qualification = _load(complete_root / "qualification-evidence.json")
+    assert qualification["budget"] == {
+        "claims": 30,
+        "confirmed_process_starts": 30,
+        "indeterminate_process_starts": 0,
+        "retries": 0,
+        "adaptive": 0,
+        "remaining": 4,
+    }
+    assert [item["hypothesis"] for item in qualification["hypotheses"]] == [
+        "H-anchor",
+        "H-new-stable",
+        "H-shape-resolved",
+        "H-window-topology",
+    ]
+    assert len(qualification["attempts"]) == 30
+    for filename, columns in campaign.REPORT_CSV_COLUMNS.items():
+        path = complete_root / filename
+        assert path.is_file()
+        with path.open(newline="", encoding="utf-8") as handle:
+            assert next(csv.reader(handle)) == list(columns)
+    background = list(
+        csv.DictReader((complete_root / "background-evidence.csv").read_text(encoding="utf-8").splitlines())
+    )
+    roles = {row["role"] for row in background}
+    assert {
+        "triangle-background",
+        "uniform-pair-background",
+        "s0-generation-manifest",
+        "s0-results-index",
+        "s0-convergence-summary",
+        "s0-final-literature-comparison",
+    } <= roles
+    assert all(row["usage_limit"] for row in background)
+
+
+def test_plot_and_field_atlas_outputs_are_synthetic_labelled_and_resolvable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every plot states its axes/scope and every atlas image is an internal immutable file."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_root, _ = _seed_complete_main_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    case_roots = [
+        campaign.analyse_campaign(campaign_root, preflight_root, "case", case_id=case_id)
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    ]
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+    complete_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+    expected_plots = {
+        "plots/convergence.svg": ("numerical level", "|Δn_eff|"),
+        "plots/domain-sensitivity.svg": ("domain width (µm)", "Re(n_eff)"),
+        "plots/order-sensitivity.svg": ("polynomial order", "Re(n_eff)"),
+        "plots/adaptive-sensitivity.svg": ("adaptive comparison", "sensitivity envelope"),
+    }
+    for relative, labels in expected_plots.items():
+        payload = (complete_root / relative).read_text(encoding="utf-8")
+        assert payload.startswith("<svg")
+        assert all(label in payload for label in labels)
+        assert "returned-eight-mode window" in payload
+
+    atlas_path = complete_root / "field-atlas.md"
+    atlas = atlas_path.read_text(encoding="utf-8")
+    for case_id in sorted(campaign.CASE_IDS):
+        assert case_id in atlas
+        assert f"{case_id}: accepted / numerically-qualified" in atlas
+    links = re.findall(r"!\[[^]]*\]\(([^)]+)\)", atlas)
+    assert len(links) == 2 * len(campaign.CASE_IDS)
+    assert any("principal" in link for link in links)
+    assert any("degenerate-subspace" in link for link in links)
+    for link in links:
+        target = (atlas_path.parent / link).resolve(strict=True)
+        target.relative_to(complete_root.resolve())
+        payload = target.read_text(encoding="utf-8")
+        assert "x (µm)" in payload and "y (µm)" in payload
+        assert "synthetic evidence panel" in payload
+    assert never.calls == []
+
+
+def test_chinese_stage_report_has_required_order_scope_and_case_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The physical narrative answers the frozen questions in order without device claims."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_root, _ = _seed_complete_main_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    case_roots = [
+        campaign.analyse_campaign(campaign_root, preflight_root, "case", case_id=case_id)
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    ]
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
+    complete_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+    report = (complete_root / "stage-report-zh.md").read_text(encoding="utf-8")
+    ordered = [
+        "方程条件是什么",
+        "8-mode 搜索窗与可靠轨道",
+        "n_eff、A_eff、confinement、TE 怎样变",
+        "经验 sensitivity envelope",
+        "polygonalized geometry",
+        "失败证据的类别",
+        "requested-eight no-bound",
+        "S0 只读结论与文献比较",
+        "Psi not reconstructed",
+        "raw FEM coefficient vectors unavailable",
+    ]
+    positions = [report.index(item) for item in ordered]
+    assert positions == sorted(positions)
+    assert "不是严格误差上界" in report
+    assert "全谱 coverage 不足" in report
+    assert "不能称为稳定负物理结论" in report
+    assert "final-summary 的历史副本" in report
+    assert "当前树中原 literature matrix 不可用" in report
+    assert "future independent physical gate" in report
+    assert all(word not in report for word in ("reflection", "transmission", "loss"))
+    qualification = _load(complete_root / "qualification-evidence.json")
+    for hypothesis in qualification["hypotheses"]:
+        assert f"{hypothesis['hypothesis']}: {hypothesis['outcome']}" in report
+    for record in qualification["case_records"]:
+        assert (
+            f"{record['case_id']} | {record['conclusion']} | {record['reason']} | "
+            f"{record['evidence_level']}"
+        ) in report
+    assert not (complete_root / "next-stage-decision.json").exists()
+
+
+def test_decision_payload_schema_is_exact_sorted_and_content_addressed() -> None:
+    """The finalizer's decision is a recommendation-only seven-case payload with no authority backref."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    case_records = [
+        {
+            "case_id": case_id,
+            "conclusion": "accepted",
+            "reason": "all-applicable-gates-passed",
+            "evidence_level": "numerically-qualified",
+            "common_failure_evidence": [],
+        }
+        for case_id in reversed(sorted(campaign.CASE_IDS))
+    ]
+    qualification = {
+        "campaign_id": "s1c-synthetic",
+        "analysis_id": "s1a-synthetic",
+        "scope": {"kind": "complete", "case_id": None},
+        "case_records": case_records,
+        "common_blocker": None,
+        "termination_requested": False,
+        "hypotheses": [
+            {"hypothesis": "H-anchor", "outcome": "supported"},
+            {"hypothesis": "H-new-stable", "outcome": "supported"},
+            {"hypothesis": "H-shape-resolved", "outcome": "refuted"},
+            {"hypothesis": "H-window-topology", "outcome": "inconclusive"},
+        ],
+        "budget": {
+            "claims": 30,
+            "confirmed_process_starts": 30,
+            "indeterminate_process_starts": 0,
+            "retries": 0,
+            "adaptive": 0,
+            "remaining": 4,
+        },
+        "lineage": {"status": "passed"},
+    }
+    decision = campaign.build_next_stage_decision(
+        qualification,
+        "s1r-20260823T140000123456Z-" + "a" * 64,
+        "2026-08-23T14:00:00.123456Z",
+    )
+    assert set(decision) == {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "report_id",
+        "analysis_id",
+        "created_at_utc",
+        "decision",
+        "blocker_reason",
+        "case_conclusions",
+        "budget",
+        "evidence",
+        "recommendation_only",
+        "s2_authorized",
+        "decision_id",
+    }
+    assert decision["decision"] == "advance"
+    assert decision["recommendation_only"] is True
+    assert decision["s2_authorized"] is False
+    assert [item["case_id"] for item in decision["case_conclusions"]] == sorted(
+        campaign.CASE_IDS
+    )
+    assert all(
+        set(item) == {"case_id", "conclusion", "reason", "evidence_level"}
+        for item in decision["case_conclusions"]
+    )
+    payload = {key: value for key, value in decision.items() if key != "decision_id"}
+    assert decision["decision_id"] == "s1dec-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    assert "report_manifest" not in campaign.canonical_json_bytes(decision).decode()
+
+
+def _real_complete_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path]:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_root, _ = _seed_complete_main_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    case_roots = [
+        campaign.analyse_campaign(campaign_root, preflight_root, "case", case_id=case_id)
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    ]
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
+    return campaign_root, campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+
+
+def test_finalize_report_dag_is_acyclic_complete_and_terminal_authoritative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Final publication follows payload→inventories→manifests→one-way authority exactly."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign, "_utc_now", lambda: "2026-08-23T14:00:00.123456Z")
+    report_root = campaign.finalize_campaign(campaign_root, analysis_root)
+    assert report_root == campaign_root / "reports/authoritative"
+    decision = _load(report_root / "next-stage-decision.json")
+    campaign_files = _load(report_root / "campaign-file-manifest.json")
+    report_manifest = _load(report_root / "report-manifest.json")
+    authority = _load(report_root / "terminal-authority.json")
+
+    seed = report_manifest["report_seed"]
+    assert set(seed) == {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "created_at_utc",
+        "analysis_id",
+        "analysis_manifest",
+        "report_code_inventory",
+    }
+    assert [item["path"] for item in seed["report_code_inventory"]] == list(campaign.RUNTIME_FILES)
+    assert report_manifest["report_id"] == "s1r-20260823T140000123456Z-" + hashlib.sha256(
+        campaign.canonical_json_bytes(seed)
+    ).hexdigest()
+    assert decision["report_id"] == report_manifest["report_id"]
+
+    artifact_rows = list(
+        csv.DictReader((report_root / "artifact-inventory.csv").read_text(encoding="utf-8").splitlines())
+    )
+    artifact_paths = {row["relative_path"] for row in artifact_rows}
+    assert "next-stage-decision.json" in artifact_paths
+    assert not artifact_paths & {
+        "artifact-inventory.csv",
+        "campaign-file-manifest.json",
+        "report-manifest.json",
+        "terminal-authority.json",
+    }
+    campaign_paths = {item["relative_path"] for item in campaign_files["file_inventory"]}
+    assert "reports/authoritative/artifact-inventory.csv" in campaign_paths
+    assert not any(path.endswith("campaign-file-manifest.json") for path in campaign_paths)
+    assert not any(path.endswith("report-manifest.json") for path in campaign_paths)
+    assert not any(path.endswith("terminal-authority.json") for path in campaign_paths)
+    assert {item["relative_path"] for item in _load(campaign_root / "campaign-manifest.json")["campaign_seed"]["frozen_input_inventory"]} <= campaign_paths
+    assert all(
+        campaign._event_ref(campaign_root, event)["relative_path"] in campaign_paths
+        for slot in campaign._validated_ledger(campaign_root)
+        for event in slot.values()
+    )
+    assert campaign.file_ref(campaign_root, analysis_root / "analysis-manifest.json") in campaign_files[
+        "file_inventory"
+    ]
+
+    report_paths = {item["relative_path"] for item in report_manifest["file_inventory"]}
+    actual_paths = {
+        path.relative_to(campaign_root).as_posix()
+        for path in report_root.rglob("*")
+        if path.is_file()
+    }
+    assert actual_paths - report_paths == {
+        "reports/authoritative/report-manifest.json",
+        "reports/authoritative/terminal-authority.json",
+    }
+    assert not any(path.endswith("terminal-authority.json") for path in report_paths)
+    assert set(authority) == {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "analysis_id",
+        "analysis_manifest",
+        "report_id",
+        "report_manifest",
+        "decision",
+        "created_at_utc",
+        "authority_id",
+    }
+    authority_payload = {key: value for key, value in authority.items() if key != "authority_id"}
+    assert authority["authority_id"] == "s1ta-" + hashlib.sha256(
+        campaign.canonical_json_bytes(authority_payload)
+    ).hexdigest()
+    assert authority["report_manifest"] == campaign.file_ref(
+        campaign_root, report_root / "report-manifest.json"
+    )
+    assert authority["decision"] == campaign.file_ref(
+        campaign_root, report_root / "next-stage-decision.json"
+    )
+    assert b"terminal-authority" not in (report_root / "report-manifest.json").read_bytes()
+    assert b"report-manifest" not in (report_root / "next-stage-decision.json").read_bytes()
+    assert campaign.verify_campaign(campaign_root, report_root) == report_root
+
+
+def test_verify_independently_rejects_payload_external_and_symlink_tamper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stored totals and manifests cannot conceal report, ledger, or path-boundary mutation."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    report_root = campaign.finalize_campaign(campaign_root, analysis_root)
+    alternate_report_root = tmp_path / "alternate-report-root"
+    shutil.copytree(report_root, alternate_report_root)
+    with pytest.raises(ValueError, match="fixed authoritative root"):
+        campaign.verify_campaign(campaign_root, alternate_report_root)
+
+    report_path = report_root / "stage-report-zh.md"
+    original = report_path.read_bytes()
+    report_path.write_bytes(original + b"tamper")
+    with pytest.raises(ValueError, match="sha256|bytes|manifest"):
+        campaign.verify_campaign(campaign_root, report_root)
+    report_path.write_bytes(original)
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    link = report_root / "escape-link"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink|unlisted|extra"):
+        campaign.verify_campaign(campaign_root, report_root)
+    link.unlink()
+
+    authority_path = report_root / "terminal-authority.json"
+    authority_bytes = authority_path.read_bytes()
+    authority = json.loads(authority_bytes)
+    authority["created_at_utc"] = "2026-08-23T23:59:59.999999Z"
+    authority_payload = {
+        key: value for key, value in authority.items() if key != "authority_id"
+    }
+    authority["authority_id"] = "s1ta-" + hashlib.sha256(
+        campaign.canonical_json_bytes(authority_payload)
+    ).hexdigest()
+    authority_path.write_bytes(campaign.canonical_json_bytes(authority))
+    with pytest.raises(ValueError, match="identity|timestamp|created"):
+        campaign.verify_campaign(campaign_root, report_root)
+    authority_path.write_bytes(authority_bytes)
+
+    report_manifest_path = report_root / "report-manifest.json"
+    report_manifest_bytes = report_manifest_path.read_bytes()
+    report_manifest = json.loads(report_manifest_bytes)
+    report_manifest["file_inventory"].append(report_manifest["file_inventory"][0])
+    report_manifest_path.write_bytes(campaign.canonical_json_bytes(report_manifest))
+    authority = json.loads(authority_bytes)
+    authority["report_manifest"] = campaign.file_ref(
+        campaign_root, report_manifest_path
+    )
+    authority_payload = {
+        key: value for key, value in authority.items() if key != "authority_id"
+    }
+    authority["authority_id"] = "s1ta-" + hashlib.sha256(
+        campaign.canonical_json_bytes(authority_payload)
+    ).hexdigest()
+    authority_path.write_bytes(campaign.canonical_json_bytes(authority))
+    with pytest.raises(ValueError, match="canonical|duplicate|inventory"):
+        campaign.verify_campaign(campaign_root, report_root)
+    report_manifest_path.write_bytes(report_manifest_bytes)
+    authority_path.write_bytes(authority_bytes)
+
+    first_event_path = next((campaign_root / "ledger/events").iterdir())
+    first_event_path.write_bytes(first_event_path.read_bytes() + b"tamper")
+    with pytest.raises(ValueError, match="JSON|event|sha256|bytes"):
+        campaign.verify_campaign(campaign_root, report_root)
+
+
+def test_finalize_rejects_stale_null_termination_parent_until_reanalysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A termination published after complete analysis forces a fresh exact termination-bound parent."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    assert _load(analysis_root / "analysis-manifest.json")["analysis_seed"]["termination_request"] is None
+    message = tmp_path / "late-stop.txt"
+    message.write_text("Stop after analysis but before finalization.\n", encoding="utf-8")
+    preflight_root = campaign_root / "preflight/authoritative"
+    termination = campaign.terminate_campaign(campaign_root, preflight_root, message)
+    with pytest.raises(ValueError, match="termination"):
+        campaign.finalize_campaign(campaign_root, analysis_root)
+    fixed_ref = _load(analysis_root / "analysis-manifest.json")["analysis_seed"][
+        "parent_analysis_manifest"
+    ]
+    fixed_root = campaign.validate_file_ref(campaign_root, fixed_ref).parent
+    refreshed = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=fixed_root,
+    )
+    assert _load(refreshed / "analysis-manifest.json")["analysis_seed"][
+        "termination_request"
+    ] == campaign.file_ref(campaign_root, termination)
+    report_root = campaign.finalize_campaign(campaign_root, refreshed)
+    assert campaign.verify_campaign(campaign_root, report_root) == report_root
+
+
+def test_actual_authorize_finalize_race_has_one_shared_lock_winner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real finalizer excludes authorization and leaves no post-terminal authorization state."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    message = tmp_path / "late-authorize.txt"
+    message.write_text("This authorization must lose to finalization.\n", encoding="utf-8")
+    context = multiprocessing.get_context("fork")
+    parent_connection, child_connection = context.Pipe()
+    real_rename = campaign._rename_directory_noreplace
+
+    def blocking_report_rename(source: object, target: object) -> None:
+        if Path(target) == campaign_root / "reports/authoritative":
+            child_connection.send("finalize-publishing")
+            assert child_connection.recv() == "release"
+        real_rename(source, target)
+
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", blocking_report_rename)
+    process = context.Process(
+        target=_invoke_campaign_command_in_child,
+        args=(lambda: campaign.finalize_campaign(campaign_root, analysis_root), child_connection),
+    )
+    process.start()
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv() == "finalize-publishing"
+    with pytest.raises(RuntimeError, match="lock is busy"):
+        campaign.authorize_campaign(campaign_root, preflight_root, "anchor", message, 4)
+    parent_connection.send("release")
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv()[0] == "ok"
+    process.join(timeout=10.0)
+    assert process.exitcode == 0
+    assert not (campaign_root / "frozen-inputs/authorization-anchor-race.json").exists()
+    with pytest.raises(ValueError, match="terminal authority"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "complete")
+
+
+@pytest.mark.parametrize(
+    ("branch", "expected_decision"),
+    [
+        ("preflight-blocked", "blocked"),
+        ("partial-anchor", "stop-complete"),
+        ("partial-main", "stop-complete"),
+    ],
+)
+def test_finalize_verify_all_non_normal_terminal_parent_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    branch: str,
+    expected_decision: str,
+) -> None:
+    """Blocked preflight, early anchor, and partial main each retain their exact closed parent set."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    if branch == "preflight-blocked":
+        runner = _FakeRunner(missing_geometry="circular")
+        campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+        preflight_root = _preflight(campaign_root, monkeypatch, runner)
+        complete_root = campaign.analyse_campaign(
+            campaign_root, preflight_root, "complete"
+        )
+        seed = _load(complete_root / "analysis-manifest.json")["analysis_seed"]
+        assert seed["parent_analysis_manifest"] is None
+        assert [item["relative_path"] for item in seed["source_inventory"]] == [
+            "campaign-manifest.json",
+            "preflight/authoritative/preflight-authority.json",
+            "preflight/authoritative/preflight-report.json",
+        ]
+    elif branch == "partial-anchor":
+        campaign_root = _materialize(tmp_path, monkeypatch)
+        preflight_root = _preflight(campaign_root, monkeypatch)
+        authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+        _seed_anchor_attempts(campaign_root, authorization, count=1, accepted=False)
+        anchor_root = campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+        complete_root = campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "complete",
+            parent_analysis_root=anchor_root,
+        )
+    else:
+        campaign_root, _, anchor_root = _seed_main_ready_campaign(tmp_path, monkeypatch)
+        preflight_root = campaign_root / "preflight/authoritative"
+        main_authorization = campaign_root / "frozen-inputs/authorization-main.json"
+        authorization_record = _load(main_authorization)
+        plan = _load(campaign_root / "invocation-plan.json")
+        parents = {
+            "preflight_report": authorization_record["preflight_report"],
+            "authorization": campaign.file_ref(campaign_root, main_authorization),
+            "anchor_analysis_manifest": authorization_record["anchor_analysis_manifest"],
+            "anchor_decision": authorization_record["anchor_decision"],
+            "fixed_analysis_manifest": None,
+            "adaptive_selection": None,
+            "case_analysis_manifests": [],
+        }
+        first_main = next(item for item in plan["mandatory"] if item["phase"] == "main")
+        _seed_finished_claim(
+            campaign_root,
+            main_authorization,
+            "main",
+            first_main,
+            parents,
+            accepted=True,
+        )
+        message = tmp_path / "partial-main-stop.txt"
+        message.write_text("Stop after one main coarse attempt.\n", encoding="utf-8")
+        termination = campaign.terminate_campaign(campaign_root, preflight_root, message)
+        complete_root = campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "complete",
+            parent_analysis_root=anchor_root,
+        )
+        seed = _load(complete_root / "analysis-manifest.json")["analysis_seed"]
+        assert seed["termination_request"] == campaign.file_ref(campaign_root, termination)
+        assert not any(
+            str(item["relative_path"]).endswith("/analysis-manifest.json")
+            and item != seed["parent_analysis_manifest"]
+            for item in seed["source_inventory"]
+        )
+
+    report_root = campaign.finalize_campaign(campaign_root, complete_root)
+    assert _load(report_root / "next-stage-decision.json")["decision"] == expected_decision
+    assert campaign.verify_campaign(campaign_root, report_root) == report_root
+
+
+@pytest.mark.parametrize("active_command", ["run-next", "retry"])
+@pytest.mark.parametrize("competing_command", ["analyse", "finalize", "verify"])
+def test_actual_analysis_audit_commands_lose_to_active_execution_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    active_command: str,
+    competing_command: str,
+) -> None:
+    """Every real analysis/audit entrypoint shares the nonblocking execution flock."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    if active_command == "run-next":
+        campaign_root = _materialize(tmp_path, monkeypatch)
+        preflight_root = _preflight(campaign_root, monkeypatch)
+        authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+        operation = lambda: campaign.run_next(campaign_root, "anchor", authorization)
+    else:
+        campaign_root, authorization, anchor_root, roots = _seed_retry_ready_main_campaign(
+            tmp_path, monkeypatch
+        )
+        preflight_root = campaign_root / "preflight/authoritative"
+        planned_id = next(
+            item["planned_id"]
+            for item in _load(campaign_root / "invocation-plan.json")["mandatory"]
+            if item["phase"] == "main"
+        )
+        operation = lambda: campaign.retry_attempt(
+            campaign_root, planned_id, authorization, anchor_root, roots
+        )
+    context = multiprocessing.get_context("fork")
+    parent_connection, child_connection = context.Pipe()
+
+    def wait_during_communicate() -> None:
+        child_connection.send("execution-holds-lock")
+        assert child_connection.recv() == "release"
+
+    monkeypatch.setattr(
+        campaign,
+        "_POPEN",
+        _FakePopen(_FakeProcess(2, "", "synthetic failure", wait_during_communicate)),
+    )
+    process = context.Process(
+        target=_invoke_campaign_command_in_child,
+        args=(operation, child_connection),
+    )
+    process.start()
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv() == "execution-holds-lock"
+    competitor = {
+        "analyse": lambda: campaign.analyse_campaign(
+            campaign_root, preflight_root, "anchor"
+        ),
+        "finalize": lambda: campaign.finalize_campaign(
+            campaign_root, campaign_root / "missing-analysis"
+        ),
+        "verify": lambda: campaign.verify_campaign(
+            campaign_root, campaign_root / "reports/authoritative"
+        ),
+    }[competing_command]
+    with pytest.raises(RuntimeError, match="lock is busy"):
+        competitor()
+    parent_connection.send("release")
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv()[0] == "ok"
+    process.join(timeout=10.0)
+    assert process.exitcode == 0
+    assert not (campaign_root / "reports/authoritative").exists()
+
+
+@pytest.mark.parametrize("loser", ["run-next", "retry"])
+def test_actual_finalize_excludes_execution_and_leaves_no_post_terminal_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, loser: str
+) -> None:
+    """Once finalization owns the flock, execution loses; after publication it cannot claim."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    ledger_before = len(campaign._validated_ledger(campaign_root))
+    context = multiprocessing.get_context("fork")
+    parent_connection, child_connection = context.Pipe()
+    real_rename = campaign._rename_directory_noreplace
+
+    def blocking_report_rename(source: object, target: object) -> None:
+        if Path(target) == campaign_root / "reports/authoritative":
+            child_connection.send("finalize-holds-lock")
+            assert child_connection.recv() == "release"
+        real_rename(source, target)
+
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", blocking_report_rename)
+    process = context.Process(
+        target=_invoke_campaign_command_in_child,
+        args=(lambda: campaign.finalize_campaign(campaign_root, analysis_root), child_connection),
+    )
+    process.start()
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv() == "finalize-holds-lock"
+    authorization = campaign_root / "frozen-inputs/authorization-main.json"
+    if loser == "run-next":
+        operation = lambda: campaign.run_next(campaign_root, "main", authorization)
+    else:
+        planned_id = next(
+            item["planned_id"]
+            for item in _load(campaign_root / "invocation-plan.json")["mandatory"]
+            if item["phase"] == "main"
+        )
+        operation = lambda: campaign.retry_attempt(campaign_root, planned_id, authorization)
+    with pytest.raises(RuntimeError, match="lock is busy"):
+        operation()
+    parent_connection.send("release")
+    assert parent_connection.poll(10.0)
+    assert parent_connection.recv()[0] == "ok"
+    process.join(timeout=10.0)
+    assert process.exitcode == 0
+    assert len(campaign._validated_ledger(campaign_root)) == ledger_before
+    with pytest.raises(ValueError, match="terminal authority"):
+        operation()
+
+
+def test_fixed_analysis_refuses_common_definition_failure_on_last_mandatory_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second common key on mandatory finish 26 routes to partial-main complete, never selection."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, anchor_root = _seed_main_ready_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    plan = _load(campaign_root / "invocation-plan.json")
+    record = _load(authorization)
+    parents = {
+        "preflight_report": record["preflight_report"],
+        "authorization": campaign.file_ref(campaign_root, authorization),
+        "anchor_analysis_manifest": record["anchor_analysis_manifest"],
+        "anchor_decision": record["anchor_decision"],
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [],
+    }
+    entries = [item for item in plan["mandatory"] if item["phase"] == "main"]
+    first_failure_case = entries[0]["case_id"]
+    last_failure_case = entries[-1]["case_id"]
+    assert first_failure_case != last_failure_case
+    for index, entry in enumerate(entries):
+        common_failure = index in {0, len(entries) - 1}
+        _seed_finished_claim(
+            campaign_root,
+            authorization,
+            "main",
+            entry,
+            parents,
+            accepted=not common_failure,
+            failure_reason="artifact-file-set-contract",
+        )
+    case_root_by_id = {
+        case_id: campaign.analyse_campaign(
+            campaign_root, preflight_root, "case", case_id=case_id
+        )
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    }
+    roots = list(case_root_by_id.values())
+    with pytest.raises(ValueError, match="common blocker"):
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "fixed",
+            parent_analysis_root=anchor_root,
+            case_analysis_roots=roots,
+        )
+    complete = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=roots,
+    )
+    assert not (complete / "adaptive-selection.json").exists()
+
+
+def test_fixed_analysis_refuses_common_definition_failure_created_by_last_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last retry can create the second common key and must still prevent fixed publication."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, anchor_root = _seed_main_ready_campaign(tmp_path, monkeypatch)
+    preflight_root = campaign_root / "preflight/authoritative"
+    plan = _load(campaign_root / "invocation-plan.json")
+    record = _load(authorization)
+    parents = {
+        "preflight_report": record["preflight_report"],
+        "authorization": campaign.file_ref(campaign_root, authorization),
+        "anchor_analysis_manifest": record["anchor_analysis_manifest"],
+        "anchor_decision": record["anchor_decision"],
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [],
+    }
+    entries = [item for item in plan["mandatory"] if item["phase"] == "main"]
+    first_case = entries[0]["case_id"]
+    retry_entry = next(item for item in entries if item["case_id"] != first_case)
+    for entry in entries:
+        if entry is entries[0]:
+            _seed_finished_claim(
+                campaign_root,
+                authorization,
+                "main",
+                entry,
+                parents,
+                accepted=False,
+                failure_reason="artifact-manifest-contract",
+            )
+        elif entry["planned_id"] == retry_entry["planned_id"]:
+            _seed_finished_claim(
+                campaign_root,
+                authorization,
+                "main",
+                entry,
+                parents,
+                accepted=False,
+                failure_reason="producer-bundle-incomplete",
+            )
+        else:
+            _seed_finished_claim(
+                campaign_root, authorization, "main", entry, parents, accepted=True
+            )
+    case_root_by_id = {
+        case_id: campaign.analyse_campaign(
+            campaign_root, preflight_root, "case", case_id=case_id
+        )
+        for case_id in sorted(campaign.CASE_IDS)
+        if case_id != "s1-rectangle-anchor"
+    }
+    roots = list(case_root_by_id.values())
+
+    def malformed_bundle_process(command: list[str], _: object) -> object:
+        input_path = Path(command[2])
+        producer_root = Path(command[4])
+        bundle = _write_producer_bundle(campaign_root, input_path, producer_root)
+        producer_manifest = _load(bundle / "manifest.json")
+        producer_manifest["files"]["result.json"]["sha256"] = "f" * 64
+        (bundle / "manifest.json").write_bytes(campaign.canonical_json_bytes(producer_manifest))
+        stdout = json.dumps(
+            {
+                "status": "accepted",
+                "case_id": _load(input_path)["case_id"],
+                "artifact_directory": str(bundle),
+                "reference": None,
+                "capability_limitations": ["synthetic retry fixture"],
+            }
+        )
+        return _FakeProcess(0, stdout, "")
+
+    monkeypatch.setattr(campaign, "_POPEN", _FakePopen(malformed_bundle_process))
+    campaign.retry_attempt(
+        campaign_root,
+        retry_entry["planned_id"],
+        authorization,
+        anchor_root,
+        roots,
+    )
+    retried_case = str(retry_entry["case_id"])
+    case_root_by_id[retried_case] = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "case",
+        case_id=retried_case,
+    )
+    fresh_roots = list(case_root_by_id.values())
+    with pytest.raises(ValueError, match="common blocker"):
+        campaign.analyse_campaign(
+            campaign_root,
+            preflight_root,
+            "fixed",
+            parent_analysis_root=anchor_root,
+            case_analysis_roots=fresh_roots,
+        )
