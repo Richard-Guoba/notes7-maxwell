@@ -640,6 +640,72 @@ def _load_manifest_foundation(campaign_root: Path) -> dict[str, object]:
     return record
 
 
+def _finite_json_value(value: object) -> object:
+    """Return a canonical-JSON-safe copy of already parsed JSON evidence."""
+    if value is None or isinstance(value, (bool, str, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [_finite_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _finite_json_value(item) for key, item in value.items()}
+    return None
+
+
+def _blocked_manifest_foundation(campaign_root: Path) -> dict[str, object]:
+    """Recover finite, filesystem-grounded evidence after foundation rejection."""
+    root = Path(campaign_root).resolve(strict=True)
+    try:
+        loaded = _load_json(root / "campaign-manifest.json")
+    except Exception:
+        loaded = {}
+    finite = _finite_json_value(loaded)
+    manifest = finite if isinstance(finite, dict) else {}
+
+    raw_seed = loaded.get("campaign_seed") if isinstance(loaded, dict) else None
+    authenticated_seed: dict[str, object] | None = None
+    if isinstance(raw_seed, dict) and set(raw_seed) == CAMPAIGN_SEED_KEYS:
+        try:
+            if root.name == f"s1c-{_sha256(canonical_json_bytes(raw_seed))}":
+                authenticated_seed = deepcopy(raw_seed)
+        except (TypeError, ValueError):
+            pass
+    if authenticated_seed is None:
+        frozen_inventory: list[dict[str, object]] = []
+        for relative in _expected_frozen_paths():
+            try:
+                frozen_inventory.append(file_ref(root, root / relative))
+            except Exception:
+                continue
+        authenticated_seed = {
+            "schema_version": 1,
+            "kind": "progressive-s1-campaign-seed",
+            "output_root": str(root.parent),
+            "solver_baseline_commit": SOLVER_BASELINE_COMMIT,
+            "solver_source_sha256": SOLVER_SOURCE_DIGEST,
+            "lock_relative_path": LOCK_RELATIVE_PATH,
+            "lock_sha256": LOCK_SHA256,
+            "campaign_code_commit": "0" * 40,
+            "campaign_code_inventory": [],
+            "frozen_input_inventory": frozen_inventory,
+            "budget": {
+                "mandatory": MANDATORY_LIMIT,
+                "adaptive": ADAPTIVE_LIMIT,
+                "retries": RETRY_LIMIT,
+                "hard_limit": HARD_LIMIT,
+            },
+        }
+    manifest["campaign_id"] = root.name
+    manifest["campaign_root"] = str(root)
+    manifest["campaign_seed"] = authenticated_seed
+    if not isinstance(manifest.get("source_bases"), dict):
+        manifest["source_bases"] = _source_bases()
+    if not isinstance(manifest.get("lineage_expected"), dict):
+        manifest["lineage_expected"] = {}
+    return manifest
+
+
 def _expected_frozen_paths() -> list[str]:
     paths = [
         "background-source-inventory.json",
@@ -1577,22 +1643,12 @@ def _preflight_payload(
                 input_ref = file_ref(campaign_root, campaign_root / relative)
             except Exception:
                 try:
-                    plan_path = validate_file_ref(
+                    invocation_plan_ref = _find_frozen_ref(manifest, "invocation-plan.json")
+                    validate_file_ref(
                         campaign_root,
-                        _find_frozen_ref(manifest, "invocation-plan.json"),
+                        invocation_plan_ref,
                     )
-                    plan_record = _load_json(plan_path)
-                    declared_entries = [
-                        *plan_record.get("mandatory", []),
-                        *plan_record.get("adaptive_templates", []),
-                    ] if isinstance(plan_record, Mapping) else []
-                    input_ref = next(
-                        deepcopy(entry["input"])
-                        for entry in declared_entries
-                        if isinstance(entry, Mapping)
-                        and isinstance(entry.get("input"), Mapping)
-                        and entry["input"].get("relative_path") == relative
-                    )
+                    input_ref = deepcopy(invocation_plan_ref)
                 except Exception:
                     input_ref = file_ref(campaign_root, campaign_root / "campaign-manifest.json")
             geometry_audit.append(
@@ -1653,11 +1709,20 @@ def run_preflight(campaign_root: Path) -> Path:
     with _exclusive_lock(lock_path):
         if authority_root.exists():
             raise FileExistsError(f"authoritative preflight already exists: {authority_root}")
-        manifest = _load_manifest_foundation(root)
         try:
-            manifest_blockers = _manifest_identity_blockers(root, manifest)
+            manifest = _load_manifest_foundation(root)
+            manifest_blockers: list[str] = []
         except Exception as error:
-            manifest_blockers = [f"manifest-identity:audit-exception:{type(error).__name__}:{error}"]
+            manifest = _blocked_manifest_foundation(root)
+            manifest_blockers = [
+                f"manifest-foundation:{type(error).__name__}:{error}"
+            ]
+        try:
+            manifest_blockers.extend(_manifest_identity_blockers(root, manifest))
+        except Exception as error:
+            manifest_blockers.append(
+                f"manifest-identity:audit-exception:{type(error).__name__}:{error}"
+            )
         created = _utc_now()
         seed = _preflight_payload(root, manifest, created, manifest_blockers)
         preflight_hash = _sha256(canonical_json_bytes(seed))

@@ -1072,3 +1072,89 @@ def test_nonfinite_manifest_or_lineage_value_publishes_finite_blocked_authority(
     report = json.loads(report_bytes)
     assert report["status"] == "blocked"
     assert _load(preflight_root / "preflight-authority.json")["status"] == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("location", "value"),
+    [
+        ("campaign-id", float("nan")),
+        ("campaign-root", float("inf")),
+        ("campaign-seed-commit", float("-inf")),
+    ],
+)
+def test_nonfinite_manifest_foundation_publishes_finite_blocked_authority(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    value: float,
+) -> None:
+    """Foundation rejection becomes canonical blocked evidence instead of aborting publication."""
+    from scripts.progressive_s1_analysis import validate_file_ref
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    if location == "campaign-id":
+        manifest["campaign_id"] = value
+    elif location == "campaign-root":
+        manifest["campaign_root"] = value
+    else:
+        manifest["campaign_seed"]["campaign_code_commit"] = value
+    manifest_path.write_text(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=True),
+        encoding="utf-8",
+    )
+
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    report_bytes = (preflight_root / "preflight-report.json").read_bytes()
+    assert b"NaN" not in report_bytes
+    assert b"Infinity" not in report_bytes
+    report = json.loads(report_bytes)
+    assert report["campaign_id"] == campaign_root.name
+    assert report["status"] == "blocked"
+    assert "manifest-foundation" in report["blocker_reason"]
+    assert all(
+        validate_file_ref(campaign_root, entry["input"]).is_file()
+        for entry in report["geometry_audit"]
+    )
+    authority = _load(preflight_root / "preflight-authority.json")
+    assert authority["campaign_id"] == campaign_root.name
+    assert authority["status"] == "blocked"
+
+
+def test_absent_template_uses_authenticated_invocation_plan_as_geometry_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An absent template is anchored by the valid plan ref, never its invalid missing FileRef."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes, validate_file_ref
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    relative = "frozen-inputs/mandatory/s1-rectangle-anchor--m1-coarse.json"
+    frozen = manifest["campaign_seed"]["frozen_input_inventory"]
+    manifest["campaign_seed"]["frozen_input_inventory"] = [
+        item for item in frozen if item["relative_path"] != relative
+    ]
+    (campaign_root / relative).unlink()
+    new_id = "s1c-" + hashlib.sha256(canonical_json_bytes(manifest["campaign_seed"])).hexdigest()
+    new_root = campaign_root.parent / new_id
+    manifest["campaign_id"] = new_id
+    manifest["campaign_root"] = str(new_root)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+    os.rename(campaign_root, new_root)
+
+    report = _load(_preflight(new_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    entry = report["geometry_audit"][0]
+    assert entry["input"] == manifest["invocation_plan"]
+    assert validate_file_ref(new_root, entry["input"]) == new_root / "invocation-plan.json"
+    assert entry["status"] == "failed"
+    assert relative in entry["blocker_reason"]
+    assert "missing-input" in entry["blocker_reason"]
+    assert all(
+        validate_file_ref(new_root, audit["input"]).is_file()
+        for audit in report["geometry_audit"]
+    )
