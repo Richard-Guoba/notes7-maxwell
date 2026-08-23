@@ -853,18 +853,33 @@ def _relative_difference(left: float, right: float, denominator: float) -> float
     return float(value) if math.isfinite(value) else None
 
 
-def sampled_poynting_evidence(bundle: BundleEvidence) -> Mapping[int, object]:
+def sampled_poynting_evidence(
+    bundle: BundleEvidence,
+    *,
+    conclusion_raw_mode_indices: object | None = None,
+) -> Mapping[int, object]:
     """Recompute native and nested longitudinal sampled power in SI units."""
     if not isinstance(bundle, BundleEvidence):
         raise TypeError("bundle must be validated BundleEvidence")
     x_m = np.asarray(bundle.x_um, dtype=float) * 1e-6
     y_m = np.asarray(bundle.y_um, dtype=float) * 1e-6
-    bound_indices = {mode.raw_mode_index for mode in bundle.modes if mode.bound}
-    if bound_indices:
-        conclusion_indices = bound_indices
+    available_indices = {mode.raw_mode_index for mode in bundle.modes}
+    if conclusion_raw_mode_indices is None:
+        bound_indices = {mode.raw_mode_index for mode in bundle.modes if mode.bound}
+        if bound_indices:
+            conclusion_indices = bound_indices
+        else:
+            cutoff = max(bundle.modes, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index))
+            conclusion_indices = {cutoff.raw_mode_index}
     else:
-        cutoff = max(bundle.modes, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index))
-        conclusion_indices = {cutoff.raw_mode_index}
+        if (
+            not isinstance(conclusion_raw_mode_indices, (set, frozenset, tuple, list))
+            or any(type(index) is not int for index in conclusion_raw_mode_indices)
+        ):
+            raise TypeError("conclusion raw mode indices must be explicit integers")
+        conclusion_indices = set(conclusion_raw_mode_indices)
+        if not conclusion_indices <= available_indices:
+            raise ValueError("conclusion raw mode indices are outside the returned window")
     result: dict[int, object] = {}
     for mode in bundle.modes:
         index = mode.raw_mode_index
@@ -2407,6 +2422,9 @@ def track_adjacent_modes(
 def build_mode_tracks(
     bundles: Sequence[BundleEvidence],
     evidence_root: Path,
+    *,
+    initial_track_ids: Mapping[tuple[int, ...], str] | None = None,
+    next_track_index: int = 0,
 ) -> dict[str, object]:
     """Build global deterministic track IDs from adjacent cluster assignments."""
     ordered = tuple(bundles)
@@ -2418,13 +2436,19 @@ def build_mode_tracks(
         raise ValueError("global mode tracks cannot mix case IDs")
     tracks: dict[str, dict[str, object]] = {}
     active_by_cluster: dict[tuple[int, ...], str] = {}
-    next_track = 0
+    if type(next_track_index) is not int or next_track_index < 0:
+        raise ValueError("next track index must be a non-negative integer")
+    next_track = next_track_index
+    used_track_ids: set[str] = set()
 
     def new_track_id() -> str:
         nonlocal next_track
-        track_id = f"track-{next_track:03d}"
-        next_track += 1
-        return track_id
+        while True:
+            track_id = f"track-{next_track:03d}"
+            next_track += 1
+            if track_id not in used_track_ids:
+                used_track_ids.add(track_id)
+                return track_id
 
     def endpoint(bundle: BundleEvidence, cluster: Sequence[int], track_id: str) -> dict[str, object]:
         modes = {mode.raw_mode_index: mode for mode in bundle.modes}
@@ -2452,8 +2476,17 @@ def build_mode_tracks(
         }
 
     first_clusters = _mode_clusters(ordered[0].modes)
+    inherited = {} if initial_track_ids is None else dict(initial_track_ids)
+    if inherited and set(inherited) != set(first_clusters):
+        raise ValueError("initial track IDs must exactly cover the first endpoint clusters")
+    if (
+        any(not isinstance(track_id, str) or not track_id for track_id in inherited.values())
+        or len(set(inherited.values())) != len(inherited)
+    ):
+        raise ValueError("initial track IDs must be unique non-empty strings")
+    used_track_ids.update(inherited.values())
     for cluster in first_clusters:
-        track_id = new_track_id()
+        track_id = inherited[cluster] if cluster in inherited else new_track_id()
         first_endpoint = endpoint(ordered[0], cluster, track_id)
         tracks[track_id] = {"track_id": track_id, "endpoints": [first_endpoint]}
         active_by_cluster[cluster] = track_id
@@ -2518,6 +2551,7 @@ def build_mode_tracks(
 
 _COMPARISON_PAIRS = MappingProxyType(
     {
+        "identity": frozenset({("m1-coarse", "m1-medium")}),
         "mesh": frozenset(
             {
                 ("m1-medium", "m1-fine"),

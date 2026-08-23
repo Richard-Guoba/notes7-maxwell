@@ -731,6 +731,24 @@ def test_sampled_poynting_preserves_nonfinite_radiation_diagnostic(
     assert records[1]["reason_codes"] == ("sampled-power-nonfinite",)
 
 
+def test_sampled_poynting_gates_an_unbound_endpoint_used_by_a_bound_track(
+    synthetic_bundle: SyntheticBundle,
+) -> None:
+    """Cross-level conclusion membership, not local bound flags, controls sampled-power gates."""
+    from scripts.progressive_s1_analysis import sampled_poynting_evidence, validate_bundle
+
+    bundle = validate_bundle(
+        synthetic_bundle.path,
+        synthetic_bundle.expected,
+        synthetic_bundle.expected_environment,
+    )
+    records = sampled_poynting_evidence(bundle, conclusion_raw_mode_indices={0, 1})
+
+    assert records[1]["gates_applied"] is True
+    assert type(records[1]["passed"]) is bool
+    assert records[1]["reason_codes"] == ("sampled-power-producer-reconciliation",)
+
+
 def test_sampled_poynting_fails_only_nonfinite_conclusion_mode(
     synthetic_bundle: SyntheticBundle,
 ) -> None:
@@ -1052,6 +1070,31 @@ def test_tracking_restores_permuted_nondegenerate_modes(tmp_path: Path) -> None:
     )
     first_member = record["tracks"][0]["endpoints"][0]["members"][0]
     assert set(first_member["n_eff"]) == {"real", "imag"}
+
+
+def test_independent_track_build_inherits_physical_ids_without_string_collision(
+    tmp_path: Path,
+) -> None:
+    """A branch beginning at an existing endpoint continues those IDs and allocates globally."""
+    from scripts.progressive_s1_analysis import build_mode_tracks
+
+    left = _tracking_bundle(level_id="m1-coarse")
+    branch = _tracking_bundle(level_id="m1-fine")
+    inherited = {tuple((index,)): f"track-{index + 20:03d}" for index in range(8)}
+    record = build_mode_tracks(
+        (left, branch),
+        tmp_path,
+        initial_track_ids=inherited,
+        next_track_index=28,
+    )
+
+    first_ids = {
+        tuple(track["endpoints"][0]["raw_mode_indices"]): track["track_id"]
+        for track in record["tracks"]
+        if track["endpoints"][0]["level_id"] == "m1-coarse"
+    }
+    assert first_ids == inherited
+    assert record["seed_identity"]["track_id"] == inherited[(0,)]
 
 
 @pytest.mark.parametrize(("has_bound", "role"), [(True, "bound-principal"), (False, "cutoff-candidate")])

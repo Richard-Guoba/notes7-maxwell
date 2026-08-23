@@ -47,6 +47,8 @@ ADVERTISED_OUTPUTS = {
     "polarization_fraction",
 }
 
+_SEEDED_LEDGER_CACHE: dict[str, list[dict[str, dict[str, object]]]] = {}
+
 
 @dataclass
 class _Completed:
@@ -241,6 +243,33 @@ def _preflight(campaign_root: Path, monkeypatch: pytest.MonkeyPatch, runner: _Fa
     monkeypatch.setattr(campaign, "_RUN", runner or _FakeRunner())
     monkeypatch.setattr(campaign, "_utc_now", lambda: "2026-08-23T12:34:56.123456Z")
     return campaign.run_preflight(campaign_root)
+
+
+def _rehash_preflight_authority(campaign_root: Path) -> Path:
+    """Rebuild the public hash chain around an intentionally mutated report."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    root = campaign_root / "preflight/authoritative"
+    report_path = root / "preflight-report.json"
+    report = _load(report_path)
+    seed = {key: value for key, value in report.items() if key != "preflight_id"}
+    report["preflight_id"] = (
+        "s1p-"
+        + campaign._compact_utc(str(report["created_at_utc"]))
+        + "-"
+        + hashlib.sha256(campaign.canonical_json_bytes(seed)).hexdigest()
+    )
+    report_path.write_bytes(campaign.canonical_json_bytes(report))
+    authority_path = root / "preflight-authority.json"
+    authority = _load(authority_path)
+    authority["preflight_id"] = report["preflight_id"]
+    authority["preflight_report"] = campaign.file_ref(campaign_root, report_path)
+    payload = {key: value for key, value in authority.items() if key != "authority_id"}
+    authority["authority_id"] = "s1pa-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    authority_path.write_bytes(campaign.canonical_json_bytes(authority))
+    return root
 
 
 def _authorize_anchor(
@@ -474,12 +503,46 @@ def _seed_finished_claim(
     accepted: bool,
     failure_bundle_status: str = "failed",
     failure_reason: str = "producer-bundle-incomplete",
-) -> None:
+    ledger: list[dict[str, dict[str, object]]] | None = None,
+) -> dict[str, dict[str, object]]:
     from scripts import run_progressive_s1_cross_sections as campaign
 
     manifest = _load(campaign_root / "campaign-manifest.json")
     authorization_record = _load(authorization)
-    ledger = campaign._validated_ledger(campaign_root)
+    if ledger is None:
+        cache_key = str(campaign_root)
+        cached = _SEEDED_LEDGER_CACHE.get(cache_key)
+        event_count = len(list((campaign_root / "ledger/events").glob("*.json")))
+        if cached is not None and event_count == sum(len(slot) for slot in cached):
+            current_ledger = cached
+        else:
+            current_ledger = campaign._validated_ledger(campaign_root)
+    else:
+        cache_key = None
+        current_ledger = ledger
+    exact_phase_parents = phase_parents
+    if phase == "main" and ledger is None:
+        plan = _load(campaign_root / "invocation-plan.json")
+        required = campaign._required_main_case_ids(current_ledger, plan)
+        roots = _write_case_analysis_roots(
+            campaign_root,
+            suffix=f"-auto-main-parent-{len(current_ledger) + 1}",
+            case_ids=frozenset(required),
+            ledger=current_ledger,
+        )
+        anchor_reference = phase_parents["anchor_analysis_manifest"]
+        anchor_root = campaign.validate_file_ref(
+            campaign_root, anchor_reference
+        ).parent
+        exact_phase_parents = campaign._main_phase_parents(
+            campaign_root,
+            authorization,
+            authorization_record,
+            anchor_root,
+            roots,
+            current_ledger,
+            plan,
+        )
     claim, _ = campaign._reserve_claim(
         campaign_root,
         manifest,
@@ -487,8 +550,8 @@ def _seed_finished_claim(
         authorization,
         phase,
         entry,
-        ledger,
-        phase_parents,
+        current_ledger,
+        exact_phase_parents,
     )
     attempt_root = campaign_root / "attempts" / claim["attempt_id"]
     attempt_root.mkdir(parents=True, exist_ok=True)
@@ -561,7 +624,11 @@ def _seed_finished_claim(
         quarantine_path=None,
         reason_code=reason_code,
     )
-    campaign._append_event(campaign_root, finish)
+    finish_path = campaign._append_event(campaign_root, finish)
+    slot = {"claim": claim, "spawn": spawn, "finish": _load(finish_path)}
+    if cache_key is not None:
+        _SEEDED_LEDGER_CACHE[cache_key] = [*current_ledger, slot]
+    return slot
 
 
 def _write_case_analysis_roots(
@@ -570,10 +637,11 @@ def _write_case_analysis_roots(
     suffix: str = "",
     common_cases: frozenset[str] = frozenset(),
     case_ids: frozenset[str] | None = None,
+    ledger: list[dict[str, dict[str, object]]] | None = None,
 ) -> list[Path]:
     from scripts import run_progressive_s1_cross_sections as campaign
 
-    ledger = campaign._validated_ledger(campaign_root)
+    current_ledger = campaign._validated_ledger(campaign_root) if ledger is None else ledger
     manifest = _load(campaign_root / "campaign-manifest.json")
     roots: list[Path] = []
     selected_cases = (
@@ -584,7 +652,7 @@ def _write_case_analysis_roots(
     for case_id in sorted(selected_cases):
         source_inventory = [
             campaign._event_ref(campaign_root, slot["finish"])
-            for slot in ledger
+            for slot in current_ledger
             if slot["claim"]["planned_id"].startswith(case_id + "--")
         ]
         analysis_id, seed = _analysis_fixture_seed(
@@ -629,6 +697,7 @@ def _write_fixed_selection(
     suffix: str = "",
 ) -> Path:
     from scripts import run_progressive_s1_cross_sections as campaign
+    from scripts.progressive_s1_analysis import GateRecord, select_adaptive_specs
 
     manifest = _load(campaign_root / "campaign-manifest.json")
     ledger = campaign._validated_ledger(campaign_root)
@@ -648,51 +717,89 @@ def _write_fixed_selection(
     )
     root = campaign_root / "analyses" / analysis_id
     root.mkdir(parents=True)
+    templates = _load(campaign_root / "invocation-plan.json")["adaptive_templates"]
+    candidate_case_ids: list[str] = []
+    for entry in templates:
+        if (
+            entry["case_id"] != "s1-rectangle-anchor"
+            and entry["case_id"] not in candidate_case_ids
+        ):
+            candidate_case_ids.append(str(entry["case_id"]))
+    internal_records: list[dict[str, object]] = []
+    serialized_records: list[dict[str, object]] = []
+    serialized_gates: list[dict[str, object]] = []
+    for rank, candidate_case_id in enumerate(
+        candidate_case_ids[:selected_count], start=1
+    ):
+        mesh_score = float(100 - rank)
+        domain_score = 1.0
+        gates = (
+            GateRecord(
+                candidate_case_id,
+                f"track-{rank:03d}",
+                "mesh",
+                "m1-medium",
+                "m1-fine",
+                "delta-neff",
+                mesh_score * 1e-4,
+                "<=",
+                1e-4,
+                False,
+                "mesh-grid-sensitive",
+            ),
+            GateRecord(
+                candidate_case_id,
+                f"track-{rank:03d}",
+                "domain",
+                "m1-fine",
+                "d6-fine",
+                "delta-neff",
+                domain_score * 1e-4,
+                "<=",
+                1e-4,
+                True,
+                "domain-stability",
+            ),
+        )
+        record = {
+            "case_id": candidate_case_id,
+            "conclusion": "grid-sensitive",
+            "artifact_valid": True,
+            "mesh_comparison_available": True,
+            "domain_comparison_available": True,
+            "quality_rescuable": True,
+            "rescuable": True,
+            "comparisons_available": True,
+            "order_failed": False,
+            "per_bundle_quality_terminal": False,
+        }
+        internal_records.append({**record, "gates": gates})
+        serialized_records.append(record)
+        serialized_gates.extend(campaign._gate_payload(gate) for gate in gates)
+    selection_basis = select_adaptive_specs(internal_records)
+    qualification = {
+        "schema_version": 1,
+        "kind": "progressive-s1-qualification-evidence",
+        "campaign_id": manifest["campaign_id"],
+        "analysis_id": analysis_id,
+        "scope": {"kind": "fixed", "case_id": None},
+        "case_records": serialized_records,
+        "gate_records": serialized_gates,
+    }
+    qualification_path = root / "qualification-evidence.json"
+    qualification_path.write_bytes(campaign.canonical_json_bytes(qualification))
     fixed_manifest = {
         "schema_version": 1,
         "kind": "progressive-s1-analysis-manifest",
         "campaign_id": manifest["campaign_id"],
         "analysis_id": analysis_id,
         "analysis_seed": seed,
-        "output_inventory": [],
+        "output_inventory": [campaign.file_ref(campaign_root, qualification_path)],
     }
     fixed_path = root / "analysis-manifest.json"
     fixed_path.write_bytes(campaign.canonical_json_bytes(fixed_manifest))
-    templates = _load(campaign_root / "invocation-plan.json")["adaptive_templates"]
-    unique_templates = []
-    seen_cases: set[str] = set()
-    for entry in templates:
-        if entry["case_id"] == "s1-rectangle-anchor":
-            continue
-        if entry["case_id"] not in seen_cases:
-            unique_templates.append(entry)
-            seen_cases.add(entry["case_id"])
-    selected = []
-    candidate_scores = []
-    for rank, entry in enumerate(unique_templates[:selected_count], start=1):
-        mesh_score = float(100 - rank) if entry["adaptive_kind"] == "mesh" else 1.0
-        domain_score = float(100 - rank) if entry["adaptive_kind"] == "domain" else 1.0
-        candidate_scores.append(
-            {
-                "case_id": entry["case_id"],
-                "mesh_score": mesh_score,
-                "domain_score": domain_score,
-                "score": max(mesh_score, domain_score),
-                "kind": entry["adaptive_kind"],
-                "rank": rank,
-            }
-        )
-        selected.append(
-            {
-                "rank": rank,
-                "case_id": entry["case_id"],
-                "kind": entry["adaptive_kind"],
-                "planned_id": entry["planned_id"],
-                "level_id": entry["level_id"],
-                "input_sha256": entry["input"]["sha256"],
-                "case_fingerprint": entry["case_fingerprint"],
-            }
-        )
+    candidate_scores = json.loads(json.dumps(selection_basis["candidate_scores"]))
+    selected = json.loads(json.dumps(selection_basis["selected"]))
     payload = {
         "schema_version": 1,
         "kind": "progressive-s1-adaptive-selection",
@@ -712,35 +819,71 @@ def _write_fixed_selection(
     return selection_path
 
 
+def _seed_main_first_pass(
+    campaign_root: Path,
+    authorization: Path,
+    anchor_analysis: Path,
+    *,
+    accepted: bool,
+) -> list[Path]:
+    """Replay main with the exact fresh completed-case roots at every claim."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    plan = _load(campaign_root / "invocation-plan.json")
+    authorization_record = _load(authorization)
+    roots: list[Path] = []
+    ledger = campaign._validated_ledger(campaign_root)
+    for index, entry in enumerate(
+        [item for item in plan["mandatory"] if item["phase"] == "main"], start=1
+    ):
+        required = tuple(campaign._required_main_case_ids(ledger, plan))
+        if required:
+            roots = _write_case_analysis_roots(
+                campaign_root,
+                suffix=f"-main-parent-{index}",
+                case_ids=frozenset(required),
+                ledger=ledger,
+            )
+        else:
+            roots = []
+        parents = campaign._main_phase_parents(
+            campaign_root,
+            authorization,
+            authorization_record,
+            anchor_analysis,
+            roots,
+            ledger,
+            plan,
+        )
+        ledger.append(_seed_finished_claim(
+            campaign_root,
+            authorization,
+            "main",
+            entry,
+            parents,
+            accepted=accepted,
+            ledger=ledger,
+        ))
+    return _write_case_analysis_roots(
+        campaign_root,
+        suffix="-main-final",
+        case_ids=frozenset(set(campaign.CASE_IDS) - {"s1-rectangle-anchor"}),
+        ledger=ledger,
+    )
+
+
 def _seed_retry_ready_main_campaign(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Path, Path, list[Path]]:
-    from scripts import run_progressive_s1_cross_sections as campaign
-
     campaign_root, main_authorization, anchor_analysis = _seed_main_ready_campaign(
         tmp_path, monkeypatch
     )
-    plan = _load(campaign_root / "invocation-plan.json")
-    main_record = _load(main_authorization)
-    main_parents = {
-        "preflight_report": main_record["preflight_report"],
-        "authorization": campaign.file_ref(campaign_root, main_authorization),
-        "anchor_analysis_manifest": main_record["anchor_analysis_manifest"],
-        "anchor_decision": main_record["anchor_decision"],
-        "fixed_analysis_manifest": None,
-        "adaptive_selection": None,
-        "case_analysis_manifests": [],
-    }
-    for entry in [item for item in plan["mandatory"] if item["phase"] == "main"]:
-        _seed_finished_claim(
-            campaign_root,
-            main_authorization,
-            "main",
-            entry,
-            main_parents,
-            accepted=False,
-        )
-    roots = _write_case_analysis_roots(campaign_root)
+    roots = _seed_main_first_pass(
+        campaign_root,
+        main_authorization,
+        anchor_analysis,
+        accepted=False,
+    )
     return campaign_root, main_authorization, anchor_analysis, roots
 
 
@@ -791,28 +934,86 @@ def _seed_complete_main_campaign(
     campaign_root, authorization, anchor_analysis = _seed_main_ready_campaign(
         tmp_path, monkeypatch
     )
-    plan = _load(campaign_root / "invocation-plan.json")
-    authorization_record = _load(authorization)
-    parents = {
-        "preflight_report": authorization_record["preflight_report"],
-        "authorization": campaign.file_ref(campaign_root, authorization),
-        "anchor_analysis_manifest": authorization_record["anchor_analysis_manifest"],
-        "anchor_decision": authorization_record["anchor_decision"],
-        "fixed_analysis_manifest": None,
-        "adaptive_selection": None,
-        "case_analysis_manifests": [],
-    }
-    for entry in [item for item in plan["mandatory"] if item["phase"] == "main"]:
-        _seed_finished_claim(
-            campaign_root,
-            authorization,
-            "main",
-            entry,
-            parents,
-            accepted=True,
-        )
-    roots = _write_case_analysis_roots(campaign_root, suffix="-accepted")
+    roots = _seed_main_first_pass(
+        campaign_root, authorization, anchor_analysis, accepted=True
+    )
     return campaign_root, authorization, anchor_analysis, roots
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ("duplicate-check", "forged-geometry", "forged-lineage-gate", "nested-extra-key"),
+)
+def test_authorization_rejects_rehashed_semantically_forged_accepted_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
+    """Content hashes cannot turn duplicate or semantically false nested evidence into authority."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    report_path = preflight_root / "preflight-report.json"
+    report = _load(report_path)
+    if mutation == "duplicate-check":
+        report["checks"][1] = json.loads(json.dumps(report["checks"][0]))
+    elif mutation == "forged-geometry":
+        report["geometry_audit"][0]["realized_area_um2"] += 0.01
+    elif mutation == "forged-lineage-gate":
+        report["lineage_audit"]["gates"][0]["expected"] = "forged"
+    else:
+        report["checks"][0]["alternate"] = None
+    report_path.write_bytes(campaign.canonical_json_bytes(report))
+    _rehash_preflight_authority(campaign_root)
+    message = tmp_path / "authorization.txt"
+    message.write_text("Approve S1 rectangle anchor, at most 4 claims.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="preflight|check|geometry|lineage"):
+        campaign.authorize_campaign(campaign_root, preflight_root, "anchor", message, 4)
+
+
+@pytest.mark.parametrize("field", ("claimed_at_utc", "spawned_at_utc", "finished_at_utc"))
+def test_historical_ledger_rejects_noncanonical_event_timestamps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
+    """Immutable event timestamps use the one canonical UTC wire format."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    plan = _load(campaign_root / "invocation-plan.json")
+    parents = campaign._anchor_phase_parents(
+        campaign_root, authorization, _load(authorization)
+    )
+    _seed_finished_claim(
+        campaign_root,
+        authorization,
+        "anchor",
+        next(item for item in plan["mandatory"] if item["phase"] == "anchor"),
+        parents,
+        accepted=False,
+    )
+    event_kind = {
+        "claimed_at_utc": "claim",
+        "spawned_at_utc": "spawn",
+        "finished_at_utc": "finish",
+    }[field]
+    event_path = next(
+        path
+        for path in (campaign_root / "ledger/events").iterdir()
+        if _load(path)["kind"] == event_kind
+    )
+    event = _load(event_path)
+    event[field] = "2026-08-23 12:34:56Z"
+    event["event_id"] = campaign._event_payload_id(event)
+    replacement = event_path.with_name(event["event_id"] + ".json")
+    event_path.unlink()
+    replacement.write_bytes(campaign.canonical_json_bytes(event))
+    with pytest.raises(ValueError, match="timestamp"):
+        campaign._validated_ledger(campaign_root)
 
 
 def test_authorization_schema_binds_the_exact_accepted_preflight(
@@ -1676,6 +1877,52 @@ def test_historical_ledger_reauthenticates_anchor_audit_file_ref(
         campaign._validated_ledger(campaign_root)
 
 
+def test_new_claim_rejects_rehashed_tampered_historical_bundle_before_popen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid manifest hash is insufficient when a published member violates BundleEvidence."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    plan = _load(campaign_root / "invocation-plan.json")
+    parents = campaign._anchor_phase_parents(
+        campaign_root, authorization, _load(authorization)
+    )
+    first = next(item for item in plan["mandatory"] if item["phase"] == "anchor")
+    _seed_finished_claim(
+        campaign_root, authorization, "anchor", first, parents, accepted=True
+    )
+    slot = campaign._validated_ledger(campaign_root)[0]
+    finish = slot["finish"]
+    bundle_root = campaign_root / finish["published_bundle"]["directory"]["relative_path"]
+    result_path = bundle_root / "result.json"
+    result = _load(result_path)
+    result["case_id"] = "s1-circle-equal-area"
+    result_path.write_bytes(campaign.canonical_json_bytes(result))
+    bundle_manifest_path = bundle_root / "manifest.json"
+    bundle_manifest = _load(bundle_manifest_path)
+    bundle_manifest["files"]["result.json"] = {
+        "sha256": hashlib.sha256(result_path.read_bytes()).hexdigest(),
+        "bytes": result_path.stat().st_size,
+    }
+    bundle_manifest_path.write_bytes(campaign.canonical_json_bytes(bundle_manifest))
+    finish_path = campaign_root / "ledger/events" / f"{finish['event_id']}.json"
+    finish["published_bundle"]["manifest"] = campaign.file_ref(
+        campaign_root, bundle_manifest_path
+    )
+    finish["event_id"] = campaign._event_payload_id(finish)
+    replacement = finish_path.with_name(finish["event_id"] + ".json")
+    finish_path.unlink()
+    replacement.write_bytes(campaign.canonical_json_bytes(finish))
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+    with pytest.raises(ValueError, match="bundle|mode|effective|result"):
+        campaign.run_next(campaign_root, "anchor", authorization)
+    assert never.calls == []
+
+
 @pytest.mark.parametrize("defect", ["path", "bytes", "sha256", "content"])
 def test_anchor_audit_complete_file_ref_tamper_fails_historical_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defect: str
@@ -2236,6 +2483,37 @@ def test_historical_claim_revalidates_exact_case_analysis_parent_shape(
         campaign._validated_ledger(campaign_root)
 
 
+def test_historical_ledger_replays_exact_first_unclaimed_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rehashed claim cannot skip the first frozen main entry in immutable history."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, _ = _seed_main_ready_campaign(tmp_path, monkeypatch)
+    plan = _load(campaign_root / "invocation-plan.json")
+    entries = [item for item in plan["mandatory"] if item["phase"] == "main"]
+    record = _load(authorization)
+    parents = {
+        "preflight_report": record["preflight_report"],
+        "authorization": campaign.file_ref(campaign_root, authorization),
+        "anchor_analysis_manifest": record["anchor_analysis_manifest"],
+        "anchor_decision": record["anchor_decision"],
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [],
+    }
+    _seed_finished_claim(
+        campaign_root,
+        authorization,
+        "main",
+        entries[1],
+        parents,
+        accepted=False,
+    )
+    with pytest.raises(ValueError, match="first unclaimed|order|planned"):
+        campaign._validated_ledger(campaign_root)
+
+
 def test_retry_accepts_only_the_first_eligible_main_id_and_binds_exact_parents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2532,6 +2810,39 @@ def test_adaptive_selection_rejects_self_consistent_alternate_candidate_ranking(
     never = _NeverPopen()
     monkeypatch.setattr(campaign, "_POPEN", never)
     with pytest.raises(ValueError, match="candidate"):
+        campaign.run_next(
+            campaign_root,
+            "adaptive",
+            authorization,
+            anchor_analysis,
+            selection_path=selection_path,
+        )
+    assert never.calls == []
+
+
+def test_adaptive_selection_recomputes_scores_from_fixed_qualification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Structurally valid top-two bytes cannot replace the Task7 result frozen by qualification."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
+        tmp_path, monkeypatch
+    )
+    selection_path = _write_fixed_selection(
+        campaign_root, roots, selected_count=2, suffix="-fixed-evidence-score-tamper"
+    )
+    selection = _load(selection_path)
+    selection["candidate_scores"][0]["mesh_score"] += 1.0
+    selection["candidate_scores"][0]["score"] += 1.0
+    payload = {key: value for key, value in selection.items() if key != "selection_id"}
+    selection["selection_id"] = "s1sel-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    selection_path.write_bytes(campaign.canonical_json_bytes(selection))
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+    with pytest.raises(ValueError, match="fixed qualification|candidate scores"):
         campaign.run_next(
             campaign_root,
             "adaptive",
@@ -2981,7 +3292,11 @@ def test_main_common_blocker_merges_fresh_roots_with_partial_finish_evidence(
         monkeypatch.setattr(campaign, "_POPEN", never)
         with pytest.raises(
             ValueError,
-            match="common-evidence-definition-failure:artifact:file-set:v1",
+            match=(
+                "first unclaimed"
+                if scenario == "two-partials"
+                else "common-evidence-definition-failure:artifact:file-set:v1"
+            ),
         ):
             campaign.run_next(
                 campaign_root,
@@ -5751,7 +6066,35 @@ def test_real_analysis_consumes_validated_bundles_tracking_gates_and_poynting(
         if record["gates_applied"]
     )
     metrics = {gate["metric"] for gate in qualification["gate_records"]}
-    assert {"delta-neff", "overlap-161", "overlap-81"} <= metrics
+    assert {
+        "delta-neff",
+        "overlap-161",
+        "overlap-81",
+        "sampled-poynting-reconciliation",
+        "sampled-poynting-nested-quadrature",
+        "sampled-poynting-positive",
+    } <= metrics
+    sampled_gates = [
+        gate
+        for gate in qualification["gate_records"]
+        if gate["metric"].startswith("sampled-poynting-")
+    ]
+    assert sampled_gates
+    assert all(
+        gate["passed"]
+        == (
+            gate["observed"] > gate["threshold"]
+            if gate["operator"] == ">"
+            else gate["observed"] <= gate["threshold"]
+        )
+        for gate in sampled_gates
+    )
+    assert any(
+        gate["comparison_kind"] == "identity"
+        and gate["left_level"] == "m1-coarse"
+        and gate["right_level"] == "m1-medium"
+        for gate in qualification["gate_records"]
+    )
     assert qualification["mode_assignments"]
     assert all(
         assignment["identity_resolved"] is True
@@ -6117,3 +6460,95 @@ def test_chinese_report_names_real_tracks_metrics_gates_and_hypothesis_details(
     assert "all-applicable-gates-passed" in report
     assert "reference_principal_real" in report
     assert repr(qualification["old_1c_comparison"]["absolute_difference"]) in report
+
+
+def test_chinese_report_uses_per_case_delta_neff_only_sensitivity_envelopes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each case gets its own original/rescue delta-neff envelope; other metrics cannot inflate it."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    _, analysis_root = _run_real_synthetic_anchor_analysis(tmp_path, monkeypatch)
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    rows = [
+        row
+        for name in ("convergence_rows", "sensitivity_rows")
+        for row in qualification[name]
+        if row.get("comparison_kind", "mesh") in {"mesh", "domain", "order"}
+    ]
+    rows[0]["effective_area_relative_drift"] = 987654.0
+    report = campaign._stage_report_zh(qualification).decode("utf-8")
+    for record in qualification["case_records"]:
+        values = [
+            abs(float(row["delta_neff"]))
+            for row in rows
+            if row["case_id"] == record["case_id"] and row.get("delta_neff") is not None
+        ]
+        expected = max((1e-4, *values))
+        assert f"{record['case_id']} 的经验 sensitivity envelope={expected!r}" in report
+    assert "sensitivity envelope 至少为 987654.0" not in report
+
+
+def test_h_shape_drift_evidence_excludes_identity_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coarse identity is an identity gate, not a shape-sensitivity perturbation."""
+    _, analysis_root = _run_real_synthetic_anchor_analysis(tmp_path, monkeypatch)
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    rectangle = next(
+        row
+        for row in qualification["case_records"]
+        if row["case_id"] == "s1-rectangle-anchor"
+    )
+    assert {
+        row["comparison_kind"] for row in rectangle["comparison_drifts"]
+    } <= {"mesh", "domain", "order"}
+
+
+def test_degenerate_report_panels_require_stable_subspace_evidence() -> None:
+    """Multiplicity alone cannot be reported as a reliable degenerate subspace."""
+    from scripts.run_progressive_s1_cross_sections import _stable_degenerate_track_ids
+
+    endpoint_map = {
+        ("m1-fine", "track-000"): {
+            "raw_mode_indices": (0, 1),
+        }
+    }
+    comparison = {
+        "comparison_kind": "mesh",
+        "left": {"level_id": "m1-medium"},
+        "right": {"level_id": "m1-fine"},
+        "assignments": [
+            {
+                "track_id": "track-000",
+                "left_raw_mode_indices": (0, 1),
+                "right_raw_mode_indices": (0, 1),
+            }
+        ],
+        "cluster_edges": [
+            {
+                "left_raw_mode_indices": (0, 1),
+                "right_raw_mode_indices": (0, 1),
+                "stable": False,
+            }
+        ],
+    }
+    final_pairs = {"mesh": ("m1-medium", "m1-fine")}
+
+    assert _stable_degenerate_track_ids(endpoint_map, [comparison], final_pairs) == set()
+    comparison["cluster_edges"][0]["stable"] = True
+    assert _stable_degenerate_track_ids(endpoint_map, [comparison], final_pairs) == {
+        "track-000"
+    }
+    endpoint_map[("d6-fine", "track-000")] = {"raw_mode_indices": (0, 1)}
+    missing_domain_assignment = {
+        "comparison_kind": "domain",
+        "left": {"level_id": "m1-fine"},
+        "right": {"level_id": "d6-fine"},
+        "assignments": [],
+        "cluster_edges": [],
+    }
+    final_pairs["domain"] = ("m1-fine", "d6-fine")
+    assert _stable_degenerate_track_ids(
+        endpoint_map, [comparison, missing_domain_assignment], final_pairs
+    ) == set()

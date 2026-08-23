@@ -2206,6 +2206,186 @@ def _require_content_id(record: Mapping[str, object], id_key: str, prefix: str, 
         raise ValueError(f"{label} {id_key} does not match its payload")
 
 
+def _validate_canonical_utc(value: object, label: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{label} timestamp is invalid")
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError as error:
+        raise ValueError(f"{label} timestamp is not canonical UTC") from error
+    if parsed.strftime("%Y-%m-%dT%H:%M:%S.%fZ") != value:
+        raise ValueError(f"{label} timestamp is not canonical UTC")
+    return value
+
+
+_COMMAND_EVIDENCE_KEYS = frozenset(
+    {"argv", "exit_code", "stdout_utf8", "stderr_utf8", "parsed"}
+)
+_GEOMETRY_AUDIT_KEYS = frozenset(
+    {
+        "case_id", "input", "status", "blocker_reason", "nominal_area_um2",
+        "realized_area_um2", "relative_area_error", "realized_centroid_um",
+        "bounds_um", "domain_bounds_um", "strictly_contained", "minimum_gap_um",
+        "geometry_connectivity",
+    }
+)
+_LINEAGE_AUDIT_KEYS = frozenset(
+    {"status", "blocker_reasons", "solver_source_inventory", "expected", "observed", "gates"}
+)
+_LINEAGE_OBSERVED_KEYS = frozenset(
+    {
+        "head_commit", "solver_diff_clean", "solver_source_sha256", "lock",
+        "producer_environment", "analysis_environment", "background_refs",
+        "missing_background_paths", "spec", "plan", "campaign_code_inventory",
+        "missing_campaign_code_paths",
+    }
+)
+_AUDIT_GATE_KEYS = frozenset({"name", "passed", "expected", "observed", "reason"})
+
+
+def _validate_command_evidence(record: object, label: str) -> Mapping[str, object]:
+    evidence = _require_exact_keys(record, _COMMAND_EVIDENCE_KEYS, label)
+    argv = evidence["argv"]
+    if (
+        not isinstance(argv, list)
+        or any(not isinstance(part, str) for part in argv)
+        or type(evidence["exit_code"]) is not int
+        or not isinstance(evidence["stdout_utf8"], str)
+        or not isinstance(evidence["stderr_utf8"], str)
+        or (evidence["parsed"] is not None and not isinstance(evidence["parsed"], Mapping))
+    ):
+        raise ValueError(f"{label} has invalid nested types")
+    if evidence["parsed"] is not None:
+        try:
+            reparsed = json.loads(
+                str(evidence["stdout_utf8"]),
+                parse_constant=lambda value: (_ for _ in ()).throw(
+                    ValueError(f"non-finite JSON constant: {value}")
+                ),
+            )
+        except (json.JSONDecodeError, ValueError) as error:
+            raise ValueError(f"{label} parsed evidence does not match stdout") from error
+        if reparsed != evidence["parsed"]:
+            raise ValueError(f"{label} parsed evidence does not match stdout")
+    return evidence
+
+
+def _validate_accepted_preflight_evidence(
+    campaign_root: Path,
+    manifest: Mapping[str, object],
+    report: Mapping[str, object],
+) -> None:
+    launcher = str(IMPLEMENTATION_ROOT / "bin/notes7-modes")
+    capabilities = _validate_command_evidence(report["capabilities"], "preflight capabilities")
+    if capabilities["argv"] != [launcher, "capabilities"] or _capability_blockers(capabilities):
+        raise ValueError("accepted preflight capabilities evidence is semantically invalid")
+    checks = report["checks"]
+    if not isinstance(checks, list) or len(checks) != len(CASE_IDS):
+        raise ValueError("accepted preflight check count is invalid")
+    checked: list[Mapping[str, object]] = []
+    for case_id, record in zip(CASE_IDS, checks, strict=True):
+        evidence = _validate_command_evidence(record, f"preflight check {case_id}")
+        expected_input = campaign_root / f"frozen-inputs/base-cases/{BASE_CASE_FILES[case_id]}"
+        if evidence["argv"] != [launcher, "check", str(expected_input)]:
+            raise ValueError("accepted preflight checks are duplicated, reordered, or redirected")
+        input_record = _load_json(expected_input)
+        parsed = evidence["parsed"]
+        if not isinstance(parsed, Mapping):
+            raise ValueError("accepted preflight check has no parsed evidence")
+        regions = build_regions(load_case(expected_input))
+        if (
+            parsed.get("status") != "valid"
+            or parsed.get("case_id") != case_id
+            or parsed.get("backend") != input_record["solver"]["backend"]
+            or parsed.get("geometry_kind") != input_record["geometry"]["kind"]
+            or parsed.get("geometry_regions") != list(regions.polygons)
+            or parsed.get("case") != input_record
+        ):
+            raise ValueError("accepted preflight check parsed evidence is not recomputed")
+        checked.append(evidence)
+    if _check_blockers(checked):
+        raise ValueError("accepted preflight checks are semantically invalid")
+
+    template_refs = [
+        _find_frozen_ref(manifest, f"frozen-inputs/mandatory/{item.planned_id}.json")
+        for item in mandatory_plan(PROJECT_ROOT)
+    ] + [
+        _find_frozen_ref(
+            manifest,
+            f"frozen-inputs/adaptive/{adaptive_spec(case_id, kind).planned_id}.json",
+        )
+        for case_id in CASE_IDS
+        for kind in ("mesh", "domain")
+    ]
+    geometry = report["geometry_audit"]
+    if not isinstance(geometry, list) or len(geometry) != len(template_refs):
+        raise ValueError("accepted preflight geometry audit count is invalid")
+    for index, (record, reference) in enumerate(zip(geometry, template_refs, strict=True)):
+        _require_exact_keys(record, _GEOMETRY_AUDIT_KEYS, "preflight geometry audit")
+        expected = _geometry_entry(campaign_root, reference)
+        if record != expected:
+            raise ValueError(f"accepted preflight geometry audit {index} is not recomputed evidence")
+
+    lineage = _require_exact_keys(report["lineage_audit"], _LINEAGE_AUDIT_KEYS, "preflight lineage")
+    expected = _require_exact_keys(lineage["expected"], LINEAGE_EXPECTED_KEYS, "preflight lineage expected")
+    observed = _require_exact_keys(lineage["observed"], _LINEAGE_OBSERVED_KEYS, "preflight lineage observed")
+    canonical_expected = _canonical_lineage_expected(campaign_root, manifest)
+    if expected != canonical_expected:
+        raise ValueError("accepted preflight lineage expected evidence is not canonical")
+    expected_observed = {
+        "head_commit": manifest["campaign_seed"]["campaign_code_commit"],
+        "solver_diff_clean": True,
+        "solver_source_sha256": expected["solver_source_sha256"],
+        "lock": expected["lock"],
+        "producer_environment": expected["producer_environment"],
+        "analysis_environment": expected["analysis_environment"],
+        "background_refs": expected["background_refs"],
+        "missing_background_paths": [],
+        "spec": expected["spec"],
+        "plan": expected["plan"],
+        "campaign_code_inventory": expected["campaign_code_inventory"],
+        "missing_campaign_code_paths": [],
+    }
+    if observed != expected_observed:
+        raise ValueError("accepted preflight observed lineage is semantically invalid")
+    expected_gate_values = [
+        ("campaign-head", expected_observed["head_commit"], expected_observed["head_commit"]),
+        ("campaign-code-clean", True, True),
+        ("solver-diff-clean", True, True),
+        ("solver-source-sha256", expected["solver_source_sha256"], expected["solver_source_sha256"]),
+        ("lock", expected["lock"], expected["lock"]),
+        ("lock-pinned-sha256", LOCK_SHA256, expected["lock"]["sha256"]),
+        ("producer-environment", expected["producer_environment"], expected["producer_environment"]),
+        ("analysis-environment", expected["analysis_environment"], expected["analysis_environment"]),
+        ("background-refs", expected["background_refs"], expected["background_refs"]),
+        ("spec", expected["spec"], expected["spec"]),
+        ("plan", expected["plan"], expected["plan"]),
+        ("campaign-code-inventory", expected["campaign_code_inventory"], expected["campaign_code_inventory"]),
+        ("frozen-input-inventory", manifest["campaign_seed"]["frozen_input_inventory"], manifest["campaign_seed"]["frozen_input_inventory"]),
+        ("python-executable", str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python"), str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python")),
+    ]
+    gates = lineage["gates"]
+    if not isinstance(gates, list) or len(gates) != len(expected_gate_values):
+        raise ValueError("accepted preflight lineage gate set is incomplete")
+    for gate, (name, gate_expected, gate_observed) in zip(gates, expected_gate_values, strict=True):
+        exact = _require_exact_keys(gate, _AUDIT_GATE_KEYS, "preflight lineage gate")
+        if exact != {
+            "name": name,
+            "passed": True,
+            "expected": gate_expected,
+            "observed": gate_observed,
+            "reason": None,
+        }:
+            raise ValueError("accepted preflight lineage gates are duplicated or semantically invalid")
+    if (
+        lineage["status"] != "passed"
+        or lineage["blocker_reasons"] != []
+        or lineage["solver_source_inventory"]
+        != _find_frozen_ref(manifest, "solver-source-inventory.json")
+    ):
+        raise ValueError("accepted preflight lineage status/inventory is invalid")
+
+
 def _terminal_authority_present(campaign_root: Path) -> bool:
     return (campaign_root / "reports/authoritative").exists()
 
@@ -2279,10 +2459,20 @@ def _validate_preflight(
     _require_exact_keys(report, PREFLIGHT_REPORT_KEYS, "preflight report")
     _require_exact_keys(authority, PREFLIGHT_AUTHORITY_KEYS, "preflight authority")
     _require_content_id(authority, "authority_id", "s1pa-", "preflight authority")
-    if authority["schema_version"] != 1 or authority["kind"] != "progressive-s1-preflight-authority":
+    if (
+        type(authority["schema_version"]) is not int
+        or authority["schema_version"] != 1
+        or authority["kind"] != "progressive-s1-preflight-authority"
+    ):
         raise ValueError("preflight authority schema is invalid")
-    if report.get("schema_version") != 1 or report.get("kind") != "progressive-s1-preflight-seed":
+    if (
+        type(report.get("schema_version")) is not int
+        or report.get("schema_version") != 1
+        or report.get("kind") != "progressive-s1-preflight-seed"
+    ):
         raise ValueError("preflight report schema is invalid")
+    _validate_canonical_utc(report.get("created_at_utc"), "preflight report")
+    _validate_canonical_utc(authority.get("created_at_utc"), "preflight authority")
     if report.get("campaign_id") != manifest["campaign_id"] or authority["campaign_id"] != manifest["campaign_id"]:
         raise ValueError("preflight campaign identity mismatch")
     preflight_id = report.get("preflight_id")
@@ -2326,6 +2516,7 @@ def _validate_preflight(
             )
         ):
             raise ValueError("preflight authority is blocked")
+        _validate_accepted_preflight_evidence(campaign_root, manifest, report)
     return manifest, report, authority
 
 
@@ -2773,6 +2964,9 @@ def _serialized_common_evidence(
     return result
 
 
+_CURRENT_TERMINATION = object()
+
+
 def _validate_case_analysis(
     campaign_root: Path,
     analysis_root: Path,
@@ -2780,6 +2974,7 @@ def _validate_case_analysis(
     plan: Mapping[str, object],
     *,
     phases: frozenset[str] = frozenset({"main"}),
+    expected_termination_request: object = _CURRENT_TERMINATION,
 ) -> tuple[str, dict[str, object], list[CommonFailureEvidence]]:
     manifest, manifest_path = _validate_analysis_manifest(campaign_root, analysis_root, "case")
     seed = _analysis_seed(manifest)
@@ -2787,14 +2982,17 @@ def _validate_case_analysis(
     case_id = scope.get("case_id") if isinstance(scope, Mapping) else None
     if not isinstance(case_id, str) or case_id == "s1-rectangle-anchor" or case_id not in CASE_IDS:
         raise ValueError("case analysis has an invalid case scope")
-    _, current_termination = _validated_termination_request(
-        campaign_root,
-        file_ref(
+    if expected_termination_request is _CURRENT_TERMINATION:
+        _, current_termination = _validated_termination_request(
             campaign_root,
-            campaign_root / "preflight/authoritative/preflight-report.json",
-        ),
-        ledger,
-    )
+            file_ref(
+                campaign_root,
+                campaign_root / "preflight/authoritative/preflight-report.json",
+            ),
+            ledger,
+        )
+    else:
+        current_termination = expected_termination_request
     if seed.get("termination_request") != current_termination:
         raise ValueError("case analysis is stale at the current termination state")
     source_inventory = _analysis_source_inventory(campaign_root, manifest)
@@ -2873,6 +3071,8 @@ def _main_phase_parents(
     case_analysis_roots: Sequence[Path],
     ledger: Sequence[Mapping[str, object]],
     plan: Mapping[str, object],
+    *,
+    expected_termination_request: object = _CURRENT_TERMINATION,
 ) -> dict[str, object]:
     if anchor_analysis_root is None:
         raise ValueError("main phase requires the exact anchor analysis root")
@@ -2888,7 +3088,15 @@ def _main_phase_parents(
         raise ValueError("main claims are forbidden after the first adaptive claim")
     validated: list[tuple[str, dict[str, object], list[CommonFailureEvidence]]] = []
     for root in case_analysis_roots:
-        validated.append(_validate_case_analysis(campaign_root, Path(root), ledger, plan))
+        validated.append(
+            _validate_case_analysis(
+                campaign_root,
+                Path(root),
+                ledger,
+                plan,
+                expected_termination_request=expected_termination_request,
+            )
+        )
     case_ids = [item[0] for item in validated]
     if case_ids != sorted(case_ids) or len(case_ids) != len(set(case_ids)):
         raise ValueError("case analysis roots must be unique and sorted by case ID")
@@ -2934,13 +3142,101 @@ def _validate_adaptive_selection(
     fixed_manifest, fixed_path = _validate_analysis_manifest(campaign_root, lexical.parent, "fixed")
     fixed_ref = file_ref(campaign_root, fixed_path)
     if (
-        selection["schema_version"] != 1
+        type(selection["schema_version"]) is not int
+        or selection["schema_version"] != 1
         or selection["kind"] != "progressive-s1-adaptive-selection"
         or selection["campaign_id"] != _validated_manifest(campaign_root)["campaign_id"]
         or selection["source_analysis_id"] != fixed_manifest["analysis_id"]
         or selection["source_analysis_manifest"] != fixed_ref
     ):
         raise ValueError("adaptive selection does not bind its fixed analysis")
+    _validate_canonical_utc(selection["created_at_utc"], "adaptive selection")
+
+    qualification_path = lexical.parent / "qualification-evidence.json"
+    qualification = _strict_json_object(
+        qualification_path, "fixed qualification evidence"
+    )
+    qualification_ref = file_ref(campaign_root, qualification_path)
+    if qualification_ref not in fixed_manifest["output_inventory"]:
+        raise ValueError("adaptive selection source qualification is not output-bound")
+    raw_records = qualification.get("case_records")
+    raw_gates = qualification.get("gate_records")
+    if (
+        type(qualification.get("schema_version")) is not int
+        or qualification.get("schema_version") != 1
+        or qualification.get("kind") != "progressive-s1-qualification-evidence"
+        or qualification.get("campaign_id") != selection["campaign_id"]
+        or qualification.get("analysis_id") != fixed_manifest["analysis_id"]
+        or qualification.get("scope") != {"kind": "fixed", "case_id": None}
+        or not isinstance(raw_records, list)
+        or not isinstance(raw_gates, list)
+    ):
+        raise ValueError("fixed qualification identity/scope/schema is invalid")
+    gate_keys = frozenset(
+        {
+            "case_id", "track_id", "comparison_kind", "left_level", "right_level",
+            "metric", "observed", "operator", "threshold", "passed", "reason_code",
+        }
+    )
+    gates_by_case: dict[str, list[GateRecord]] = {}
+    for raw_gate in raw_gates:
+        gate = _require_exact_keys(raw_gate, gate_keys, "fixed qualification gate")
+        numeric = (gate["observed"], gate["threshold"])
+        if (
+            any(
+                value is not None
+                and (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                )
+                for value in numeric
+            )
+            or type(gate["passed"]) is not bool
+            or any(
+                not isinstance(gate[key], str) or not gate[key]
+                for key in (
+                    "case_id", "track_id", "comparison_kind", "left_level",
+                    "right_level", "metric", "operator", "reason_code",
+                )
+            )
+        ):
+            raise ValueError("fixed qualification gate has invalid values")
+        gates_by_case.setdefault(str(gate["case_id"]), []).append(
+            GateRecord(
+                str(gate["case_id"]),
+                str(gate["track_id"]),
+                str(gate["comparison_kind"]),
+                str(gate["left_level"]),
+                str(gate["right_level"]),
+                str(gate["metric"]),
+                None if gate["observed"] is None else float(gate["observed"]),
+                str(gate["operator"]),
+                None if gate["threshold"] is None else float(gate["threshold"]),
+                bool(gate["passed"]),
+                str(gate["reason_code"]),
+            )
+        )
+    selector_records: list[dict[str, object]] = []
+    seen_record_cases: set[str] = set()
+    for raw_record in raw_records:
+        if not isinstance(raw_record, Mapping):
+            raise ValueError("fixed qualification case record is not an object")
+        case_id = raw_record.get("case_id")
+        if (
+            not isinstance(case_id, str)
+            or case_id not in CASE_IDS
+            or case_id in seen_record_cases
+        ):
+            raise ValueError("fixed qualification case records are duplicated or unknown")
+        seen_record_cases.add(case_id)
+        if case_id != "s1-rectangle-anchor":
+            selector_records.append(
+                {**deepcopy(dict(raw_record)), "gates": tuple(gates_by_case.get(case_id, ())) }
+            )
+    expected_selection = _jsonable_engine_value(select_adaptive_specs(selector_records))
+    if not isinstance(expected_selection, Mapping):
+        raise ValueError("Task 7 selector returned invalid evidence")
     candidate_scores = selection["candidate_scores"]
     if not isinstance(candidate_scores, list):
         raise ValueError("adaptive candidate scores must be a list")
@@ -2989,6 +3285,8 @@ def _validate_adaptive_selection(
         record["case_id"] for record in expected_candidate_order
     ]:
         raise ValueError("adaptive candidate score ranking is not canonical")
+    if candidate_scores != expected_selection.get("candidate_scores"):
+        raise ValueError("adaptive candidate scores do not match fixed qualification evidence")
     selected = selection["selected"]
     if not isinstance(selected, list) or len(selected) > ADAPTIVE_LIMIT:
         raise ValueError("adaptive selection exceeds the fixed limit")
@@ -3022,6 +3320,8 @@ def _validate_adaptive_selection(
         ):
             raise ValueError("selected adaptive spec does not match its frozen template/rank")
         seen_cases.add(str(record["case_id"]))
+    if selected != expected_selection.get("selected"):
+        raise ValueError("selected adaptive specs do not match fixed qualification evidence")
     return selection, fixed_ref, selected
 
 
@@ -3034,6 +3334,8 @@ def _adaptive_phase_parents(
     selection_path: Path | None,
     ledger: Sequence[Mapping[str, object]],
     plan: Mapping[str, object],
+    *,
+    expected_termination_request: object = _CURRENT_TERMINATION,
 ) -> tuple[dict[str, object], list[Mapping[str, object]]]:
     if case_analysis_roots:
         raise ValueError("adaptive phase forbids case analysis root arguments")
@@ -3095,6 +3397,7 @@ def _adaptive_phase_parents(
             ledger,
             plan,
             phases=frozenset({"main"}),
+            expected_termination_request=expected_termination_request,
         )
         if case_id in rooted_cases:
             raise ValueError("fixed analysis binds duplicate case roots")
@@ -3208,9 +3511,11 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
     ledger: list[dict[str, dict[str, object]]] = []
     by_planned: dict[str, list[dict[str, dict[str, object]]]] = {}
     validated_preflight_refs: set[bytes] = set()
+    producer_environments: dict[bytes, dict[str, object]] = {}
     validated_anchor_parents: set[bytes] = set()
     validated_case_parent_refs: set[bytes] = set()
     validated_selection_bindings: dict[bytes, bytes] = {}
+    validated_published_bundles: set[bytes] = set()
     for ordinal in range(1, len(grouped) + 1):
         slot = grouped[ordinal]
         if "claim" not in slot:
@@ -3242,6 +3547,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
             )
         ):
             raise ValueError("claim string fields are invalid")
+        _validate_canonical_utc(claim["claimed_at_utc"], "claim event")
         expected_command = [
             "bin/notes7-modes",
             "solve",
@@ -3279,12 +3585,15 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
         preflight_identity = canonical_json_bytes(parents["preflight_report"])
         if preflight_identity not in validated_preflight_refs:
             preflight_path = validate_file_ref(campaign_root, parents["preflight_report"])
-            _, _, preflight_authority = _validate_preflight(
+            _, preflight_report, preflight_authority = _validate_preflight(
                 campaign_root, preflight_path.parent
             )
             if preflight_authority["preflight_report"] != parents["preflight_report"]:
                 raise ValueError("claim preflight parent is not the accepted authority")
             validated_preflight_refs.add(preflight_identity)
+            producer_environments[preflight_identity] = deepcopy(
+                preflight_report["lineage_audit"]["expected"]["producer_environment"]
+            )
         case_refs = parents["case_analysis_manifests"]
         if not isinstance(case_refs, list):
             raise ValueError("case analysis manifest refs must be a list")
@@ -3427,6 +3736,88 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                 raise ValueError("retry parent refs do not bind the exact prior claim/finish")
             validate_file_ref(campaign_root, retry_parent["claim_event"])
             validate_file_ref(campaign_root, retry_parent["finish_event"])
+
+        # Replay the exact scheduler and immutable-parent state that existed
+        # immediately before this claim.  Valid hashes prove bytes, not that
+        # those bytes were the next legal state transition.
+        anchor_root = (
+            None
+            if parents["anchor_analysis_manifest"] is None
+            else validate_file_ref(
+                campaign_root, parents["anchor_analysis_manifest"]
+            ).parent
+        )
+        case_roots = [
+            validate_file_ref(campaign_root, reference).parent
+            for reference in case_refs
+        ]
+        selected: list[Mapping[str, object]] = []
+        if phase == "anchor":
+            if _anchor_has_terminal_failure(ledger):
+                raise ValueError("historical anchor claim follows an immutable terminal failure")
+            expected_parents = _anchor_phase_parents(
+                campaign_root, authorization_path, authorization
+            )
+        elif phase == "main":
+            expected_parents = _main_phase_parents(
+                campaign_root,
+                authorization_path,
+                authorization,
+                anchor_root,
+                case_roots,
+                ledger,
+                plan,
+                expected_termination_request=None,
+            )
+        else:
+            selection_path = validate_file_ref(
+                campaign_root, parents["adaptive_selection"]
+            )
+            expected_parents, selected = _adaptive_phase_parents(
+                campaign_root,
+                authorization_path,
+                authorization,
+                anchor_root,
+                case_roots,
+                selection_path,
+                ledger,
+                plan,
+                expected_termination_request=None,
+            )
+        if parents != expected_parents:
+            raise ValueError("historical claim does not bind the exact fresh phase parents")
+        if attempt_number == 1:
+            expected_entry = _first_unclaimed_entry(plan, ledger, phase, selected)
+            if planned_id != expected_entry["planned_id"]:
+                raise ValueError("historical claim is not the exact first unclaimed planned entry")
+        else:
+            expected_ids = (
+                [
+                    str(item["planned_id"])
+                    for item in plan["mandatory"]
+                    if isinstance(item, Mapping) and item.get("phase") == "main"
+                ]
+                if phase == "main"
+                else [str(item["planned_id"]) for item in selected]
+            )
+            first = _first_attempt_slots(ledger, phase)
+            if set(first) != set(expected_ids) or any(
+                "finish" not in first[item] for item in expected_ids
+            ):
+                raise ValueError(
+                    f"historical {phase} retry precedes the complete selected first pass"
+                )
+            if count_retry_claims(
+                [event for prior_slot in ledger for event in prior_slot.values()]
+            ) >= RETRY_LIMIT:
+                raise ValueError("historical retry exceeds the campaign retry cap")
+            eligible = _eligible_retry_ids(plan, ledger, phase, selected)
+            if not eligible or planned_id != eligible[0]:
+                raise ValueError(
+                    f"historical retry is not the first eligible {phase} failure"
+                )
+            if (campaign_root / "bundles" / str(entry["case_fingerprint"])).exists():
+                raise ValueError("historical retry targets an already completed fingerprint")
         claim_ref = _event_ref(campaign_root, claim)
         spawn = slot.get("spawn")
         if spawn is not None:
@@ -3439,8 +3830,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
             validate_file_ref(campaign_root, spawn["claim_event_ref"])
             if isinstance(spawn["pid"], bool) or not isinstance(spawn["pid"], int) or spawn["pid"] <= 0:
                 raise ValueError("spawn event PID is invalid")
-            if not isinstance(spawn["spawned_at_utc"], str) or not spawn["spawned_at_utc"]:
-                raise ValueError("spawn timestamp is invalid")
+            _validate_canonical_utc(spawn["spawned_at_utc"], "spawn event")
         finish = slot.get("finish")
         if finish is not None:
             expected_spawn = None if spawn is None else _event_ref(campaign_root, spawn)
@@ -3475,14 +3865,13 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                 or float(finish["duration_s"]) < 0
                 or finish["producer_status"] not in {"accepted", "rejected", None}
                 or finish["bundle_status"] not in BUNDLE_STATUSES | {None}
-                or not isinstance(finish["finished_at_utc"], str)
-                or not finish["finished_at_utc"]
                 or (
                     finish["reason_code"] is not None
                     and not isinstance(finish["reason_code"], str)
                 )
             ):
                 raise ValueError("finish event status/type contract is invalid")
+            _validate_canonical_utc(finish["finished_at_utc"], "finish event")
             if spawn is not None and finish["process_started"] is not True:
                 raise ValueError("finish event denies its hash-bound spawn")
             if finish["process_started"] in {False, None} and finish["exit_code"] is not None:
@@ -3498,6 +3887,27 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                 manifest_path = validate_file_ref(campaign_root, published["manifest"])
                 if manifest_path != directory_path / "manifest.json":
                     raise ValueError("published manifest is outside its directory")
+                bundle_identity = canonical_json_bytes(published)
+                if bundle_identity not in validated_published_bundles:
+                    expected_environment = producer_environments[preflight_identity]
+                    try:
+                        bundle_evidence = validate_bundle(
+                            directory_path,
+                            _entry_spec(entry),
+                            expected_environment,
+                        )
+                    except Exception as error:
+                        raise ValueError(
+                            f"published bundle no longer validates: {error}"
+                        ) from error
+                    if (
+                        bundle_evidence.producer_status != finish["producer_status"]
+                        or finish["bundle_status"] != "accepted"
+                    ):
+                        raise ValueError(
+                            "published bundle disagrees with immutable finish status"
+                        )
+                    validated_published_bundles.add(bundle_identity)
             if quarantine is not None:
                 directory = _require_exact_keys(quarantine, DIRECTORY_REF_KEYS, "quarantine directory ref")
                 if _directory_ref(campaign_root, campaign_root / str(directory["relative_path"])) != directory:
@@ -5376,12 +5786,79 @@ def _track_endpoint_maps(
                 level_id = str(endpoint["level_id"])
                 indices = tuple(int(item) for item in endpoint["raw_mode_indices"])
                 cluster_id = f"{track_id}/cluster-" + "-".join(str(item) for item in indices)
-                endpoint_map.setdefault((level_id, track_id), endpoint)
+                endpoint_key = (level_id, track_id)
+                previous_endpoint = endpoint_map.get(endpoint_key)
+                if previous_endpoint is not None and previous_endpoint != endpoint:
+                    raise ValueError("physical track endpoint collision across analysis branches")
+                endpoint_map[endpoint_key] = endpoint
                 for raw_index in indices:
-                    member_map.setdefault(
-                        (level_id, raw_index), (track_id, cluster_id, len(indices))
-                    )
+                    member_key = (level_id, raw_index)
+                    member_value = (track_id, cluster_id, len(indices))
+                    previous_member = member_map.get(member_key)
+                    if previous_member is not None and previous_member != member_value:
+                        raise ValueError("raw mode maps to conflicting global physical tracks")
+                    member_map[member_key] = member_value
     return member_map, endpoint_map
+
+
+def _stable_degenerate_track_ids(
+    endpoint_map: Mapping[tuple[str, str], Mapping[str, object]],
+    comparisons: Sequence[Mapping[str, object]],
+    final_pairs: Mapping[str, tuple[str, str]],
+) -> set[str]:
+    """Return only multiplicity-bearing tracks with stable applicable subspace edges."""
+    candidates = {
+        track_id
+        for (_, track_id), endpoint in endpoint_map.items()
+        if len(tuple(endpoint.get("raw_mode_indices", ()))) > 1
+    }
+    stable_ids: set[str] = set()
+    for track_id in candidates:
+        edge_stability: list[bool] = []
+        for comparison in comparisons:
+            kind = str(comparison.get("comparison_kind"))
+            left = str(comparison.get("left", {}).get("level_id"))
+            right = str(comparison.get("right", {}).get("level_id"))
+            if kind not in final_pairs or (left, right) != final_pairs[kind]:
+                continue
+            assignment = next(
+                (
+                    item
+                    for item in comparison.get("assignments", ())
+                    if isinstance(item, Mapping) and item.get("track_id") == track_id
+                ),
+                None,
+            )
+            relevant = (
+                isinstance(assignment, Mapping)
+                or (left, track_id) in endpoint_map
+                or (right, track_id) in endpoint_map
+            )
+            if not relevant:
+                continue
+            if not isinstance(assignment, Mapping):
+                edge_stability.append(False)
+                continue
+            left_indices = tuple(assignment.get("left_raw_mode_indices", ()))
+            right_indices = tuple(assignment.get("right_raw_mode_indices", ()))
+            if max(len(left_indices), len(right_indices)) <= 1:
+                continue
+            edge = next(
+                (
+                    item
+                    for item in comparison.get("cluster_edges", ())
+                    if isinstance(item, Mapping)
+                    and tuple(item.get("left_raw_mode_indices", ())) == left_indices
+                    and tuple(item.get("right_raw_mode_indices", ())) == right_indices
+                ),
+                None,
+            )
+            edge_stability.append(
+                isinstance(edge, Mapping) and edge.get("stable") is True
+            )
+        if edge_stability and all(edge_stability):
+            stable_ids.add(track_id)
+    return stable_ids
 
 
 def _phase_angle(assignment: Mapping[str, object]) -> float | None:
@@ -5507,6 +5984,7 @@ def _engine_case_evidence(
     states: dict[str, str] = {}
     bundles: dict[str, object] = {}
     poynting_records: list[dict[str, object]] = []
+    poynting_gates: list[GateRecord] = []
     for level_id, slot in slots.items():
         finish = slot["finish"]
         state = finish.get("bundle_status")
@@ -5515,7 +5993,71 @@ def _engine_case_evidence(
         if bundle is None:
             continue
         bundles[level_id] = bundle
-        for raw_index, record in sampled_poynting_evidence(bundle).items():
+
+    base_levels = ("m1-coarse", "m1-medium", "m1-fine", "d6-fine")
+    primary_bundles = [bundles[level] for level in base_levels if level in bundles]
+    chains: list[dict[str, object]] = []
+    if primary_bundles:
+        chains.append(build_mode_tracks(primary_bundles, evidence_root))
+    next_track_index = 0
+    if chains:
+        numeric_ids = [
+            int(str(track["track_id"]).split("-", 1)[1])
+            for track in chains[0]["tracks"]
+        ]
+        next_track_index = max(numeric_ids, default=-1) + 1
+    extra_pairs = (
+        ("order", "m1-fine", "o2-fine"),
+        ("mesh", "m1-fine", "m1-ultrafine"),
+        ("domain", "d6-fine", "d8-fine"),
+    )
+    for _, left, right in extra_pairs:
+        if left in bundles and right in bundles:
+            inherited: dict[tuple[int, ...], str] = {}
+            for chain in chains:
+                for track in chain.get("tracks", ()):
+                    for endpoint in track.get("endpoints", ()):
+                        if endpoint.get("level_id") == left:
+                            cluster = tuple(int(item) for item in endpoint["raw_mode_indices"])
+                            track_id = str(track["track_id"])
+                            previous = inherited.get(cluster)
+                            if previous is not None and previous != track_id:
+                                raise ValueError("branch endpoint has conflicting physical track IDs")
+                            inherited[cluster] = track_id
+            branch = build_mode_tracks(
+                (bundles[left], bundles[right]),
+                evidence_root,
+                initial_track_ids=inherited,
+                next_track_index=next_track_index,
+            )
+            chains.append(branch)
+            numeric_ids = [
+                int(str(track["track_id"]).split("-", 1)[1])
+                for track in branch["tracks"]
+            ]
+            next_track_index = max((next_track_index, *(item + 1 for item in numeric_ids)))
+
+    member_map, endpoint_map = _track_endpoint_maps(chains)
+    conclusion_indices: dict[str, set[int]] = {}
+    for chain in chains:
+        conclusion_track_ids = {
+            *[str(item) for item in chain.get("returned_bound_track_ids", ())],
+            str(chain["seed_identity"]["track_id"]),
+        }
+        for track in chain.get("tracks", ()):
+            if str(track["track_id"]) not in conclusion_track_ids:
+                continue
+            for endpoint in track.get("endpoints", ()):
+                conclusion_indices.setdefault(str(endpoint["level_id"]), set()).update(
+                    int(item) for item in endpoint["raw_mode_indices"]
+                )
+    for level_id, bundle in bundles.items():
+        slot = slots[level_id]
+        records = sampled_poynting_evidence(
+            bundle,
+            conclusion_raw_mode_indices=conclusion_indices.get(level_id, set()),
+        )
+        for record in records.values():
             poynting_records.append(
                 {
                     "case_id": case_id,
@@ -5524,24 +6066,66 @@ def _engine_case_evidence(
                     **_jsonable_engine_value(record),
                 }
             )
-
-    base_levels = ("m1-coarse", "m1-medium", "m1-fine", "d6-fine")
-    primary_bundles = [bundles[level] for level in base_levels if level in bundles]
-    chains: list[dict[str, object]] = []
-    if primary_bundles:
-        chains.append(build_mode_tracks(primary_bundles, evidence_root))
-    extra_pairs = (
-        ("order", "m1-fine", "o2-fine"),
-        ("mesh", "m1-fine", "m1-ultrafine"),
-        ("domain", "d6-fine", "d8-fine"),
-    )
-    for _, left, right in extra_pairs:
-        if left in bundles and right in bundles:
-            chains.append(build_mode_tracks((bundles[left], bundles[right]), evidence_root))
+            if record.get("gates_applied") is True:
+                raw_index = int(record["raw_mode_index"])
+                track_id = member_map.get(
+                    (level_id, raw_index),
+                    (f"raw-mode-{raw_index}", "", 1),
+                )[0]
+                gate_specs = (
+                    (
+                        "sampled-poynting-positive",
+                        record.get("native_power_w"),
+                        ">",
+                        0.0,
+                        "sampled-power-nonpositive",
+                    ),
+                    (
+                        "sampled-poynting-reconciliation",
+                        record.get("producer_relative_difference"),
+                        "<=",
+                        0.02,
+                        "sampled-power-producer-reconciliation",
+                    ),
+                    (
+                        "sampled-poynting-nested-quadrature",
+                        record.get("nested_relative_difference"),
+                        "<=",
+                        0.01,
+                        "sampled-power-nested-quadrature",
+                    ),
+                )
+                for metric, observed_raw, operator, threshold, reason in gate_specs:
+                    observed = (
+                        None if observed_raw is None else float(observed_raw)
+                    )
+                    passed = (
+                        observed is not None
+                        and (observed > threshold if operator == ">" else observed <= threshold)
+                    )
+                    poynting_gates.append(GateRecord(
+                        case_id,
+                        track_id,
+                        "measurement",
+                        level_id,
+                        level_id,
+                        metric,
+                        observed,
+                        operator,
+                        threshold,
+                        passed,
+                        reason,
+                    ))
+        if any(
+            record.get("gates_applied") is True and record.get("passed") is False
+            for record in records.values()
+        ):
+            states[level_id] = "measurement-invalid"
 
     comparisons: list[dict[str, object]] = []
-    gates: list[GateRecord] = []
+    gates: list[GateRecord] = list(poynting_gates)
     formal_pairs = (
+        ("identity", "m1-coarse", "m1-medium"),
         ("mesh", "m1-medium", "m1-fine"),
         ("domain", "m1-fine", "d6-fine"),
         *extra_pairs,
@@ -5569,7 +6153,6 @@ def _engine_case_evidence(
         comparisons.append({**comparison, "comparison_kind": kind})
         gates.extend(compare_tracks(chain, kind, left, right))
 
-    member_map, endpoint_map = _track_endpoint_maps(chains)
     primary = chains[0] if chains else None
     principal_track_id = (
         str(primary["seed_identity"]["track_id"])
@@ -5588,8 +6171,23 @@ def _engine_case_evidence(
             fine_principal_real = max(
                 decode_complex(member["n_eff"]).real for member in members
             )
-    identity_valid = bool(comparisons) and all(
-        comparison.get("identity_resolved") is True for comparison in comparisons
+    required_comparison_pairs = {
+        (kind, left, right)
+        for kind, left, right in formal_pairs
+        if left in bundles and right in bundles
+    }
+    available_comparison_pairs = {
+        (
+            str(comparison["comparison_kind"]),
+            str(comparison["left"]["level_id"]),
+            str(comparison["right"]["level_id"]),
+        )
+        for comparison in comparisons
+    }
+    identity_valid = (
+        required_comparison_pairs <= available_comparison_pairs
+        and bool(required_comparison_pairs)
+        and all(comparison.get("identity_resolved") is True for comparison in comparisons)
     )
     anchor_result = None
     if case_id == "s1-rectangle-anchor":
@@ -5616,6 +6214,22 @@ def _engine_case_evidence(
                     comparison["reason_code"],
                 )
             )
+        else:
+            gates.append(
+                GateRecord(
+                    case_id,
+                    principal_track_id or "track-unresolved",
+                    "anchor",
+                    "old-1c",
+                    "m1-fine",
+                    "anchor-neff-drift",
+                    None,
+                    "<=",
+                    0.003,
+                    False,
+                    "mode-identity-unresolved",
+                )
+            )
 
     required_levels = set(base_levels)
     if case_id in {"s1-slot-g0p10", "s1-ridge-equal-area"}:
@@ -5628,10 +6242,38 @@ def _engine_case_evidence(
     ):
         classifier_states["workflow"] = "reserved"
     conclusion, reason, evidence_level = classify_case(case_id, gates, classifier_states)
-    returned_ids = set(primary.get("returned_bound_track_ids", ())) if primary else set()
+    returned_ids = {
+        str(track_id)
+        for chain in chains
+        for track_id in chain.get("returned_bound_track_ids", ())
+    }
+    final_pairs = {
+        "identity": ("m1-coarse", "m1-medium"),
+        "mesh": (
+            ("m1-fine", "m1-ultrafine")
+            if "m1-ultrafine" in bundles
+            else ("m1-medium", "m1-fine")
+        ),
+        "domain": (
+            ("d6-fine", "d8-fine")
+            if "d8-fine" in bundles
+            else ("m1-fine", "d6-fine")
+        ),
+        "order": ("m1-fine", "o2-fine"),
+        "anchor": ("old-1c", "m1-fine"),
+    }
+    stable_degenerate_ids = _stable_degenerate_track_ids(
+        endpoint_map, comparisons, final_pairs
+    )
+    applicable_gates = [
+        gate
+        for gate in gates
+        if gate.comparison_kind not in final_pairs
+        or (gate.left_level, gate.right_level) == final_pairs[gate.comparison_kind]
+    ]
     failed_by_track = {
         gate.track_id.split("/member-", 1)[0]
-        for gate in gates
+        for gate in applicable_gates
         if not gate.passed
     }
     reliable_ids = sorted(returned_ids - failed_by_track)
@@ -5662,7 +6304,9 @@ def _engine_case_evidence(
             "delta_n_eff": gate.observed,
         }
         for gate in gates
-        if gate.metric == "delta-neff" and gate.track_id == principal_track_id
+        if gate.metric == "delta-neff"
+        and gate.track_id == principal_track_id
+        and gate.comparison_kind in {"mesh", "domain", "order"}
     ]
     d6_endpoint = (
         endpoint_map.get(("d6-fine", principal_track_id))
@@ -5714,6 +6358,9 @@ def _engine_case_evidence(
         and all(state == "accepted" for state in states.values()),
         "reliable_returned_bound_track": reliable,
         "reliable_returned_bound_track_ids": tuple(reliable_ids),
+        "reliable_degenerate_subspace_track_ids": tuple(
+            sorted(stable_degenerate_ids)
+        ),
         "principal_track_id": principal_track_id,
         "principal_track_stable": principal_track_id in reliable_ids,
         "fine_principal_real": fine_principal_real,
@@ -5848,7 +6495,9 @@ def _engine_case_evidence(
             (
                 (track_id, record)
                 for (level, track_id), record in endpoint_map.items()
-                if level == preferred_level and len(record.get("raw_mode_indices", ())) > 1
+                if level == preferred_level
+                and track_id in stable_degenerate_ids
+                and len(record.get("raw_mode_indices", ())) > 1
             ),
             None,
         )
@@ -6194,18 +6843,22 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
         for row in evidence.get(name, [])
         if isinstance(row, Mapping)
     ]
-    envelope_values = [
-        abs(float(row[metric]))
-        for row in comparisons
-        for metric in (
-            "delta_neff",
-            "effective_area_relative_drift",
-            "confinement_drift",
-            "te_fraction_drift",
-        )
-        if row.get(metric) is not None
-    ]
-    envelope = max((1e-4, *envelope_values))
+    envelopes = {
+        str(record["case_id"]): 1e-4
+        for record in records
+        if isinstance(record, Mapping) and isinstance(record.get("case_id"), str)
+    }
+    for row in comparisons:
+        case_id = row.get("case_id")
+        kind = row.get("comparison_kind", "mesh")
+        delta_neff = row.get("delta_neff")
+        if (
+            isinstance(case_id, str)
+            and case_id in envelopes
+            and kind in {"mesh", "domain", "order"}
+            and delta_neff is not None
+        ):
+            envelopes[case_id] = max(envelopes[case_id], abs(float(delta_neff)))
     reliable = [
         (record["case_id"], track_id)
         for record in records
@@ -6275,9 +6928,17 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
     lines.extend(
         [
             "",
-        "## 4. 经验 sensitivity envelope",
-        "",
-        f"本次保守经验 sensitivity envelope 至少为 {envelope!r}，汇总所有适用原 comparison pair 与 rescue pair；它不是严格误差上界。",
+            "## 4. 经验 sensitivity envelope",
+            "",
+            "每个 case 的保守经验 sensitivity envelope 仅由其适用原 comparison pair 与 rescue pair 的 abs(delta_neff) 形成，且下限为 0.0001；它不是严格误差上界。",
+        ]
+    )
+    for case_id in sorted(envelopes):
+        lines.append(
+            f"- {case_id} 的经验 sensitivity envelope={envelopes[case_id]!r}"
+        )
+    lines.extend(
+        [
         "",
         "## 5. polygonalized geometry",
         "",
