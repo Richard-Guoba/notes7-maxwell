@@ -861,6 +861,21 @@ def _manifest_identity_blockers(campaign_root: Path, manifest: Mapping[str, obje
             plan_record = _load_json(validate_file_ref(root, invocation_ref))
             if not isinstance(plan_record, dict):
                 raise ValueError("plan is not an object")
+            exact_plan_keys = {
+                "schema_version",
+                "kind",
+                "mandatory",
+                "adaptive_templates",
+                "budget",
+            }
+            if set(plan_record) != exact_plan_keys:
+                blockers.append("manifest-identity:invocation-plan-schema")
+            if plan_record.get("schema_version") != 1:
+                blockers.append("manifest-identity:invocation-plan-schema-version")
+            if plan_record.get("kind") != "progressive-s1-invocation-plan":
+                blockers.append("manifest-identity:invocation-plan-kind")
+            if plan_record.get("budget") != exact_budget:
+                blockers.append("manifest-identity:invocation-plan-budget")
             mandatory = plan_record.get("mandatory")
             adaptive = plan_record.get("adaptive_templates")
             if not isinstance(mandatory, list) or len(mandatory) != 30:
@@ -877,6 +892,38 @@ def _manifest_identity_blockers(campaign_root: Path, manifest: Mapping[str, obje
             observed_adaptive_ids = [item.get("planned_id") for item in adaptive if isinstance(item, dict)] if isinstance(adaptive, list) else []
             if observed_adaptive_ids != expected_adaptive_ids:
                 blockers.append("manifest-identity:adaptive-identities")
+            expected_mandatory_entries = [
+                {
+                    "planned_id": invocation.planned_id,
+                    "case_id": invocation.case_id,
+                    "phase": invocation.phase,
+                    "level_id": invocation.level.level_id,
+                    "input": refs[f"frozen-inputs/mandatory/{invocation.planned_id}.json"],
+                    "case_fingerprint": PLANNED_CASE_FINGERPRINTS[invocation.planned_id],
+                }
+                for invocation in mandatory_plan(PROJECT_ROOT)
+            ]
+            expected_adaptive_entries = []
+            for case_id in CASE_IDS:
+                for adaptive_kind in ("mesh", "domain"):
+                    invocation = adaptive_spec(case_id, adaptive_kind)
+                    input_ref = refs[f"frozen-inputs/adaptive/{invocation.planned_id}.json"]
+                    input_path = validate_file_ref(root, input_ref)
+                    expected_adaptive_entries.append(
+                        {
+                            "planned_id": invocation.planned_id,
+                            "case_id": case_id,
+                            "phase": invocation.phase,
+                            "level_id": invocation.level.level_id,
+                            "input": input_ref,
+                            "case_fingerprint": case_fingerprint(load_case(input_path)),
+                            "adaptive_kind": adaptive_kind,
+                        }
+                    )
+            if mandatory != expected_mandatory_entries:
+                blockers.append("manifest-identity:invocation-plan-mandatory-entries")
+            if adaptive != expected_adaptive_entries:
+                blockers.append("manifest-identity:invocation-plan-adaptive-entries")
             for item, relative in (
                 *zip(mandatory if isinstance(mandatory, list) else [], (f"frozen-inputs/mandatory/{planned_id}.json" for planned_id in expected_mandatory_ids)),
                 *zip(adaptive if isinstance(adaptive, list) else [], (f"frozen-inputs/adaptive/{planned_id}.json" for planned_id in expected_adaptive_ids)),
@@ -1185,15 +1232,39 @@ def _canonical_lineage_expected(
     campaign_seed = seed if isinstance(seed, Mapping) else {}
 
     lock = raw_lineage.get("lock")
-    if not isinstance(lock, dict) or set(lock) != {"base_role", "path", "bytes", "sha256", "source_commit"}:
+    lock_is_canonical = isinstance(lock, dict) and set(lock) == {
+        "base_role",
+        "path",
+        "bytes",
+        "sha256",
+        "source_commit",
+    }
+    if lock_is_canonical:
+        try:
+            canonical_json_bytes(lock)
+        except (TypeError, ValueError):
+            lock_is_canonical = False
+    if not lock_is_canonical:
         lock_path = PROJECT_ROOT / LOCK_RELATIVE_PATH
-        lock = {
-            "base_role": "project-root",
-            "path": LOCK_RELATIVE_PATH,
-            "bytes": lock_path.stat().st_size if lock_path.is_file() else 0,
-            "sha256": LOCK_SHA256,
-            "source_commit": SOLVER_BASELINE_COMMIT,
-        }
+        try:
+            observed_lock = source_ref(
+                "project-root",
+                PROJECT_ROOT,
+                lock_path,
+                SOLVER_BASELINE_COMMIT,
+            )
+            lock = observed_lock if observed_lock["sha256"] == LOCK_SHA256 else {
+                **observed_lock,
+                "sha256": LOCK_SHA256,
+            }
+        except Exception:
+            lock = {
+                "base_role": "project-root",
+                "path": LOCK_RELATIVE_PATH,
+                "bytes": lock_path.stat().st_size if lock_path.is_file() else 0,
+                "sha256": LOCK_SHA256,
+                "source_commit": SOLVER_BASELINE_COMMIT,
+            }
 
     def frozen_or_zero(relative: str) -> dict[str, object]:
         try:
@@ -1218,14 +1289,19 @@ def _canonical_lineage_expected(
             "platform": platform_value if isinstance(platform_value, str) else "",
             "scipy": ANALYSIS_SCIPY_VERSION,
         }
-    background = raw_lineage.get("background_refs")
-    background_refs = deepcopy(background) if isinstance(background, list) else []
-    campaign_inventory = raw_lineage.get("campaign_code_inventory")
-    if not isinstance(campaign_inventory, list):
-        seed_inventory = campaign_seed.get("campaign_code_inventory")
-        campaign_inventory = deepcopy(seed_inventory) if isinstance(seed_inventory, list) else []
-    spec = raw_lineage.get("spec")
-    plan = raw_lineage.get("plan")
+    try:
+        background_path = validate_file_ref(
+            campaign_root,
+            _find_frozen_ref(manifest, "background-source-inventory.json"),
+        )
+        background_record = _load_json(background_path)
+        background = background_record.get("sources") if isinstance(background_record, Mapping) else None
+        canonical_json_bytes(background)
+        background_refs = deepcopy(background) if isinstance(background, list) else []
+    except Exception:
+        background_refs = []
+    seed_inventory = campaign_seed.get("campaign_code_inventory")
+    campaign_inventory = deepcopy(seed_inventory) if isinstance(seed_inventory, list) else []
     return {
         "solver_baseline_commit": SOLVER_BASELINE_COMMIT,
         "solver_source_sha256": SOLVER_SOURCE_DIGEST,
@@ -1233,8 +1309,8 @@ def _canonical_lineage_expected(
         "producer_environment": deepcopy(producer),
         "analysis_environment": deepcopy(analysis),
         "background_refs": background_refs,
-        "spec": deepcopy(spec) if isinstance(spec, dict) else frozen_or_zero("frozen-inputs/research-design.md"),
-        "plan": deepcopy(plan) if isinstance(plan, dict) else frozen_or_zero("frozen-inputs/implementation-plan.md"),
+        "spec": frozen_or_zero("frozen-inputs/research-design.md"),
+        "plan": frozen_or_zero("frozen-inputs/implementation-plan.md"),
         "campaign_code_inventory": deepcopy(campaign_inventory),
     }
 
@@ -1326,7 +1402,7 @@ def _lineage_audit(campaign_root: Path, manifest: Mapping[str, object]) -> dict[
         "campaign_code_inventory": campaign_inventory,
         "missing_campaign_code_paths": sorted(missing_campaign),
     }
-    expected_campaign_commit = manifest["campaign_code_commit"]
+    expected_campaign_commit = manifest["campaign_seed"]["campaign_code_commit"]
     expected_python = str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python")
     gates = [
         _audit_gate("campaign-head", expected_campaign_commit, observed_head, observed_head == expected_campaign_commit),
@@ -1482,26 +1558,50 @@ def _preflight_payload(
     capabilities = _command_evidence((str(launcher), "capabilities"))
     checks = [_base_check_evidence(campaign_root, manifest, launcher, case_id) for case_id in CASE_IDS]
     template_paths = [
-        *(f"frozen-inputs/mandatory/{item.planned_id}.json" for item in mandatory_plan(PROJECT_ROOT)),
         *(
-            f"frozen-inputs/adaptive/{adaptive_spec(case_id, kind).planned_id}.json"
+            (f"frozen-inputs/mandatory/{item.planned_id}.json", item.case_id)
+            for item in mandatory_plan(PROJECT_ROOT)
+        ),
+        *(
+            (f"frozen-inputs/adaptive/{adaptive_spec(case_id, kind).planned_id}.json", case_id)
             for case_id in CASE_IDS
             for kind in ("mesh", "domain")
         ),
     ]
     geometry_audit: list[dict[str, object]] = []
-    for relative in template_paths:
+    for relative, expected_case_id in template_paths:
         try:
             input_ref = _find_frozen_ref(manifest, relative)
         except Exception as error:
-            input_ref = {}
+            try:
+                input_ref = file_ref(campaign_root, campaign_root / relative)
+            except Exception:
+                try:
+                    plan_path = validate_file_ref(
+                        campaign_root,
+                        _find_frozen_ref(manifest, "invocation-plan.json"),
+                    )
+                    plan_record = _load_json(plan_path)
+                    declared_entries = [
+                        *plan_record.get("mandatory", []),
+                        *plan_record.get("adaptive_templates", []),
+                    ] if isinstance(plan_record, Mapping) else []
+                    input_ref = next(
+                        deepcopy(entry["input"])
+                        for entry in declared_entries
+                        if isinstance(entry, Mapping)
+                        and isinstance(entry.get("input"), Mapping)
+                        and entry["input"].get("relative_path") == relative
+                    )
+                except Exception:
+                    input_ref = file_ref(campaign_root, campaign_root / "campaign-manifest.json")
             geometry_audit.append(
                 {
-                    "case_id": "unknown",
+                    "case_id": expected_case_id,
                     "input": input_ref,
                     "status": "failed",
-                    "blocker_reason": f"geometry-audit-missing-input-ref:{type(error).__name__}:{error}",
-                    "nominal_area_um2": None,
+                    "blocker_reason": f"geometry-audit-missing-input-ref:{relative}:{type(error).__name__}:{error}",
+                    "nominal_area_um2": NOMINAL_AREA_UM2,
                     "realized_area_um2": None,
                     "relative_area_error": None,
                     "realized_centroid_um": None,

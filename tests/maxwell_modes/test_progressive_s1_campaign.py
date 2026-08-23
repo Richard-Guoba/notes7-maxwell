@@ -136,6 +136,36 @@ def _load(path: Path) -> dict[str, object]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _reseed_frozen_json(
+    campaign_root: Path,
+    relative_path: str,
+    mutate: object,
+) -> Path:
+    """Test helper: publish a self-consistent seed around one deliberately changed frozen JSON file."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes, file_ref
+
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    payload_path = campaign_root / relative_path
+    payload = _load(payload_path)
+    assert callable(mutate)
+    mutate(payload)
+    payload_path.write_bytes(canonical_json_bytes(payload))
+    replacement = file_ref(campaign_root, payload_path)
+    frozen = manifest["campaign_seed"]["frozen_input_inventory"]
+    index = next(index for index, item in enumerate(frozen) if item["relative_path"] == relative_path)
+    frozen[index] = replacement
+    if relative_path == "invocation-plan.json":
+        manifest["invocation_plan"] = replacement
+    new_id = "s1c-" + hashlib.sha256(canonical_json_bytes(manifest["campaign_seed"])).hexdigest()
+    new_root = campaign_root.parent / new_id
+    manifest["campaign_id"] = new_id
+    manifest["campaign_root"] = str(new_root)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+    os.rename(campaign_root, new_root)
+    return new_root
+
+
 def _materialize(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, runner: _FakeRunner | None = None) -> Path:
     from scripts import run_progressive_s1_cross_sections as campaign
 
@@ -507,6 +537,61 @@ def test_self_consistent_seed_cannot_authenticate_false_nested_solver_inventory(
     assert "solver-inventory" in report["blocker_reason"]
 
 
+@pytest.mark.parametrize(
+    "tamper",
+    (
+        "phase",
+        "case-id",
+        "level-id",
+        "adaptive-kind",
+        "entry-unknown-key",
+        "schema-version",
+        "kind",
+        "budget",
+        "top-unknown-key",
+    ),
+)
+def test_self_consistent_seed_rejects_every_nested_invocation_plan_tamper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tamper: str,
+) -> None:
+    """Every invocation-plan field and exact key set participates in the authenticated DAG."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+
+    def mutate(plan: dict[str, object]) -> None:
+        mandatory = plan["mandatory"]
+        adaptive = plan["adaptive_templates"]
+        if tamper == "phase":
+            mandatory[0]["phase"] = "main"
+        elif tamper == "case-id":
+            mandatory[0]["case_id"] = "s1-circle-equal-area"
+        elif tamper == "level-id":
+            mandatory[0]["level_id"] = "m1-medium"
+        elif tamper == "adaptive-kind":
+            adaptive[0]["adaptive_kind"] = "domain"
+        elif tamper == "entry-unknown-key":
+            mandatory[0]["unexpected"] = True
+        elif tamper == "schema-version":
+            plan["schema_version"] = 2
+        elif tamper == "kind":
+            plan["kind"] = "redirected-plan"
+        elif tamper == "budget":
+            plan["budget"] = {"mandatory": 29, "adaptive": 2, "retries": 2, "hard_limit": 33}
+        else:
+            plan["unexpected"] = True
+
+    tampered_root = _reseed_frozen_json(campaign_root, "invocation-plan.json", mutate)
+    with pytest.raises(ValueError, match="invocation|identity DAG"):
+        campaign._validated_manifest(tampered_root)
+    report = _load(_preflight(tampered_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert "manifest-identity:invocation-plan" in report["blocker_reason"]
+
+
 def test_preflight_schema_and_environments_are_exact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Producer and analysis environment drift must remain separately and exactly auditable."""
     campaign_root = _materialize(tmp_path, monkeypatch)
@@ -608,6 +693,10 @@ def test_preflight_report_authority_identities_and_nested_schemas_recompute(
         "geometry_connectivity",
     }
     assert all(set(entry) == geometry_keys for entry in report["geometry_audit"])
+    assert all(
+        validate_file_ref(campaign_root, entry["input"]).is_file()
+        for entry in report["geometry_audit"]
+    )
     assert all(set(entry) == {"argv", "exit_code", "stdout_utf8", "stderr_utf8", "parsed"} for entry in report["checks"])
     assert all(set(entry) == {"name", "passed", "expected", "observed", "reason"} for entry in lineage["gates"])
     assert all(set(entry) == {"base_role", "path", "bytes", "sha256", "source_commit"} for entry in report["preflight_code_inventory"])
@@ -917,3 +1006,69 @@ def test_nonfinite_command_json_is_preserved_as_blocked_command_evidence(
     assert report["capabilities"]["parsed"] is None
     assert report["capabilities"]["stdout_utf8"].endswith("NaN}")
     assert _load(campaign_root / "preflight/authoritative/preflight-authority.json")["status"] == "blocked"
+
+
+def test_missing_template_ref_uses_real_file_ref_in_canonical_failure_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing seed ref is represented by the real untrusted campaign file, never input={}."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes, validate_file_ref
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    relative = "frozen-inputs/mandatory/s1-rectangle-anchor--m1-coarse.json"
+    frozen = manifest["campaign_seed"]["frozen_input_inventory"]
+    manifest["campaign_seed"]["frozen_input_inventory"] = [
+        item for item in frozen if item["relative_path"] != relative
+    ]
+    new_id = "s1c-" + hashlib.sha256(canonical_json_bytes(manifest["campaign_seed"])).hexdigest()
+    new_root = campaign_root.parent / new_id
+    manifest["campaign_id"] = new_id
+    manifest["campaign_root"] = str(new_root)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+    os.rename(campaign_root, new_root)
+
+    report = _load(_preflight(new_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    entry = report["geometry_audit"][0]
+    assert set(entry["input"]) == {"relative_path", "bytes", "sha256"}
+    assert validate_file_ref(new_root, entry["input"]) == new_root / relative
+    assert entry["status"] == "failed"
+    assert "missing-input-ref" in entry["blocker_reason"]
+
+
+@pytest.mark.parametrize(
+    "location",
+    ("manifest-metadata", "manifest-campaign-commit", "lineage-lock", "lineage-background"),
+)
+def test_nonfinite_manifest_or_lineage_value_publishes_finite_blocked_authority(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+) -> None:
+    """NaN in unauthenticated manifest fields is rejected and never copied into blocked evidence."""
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    if location == "manifest-metadata":
+        manifest["comparison_pairs"]["mesh"][0] = float("nan")
+    elif location == "manifest-campaign-commit":
+        manifest["campaign_code_commit"] = float("nan")
+    elif location == "lineage-lock":
+        manifest["lineage_expected"]["lock"]["bytes"] = float("nan")
+    else:
+        manifest["lineage_expected"]["background_refs"][0]["bytes"] = float("nan")
+    manifest_path.write_text(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=True),
+        encoding="utf-8",
+    )
+
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    report_bytes = (preflight_root / "preflight-report.json").read_bytes()
+    assert b"NaN" not in report_bytes
+    report = json.loads(report_bytes)
+    assert report["status"] == "blocked"
+    assert _load(preflight_root / "preflight-authority.json")["status"] == "blocked"
