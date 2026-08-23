@@ -2584,6 +2584,84 @@ def test_adaptive_retry_waits_for_selected_first_pass_and_enforces_both_caps(
     assert never.calls == []
 
 
+def test_historical_adaptive_cache_binds_fixed_manifest_and_selection_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated selection cannot cache-bypass a substituted valid fixed parent."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
+        tmp_path, monkeypatch
+    )
+    selection = _write_fixed_selection(
+        campaign_root,
+        roots,
+        selected_count=2,
+        suffix="-cache-bound-selection",
+    )
+    alternate_selection = _write_fixed_selection(
+        campaign_root,
+        roots,
+        selected_count=2,
+        suffix="-cache-alternate-fixed",
+    )
+    selected_ids = [record["planned_id"] for record in _load(selection)["selected"]]
+    monkeypatch.setattr(
+        campaign,
+        "_POPEN",
+        _FakePopen(_FakeProcess(2, "", "adaptive failure")),
+    )
+    for _ in range(2):
+        campaign.run_next(
+            campaign_root,
+            "adaptive",
+            authorization,
+            anchor_analysis,
+            selection_path=selection,
+        )
+
+    second = campaign._validated_ledger(campaign_root)[-1]
+    claim = second["claim"]
+    spawn = second["spawn"]
+    finish = second["finish"]
+    events_root = campaign_root / "ledger/events"
+    claim_path = events_root / f"{claim['event_id']}.json"
+    spawn_path = events_root / f"{spawn['event_id']}.json"
+    finish_path = events_root / f"{finish['event_id']}.json"
+    claim["phase_parent_refs"]["fixed_analysis_manifest"] = campaign.file_ref(
+        campaign_root, alternate_selection.parent / "analysis-manifest.json"
+    )
+    claim["event_id"] = campaign._event_payload_id(claim)
+    replacement_claim = events_root / f"{claim['event_id']}.json"
+    claim_path.unlink()
+    replacement_claim.write_bytes(campaign.canonical_json_bytes(claim))
+    spawn["claim_event_id"] = claim["event_id"]
+    spawn["claim_event_ref"] = campaign.file_ref(campaign_root, replacement_claim)
+    spawn["event_id"] = campaign._event_payload_id(spawn)
+    replacement_spawn = events_root / f"{spawn['event_id']}.json"
+    spawn_path.unlink()
+    replacement_spawn.write_bytes(campaign.canonical_json_bytes(spawn))
+    finish["claim_event_id"] = claim["event_id"]
+    finish["claim_event_ref"] = campaign.file_ref(campaign_root, replacement_claim)
+    finish["spawn_event_ref"] = campaign.file_ref(campaign_root, replacement_spawn)
+    finish["event_id"] = campaign._event_payload_id(finish)
+    replacement_finish = events_root / f"{finish['event_id']}.json"
+    finish_path.unlink()
+    replacement_finish.write_bytes(campaign.canonical_json_bytes(finish))
+
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+    with pytest.raises(ValueError, match="fixed analysis/selection parents"):
+        campaign.retry_attempt(
+            campaign_root,
+            selected_ids[0],
+            authorization,
+            anchor_analysis,
+            selection_path=selection,
+        )
+    assert never.calls == []
+
+
 def test_recover_publishes_complete_staging_without_rerun_and_updates_honest_counts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

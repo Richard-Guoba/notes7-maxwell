@@ -2965,7 +2965,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
     validated_preflight_refs: set[bytes] = set()
     validated_anchor_parents: set[bytes] = set()
     validated_case_parent_refs: set[bytes] = set()
-    validated_selection_refs: set[bytes] = set()
+    validated_selection_bindings: dict[bytes, bytes] = {}
     for ordinal in range(1, len(grouped) + 1):
         slot = grouped[ordinal]
         if "claim" not in slot:
@@ -3109,7 +3109,18 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                 validated_anchor_parents.add(anchor_identity)
         if parents["adaptive_selection"] is not None:
             selection_identity = canonical_json_bytes(parents["adaptive_selection"])
-            if selection_identity not in validated_selection_refs:
+            selection_binding = canonical_json_bytes(
+                {
+                    "anchor_analysis_manifest": parents["anchor_analysis_manifest"],
+                    "anchor_decision": parents["anchor_decision"],
+                    "fixed_analysis_manifest": parents["fixed_analysis_manifest"],
+                    "adaptive_selection": parents["adaptive_selection"],
+                }
+            )
+            cached_binding = validated_selection_bindings.get(selection_identity)
+            if cached_binding is not None and cached_binding != selection_binding:
+                raise ValueError("claim fixed analysis/selection parents are not exact")
+            if cached_binding is None:
                 selection_path = validate_file_ref(
                     campaign_root, parents["adaptive_selection"]
                 )
@@ -3122,7 +3133,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                     or exact_fixed != parents["fixed_analysis_manifest"]
                 ):
                     raise ValueError("claim fixed analysis/selection parents are not exact")
-                validated_selection_refs.add(selection_identity)
+                validated_selection_bindings[selection_identity] = selection_binding
         authorization_path = validate_file_ref(campaign_root, parents["authorization"])
         authorization = _strict_json_object(authorization_path, "claim authorization")
         _require_exact_keys(authorization, AUTHORIZATION_KEYS, "claim authorization")
