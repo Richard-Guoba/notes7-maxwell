@@ -48,6 +48,9 @@ ADVERTISED_OUTPUTS = {
 }
 
 _SEEDED_LEDGER_CACHE: dict[str, list[dict[str, dict[str, object]]]] = {}
+_ADAPTIVE_FIXTURE_CASES = frozenset(
+    {"s1-circle-equal-area", "s1-ellipse-equal-area-ar2p2"}
+)
 
 
 @dataclass
@@ -290,6 +293,7 @@ def _write_producer_bundle(
     producer_status: str = "accepted",
     distinct_fields: bool = False,
     principal_neff: float = 1.5,
+    principal_effective_area_um2: float = 0.2,
     principal_field_shift_um: float = 0.0,
 ) -> Path:
     """Write a complete fake producer bundle; no solver code is imported or invoked."""
@@ -357,7 +361,9 @@ def _write_producer_bundle(
                 "propagation_constant_per_um": 6.0 - 0.1 * mode_index,
                 "propagation_constant_imaginary_per_um": 0.0,
                 "confinement_factor": 0.8,
-                "effective_area_um2": 0.2,
+                "effective_area_um2": (
+                    principal_effective_area_um2 if mode_index == 0 else 0.2
+                ),
                 "polarization_fraction_te": 0.7,
                 "polarization_label": "TE",
                 "bound": bound,
@@ -503,6 +509,7 @@ def _seed_finished_claim(
     accepted: bool,
     failure_bundle_status: str = "failed",
     failure_reason: str = "producer-bundle-incomplete",
+    principal_effective_area_um2: float = 0.2,
     ledger: list[dict[str, dict[str, object]]] | None = None,
 ) -> dict[str, dict[str, object]]:
     from scripts import run_progressive_s1_cross_sections as campaign
@@ -579,6 +586,7 @@ def _seed_finished_claim(
             campaign_root / "bundles",
             distinct_fields=True,
             principal_neff=1.5129597347474169,
+            principal_effective_area_um2=principal_effective_area_um2,
         )
         published = {
             "directory": {"relative_path": bundle.relative_to(campaign_root).as_posix()},
@@ -692,130 +700,40 @@ def _write_case_analysis_roots(
 def _write_fixed_selection(
     campaign_root: Path,
     case_roots: list[Path],
+    monkeypatch: pytest.MonkeyPatch,
     *,
     selected_count: int = 1,
     suffix: str = "",
 ) -> Path:
     from scripts import run_progressive_s1_cross_sections as campaign
-    from scripts.progressive_s1_analysis import GateRecord, select_adaptive_specs
-
-    manifest = _load(campaign_root / "campaign-manifest.json")
     ledger = campaign._validated_ledger(campaign_root)
-    fixed_sources = [
-        *[
-            campaign.file_ref(campaign_root, case_root / "analysis-manifest.json")
-            for case_root in case_roots
-        ],
-        *[
-            campaign._event_ref(campaign_root, event)
-            for slot in ledger
-            for event in slot.values()
-        ],
-    ]
-    analysis_id, seed = _analysis_fixture_seed(
-        campaign_root, "fixed", None, fixed_sources, suffix=suffix
+    anchor_refs = {
+        campaign.canonical_json_bytes(
+            slot["claim"]["phase_parent_refs"]["anchor_analysis_manifest"]
+        ): slot["claim"]["phase_parent_refs"]["anchor_analysis_manifest"]
+        for slot in ledger
+        if slot["claim"].get("phase") == "main"
+    }
+    assert len(anchor_refs) == 1
+    anchor_ref = next(iter(anchor_refs.values()))
+    anchor_root = campaign.validate_file_ref(campaign_root, anchor_ref).parent
+    discriminator = int(
+        hashlib.sha256(("real-fixed:" + suffix).encode()).hexdigest()[:8], 16
+    ) % 1_000_000
+    monkeypatch.setattr(
+        campaign,
+        "_utc_now",
+        lambda: f"2026-08-23T12:34:57.{discriminator:06d}Z",
     )
-    root = campaign_root / "analyses" / analysis_id
-    root.mkdir(parents=True)
-    templates = _load(campaign_root / "invocation-plan.json")["adaptive_templates"]
-    candidate_case_ids: list[str] = []
-    for entry in templates:
-        if (
-            entry["case_id"] != "s1-rectangle-anchor"
-            and entry["case_id"] not in candidate_case_ids
-        ):
-            candidate_case_ids.append(str(entry["case_id"]))
-    internal_records: list[dict[str, object]] = []
-    serialized_records: list[dict[str, object]] = []
-    serialized_gates: list[dict[str, object]] = []
-    for rank, candidate_case_id in enumerate(
-        candidate_case_ids[:selected_count], start=1
-    ):
-        mesh_score = float(100 - rank)
-        domain_score = 1.0
-        gates = (
-            GateRecord(
-                candidate_case_id,
-                f"track-{rank:03d}",
-                "mesh",
-                "m1-medium",
-                "m1-fine",
-                "delta-neff",
-                mesh_score * 1e-4,
-                "<=",
-                1e-4,
-                False,
-                "mesh-grid-sensitive",
-            ),
-            GateRecord(
-                candidate_case_id,
-                f"track-{rank:03d}",
-                "domain",
-                "m1-fine",
-                "d6-fine",
-                "delta-neff",
-                domain_score * 1e-4,
-                "<=",
-                1e-4,
-                True,
-                "domain-stability",
-            ),
-        )
-        record = {
-            "case_id": candidate_case_id,
-            "conclusion": "grid-sensitive",
-            "artifact_valid": True,
-            "mesh_comparison_available": True,
-            "domain_comparison_available": True,
-            "quality_rescuable": True,
-            "rescuable": True,
-            "comparisons_available": True,
-            "order_failed": False,
-            "per_bundle_quality_terminal": False,
-        }
-        internal_records.append({**record, "gates": gates})
-        serialized_records.append(record)
-        serialized_gates.extend(campaign._gate_payload(gate) for gate in gates)
-    selection_basis = select_adaptive_specs(internal_records)
-    qualification = {
-        "schema_version": 1,
-        "kind": "progressive-s1-qualification-evidence",
-        "campaign_id": manifest["campaign_id"],
-        "analysis_id": analysis_id,
-        "scope": {"kind": "fixed", "case_id": None},
-        "case_records": serialized_records,
-        "gate_records": serialized_gates,
-    }
-    qualification_path = root / "qualification-evidence.json"
-    qualification_path.write_bytes(campaign.canonical_json_bytes(qualification))
-    fixed_manifest = {
-        "schema_version": 1,
-        "kind": "progressive-s1-analysis-manifest",
-        "campaign_id": manifest["campaign_id"],
-        "analysis_id": analysis_id,
-        "analysis_seed": seed,
-        "output_inventory": [campaign.file_ref(campaign_root, qualification_path)],
-    }
-    fixed_path = root / "analysis-manifest.json"
-    fixed_path.write_bytes(campaign.canonical_json_bytes(fixed_manifest))
-    candidate_scores = json.loads(json.dumps(selection_basis["candidate_scores"]))
-    selected = json.loads(json.dumps(selection_basis["selected"]))
-    payload = {
-        "schema_version": 1,
-        "kind": "progressive-s1-adaptive-selection",
-        "campaign_id": manifest["campaign_id"],
-        "created_at_utc": "2026-08-23T12:34:56.123456Z",
-        "source_analysis_id": analysis_id,
-        "source_analysis_manifest": campaign.file_ref(campaign_root, fixed_path),
-        "candidate_scores": candidate_scores,
-        "selected": selected,
-    }
-    selection = {
-        **payload,
-        "selection_id": "s1sel-" + hashlib.sha256(campaign.canonical_json_bytes(payload)).hexdigest(),
-    }
+    root = campaign.analyse_campaign(
+        campaign_root,
+        campaign_root / "preflight/authoritative",
+        "fixed",
+        parent_analysis_root=anchor_root,
+        case_analysis_roots=case_roots,
+    )
     selection_path = root / "adaptive-selection.json"
-    selection_path.write_bytes(campaign.canonical_json_bytes(selection))
+    assert len(_load(selection_path)["selected"]) == selected_count
     return selection_path
 
 
@@ -825,6 +743,7 @@ def _seed_main_first_pass(
     anchor_analysis: Path,
     *,
     accepted: bool,
+    adaptive_case_ids: frozenset[str] = frozenset(),
 ) -> list[Path]:
     """Replay main with the exact fresh completed-case roots at every claim."""
     from scripts import run_progressive_s1_cross_sections as campaign
@@ -855,6 +774,11 @@ def _seed_main_first_pass(
             ledger,
             plan,
         )
+        sensitive_rank = (
+            sorted(adaptive_case_ids).index(str(entry["case_id"])) + 1
+            if str(entry["case_id"]) in adaptive_case_ids
+            else None
+        )
         ledger.append(_seed_finished_claim(
             campaign_root,
             authorization,
@@ -862,6 +786,12 @@ def _seed_main_first_pass(
             entry,
             parents,
             accepted=accepted,
+            principal_effective_area_um2=(
+                0.22 + 0.01 * sensitive_rank
+                if sensitive_rank is not None
+                and entry["level_id"] in {"m1-fine", "d6-fine"}
+                else 0.2
+            ),
             ledger=ledger,
         ))
     return _write_case_analysis_roots(
@@ -926,7 +856,10 @@ def _seed_main_ready_campaign(
 
 
 def _seed_complete_main_campaign(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    adaptive_case_ids: frozenset[str] = frozenset(),
 ) -> tuple[Path, Path, Path, list[Path]]:
     """Seed immutable accepted events only; this helper never invokes the producer."""
     from scripts import run_progressive_s1_cross_sections as campaign
@@ -935,7 +868,11 @@ def _seed_complete_main_campaign(
         tmp_path, monkeypatch
     )
     roots = _seed_main_first_pass(
-        campaign_root, authorization, anchor_analysis, accepted=True
+        campaign_root,
+        authorization,
+        anchor_analysis,
+        accepted=True,
+        adaptive_case_ids=adaptive_case_ids,
     )
     return campaign_root, authorization, anchor_analysis, roots
 
@@ -970,6 +907,77 @@ def test_authorization_rejects_rehashed_semantically_forged_accepted_preflight(
     message.write_text("Approve S1 rectangle anchor, at most 4 claims.\n", encoding="utf-8")
     with pytest.raises(ValueError, match="preflight|check|geometry|lineage"):
         campaign.authorize_campaign(campaign_root, preflight_root, "anchor", message, 4)
+
+
+@pytest.mark.parametrize("mutation", ("duplicate-check", "forged-geometry", "status"))
+def test_blocked_preflight_still_rejects_rehashed_nested_semantic_forgery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
+    """Blocked authority preserves exact nested evidence; it is not a schema escape hatch."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runner = _FakeRunner(missing_output="effective_area")
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    report_path = preflight_root / "preflight-report.json"
+    report = _load(report_path)
+    assert report["status"] == "blocked"
+    if mutation == "duplicate-check":
+        report["checks"][1] = json.loads(json.dumps(report["checks"][0]))
+    elif mutation == "forged-geometry":
+        report["geometry_audit"][0]["realized_area_um2"] += 0.01
+    else:
+        report["blocker_reason"] = "invented-blocker"
+    seed = {key: value for key, value in report.items() if key != "preflight_id"}
+    report["preflight_id"] = (
+        "s1p-"
+        + campaign._compact_utc(report["created_at_utc"])
+        + "-"
+        + hashlib.sha256(campaign.canonical_json_bytes(seed)).hexdigest()
+    )
+    report_path.write_bytes(campaign.canonical_json_bytes(report))
+    _rehash_preflight_authority(campaign_root)
+
+    with pytest.raises(ValueError, match="preflight|check|geometry|blocker"):
+        campaign._validate_preflight(
+            campaign_root, preflight_root, require_accepted=False
+        )
+
+
+def test_blocked_audit_exception_rejects_rehashed_observed_lineage_forgery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit-exception evidence has one exact null observed-lineage record."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+
+    def fail_lineage(*_: object) -> object:
+        raise RuntimeError("synthetic lineage audit failure")
+
+    monkeypatch.setattr(campaign, "_lineage_audit", fail_lineage)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    report_path = preflight_root / "preflight-report.json"
+    report = _load(report_path)
+    assert report["status"] == "blocked"
+    assert report["lineage_audit"]["gates"][0]["name"] == "audit-exception"
+    report["lineage_audit"]["observed"]["head_commit"] = "0" * 40
+    seed = {key: value for key, value in report.items() if key != "preflight_id"}
+    report["preflight_id"] = (
+        "s1p-"
+        + campaign._compact_utc(report["created_at_utc"])
+        + "-"
+        + hashlib.sha256(campaign.canonical_json_bytes(seed)).hexdigest()
+    )
+    report_path.write_bytes(campaign.canonical_json_bytes(report))
+    _rehash_preflight_authority(campaign_root)
+
+    with pytest.raises(ValueError, match="audit exception|lineage"):
+        campaign._validate_preflight(
+            campaign_root, preflight_root, require_accepted=False
+        )
 
 
 @pytest.mark.parametrize("field", ("claimed_at_utc", "spawned_at_utc", "finished_at_utc"))
@@ -1071,6 +1079,27 @@ def test_authorization_schema_binds_the_exact_accepted_preflight(
         campaign.authorize_campaign(campaign_root, preflight_root, "main", message, 29)
 
 
+def test_authorization_rejects_rehashed_noncanonical_utc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid content ID cannot bless a noncanonical authorization timestamp."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    path = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    record = _load(path)
+    record["authorized_at_utc"] = "2026-08-23 12:34:56Z"
+    payload = {key: value for key, value in record.items() if key != "authorization_id"}
+    record["authorization_id"] = "s1auth-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    path.write_bytes(campaign.canonical_json_bytes(record))
+
+    with pytest.raises(ValueError, match="authorization timestamp"):
+        campaign._validate_authorization(campaign_root, path, "anchor")
+
+
 def test_termination_schema_freezes_zero_claim_tail_and_blocks_authorization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1101,6 +1130,33 @@ def test_termination_schema_freezes_zero_claim_tail_and_blocks_authorization(
     assert record["phase_at_request"] == "anchor"
     with pytest.raises(ValueError, match="termination"):
         campaign.authorize_campaign(campaign_root, preflight_root, "anchor", message, 4)
+
+
+def test_termination_rejects_rehashed_noncanonical_utc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid content ID cannot bless a noncanonical termination timestamp."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    message = tmp_path / "stop-noncanonical.txt"
+    message.write_text("Stop this campaign now.\n", encoding="utf-8")
+    path = campaign.terminate_campaign(campaign_root, preflight_root, message)
+    record = _load(path)
+    record["requested_at_utc"] = "2026-08-23T12:34:56Z"
+    payload = {key: value for key, value in record.items() if key != "termination_id"}
+    record["termination_id"] = "s1term-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    path.write_bytes(campaign.canonical_json_bytes(record))
+
+    with pytest.raises(ValueError, match="termination request timestamp"):
+        campaign._validated_termination_request(
+            campaign_root,
+            campaign.file_ref(campaign_root, preflight_root / "preflight-report.json"),
+            [],
+        )
 
 
 def test_phase_gate_rejects_missing_authorization_before_popen(
@@ -2722,6 +2778,52 @@ def test_ledger_rejects_self_consistent_integer_process_started(
         campaign._validated_ledger(campaign_root)
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    ("completed-without-spawn", "recovered-with-exit", "failed-with-publication"),
+)
+def test_ledger_rejects_rehashed_illegal_finish_state_transition(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
+    """Outcome, spawn proof, publication, exit and status fields form one closed table."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    entry = next(
+        item
+        for item in _load(campaign_root / "invocation-plan.json")["mandatory"]
+        if item["phase"] == "anchor"
+    )
+    parents = campaign._anchor_phase_parents(
+        campaign_root, authorization, _load(authorization)
+    )
+    _seed_finished_claim(
+        campaign_root, authorization, "anchor", entry, parents, accepted=True
+    )
+    events_root = campaign_root / "ledger/events"
+    finish_path = next(path for path in events_root.iterdir() if _load(path)["kind"] == "finish")
+    finish = _load(finish_path)
+    if mutation == "completed-without-spawn":
+        spawn_path = next(path for path in events_root.iterdir() if _load(path)["kind"] == "spawn")
+        spawn_path.unlink()
+        finish["spawn_event_ref"] = None
+    elif mutation == "recovered-with-exit":
+        finish["outcome"] = "recovered-complete"
+    else:
+        finish["outcome"] = "failed"
+    finish["event_id"] = campaign._event_payload_id(finish)
+    replacement = finish_path.with_name(finish["event_id"] + ".json")
+    finish_path.unlink()
+    replacement.write_bytes(campaign.canonical_json_bytes(finish))
+
+    with pytest.raises(ValueError, match="finish|transition|publication|spawn|recovered"):
+        campaign._validated_ledger(campaign_root)
+
+
 def test_adaptive_phase_requires_fixed_selection_and_closed_main_retry_sweep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2736,16 +2838,15 @@ def test_adaptive_phase_requires_fixed_selection_and_closed_main_retry_sweep(
         for entry in _load(campaign_root / "invocation-plan.json")["mandatory"]
         if entry["phase"] == "main"
     ]
-    premature_selection = _write_fixed_selection(campaign_root, roots0)
     never = _NeverPopen()
     monkeypatch.setattr(campaign, "_POPEN", never)
     with pytest.raises(ValueError, match="retry sweep"):
-        campaign.run_next(
+        campaign.analyse_campaign(
             campaign_root,
-            "adaptive",
-            authorization,
-            anchor_analysis,
-            selection_path=premature_selection,
+            campaign_root / "preflight/authoritative",
+            "fixed",
+            parent_analysis_root=anchor_analysis,
+            case_analysis_roots=roots0,
         )
     assert never.calls == []
 
@@ -2759,25 +2860,38 @@ def test_adaptive_phase_requires_fixed_selection_and_closed_main_retry_sweep(
         campaign_root, main_ids[1], authorization, anchor_analysis, roots1
     )
     roots2 = _write_case_analysis_roots(campaign_root, suffix="-retry2")
-    selection = _write_fixed_selection(campaign_root, roots2, suffix="-post-retry")
+    closed_root, closed_authorization, closed_anchor, closed_roots = (
+        _seed_complete_main_campaign(
+            tmp_path / "closed",
+            monkeypatch,
+            adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES,
+        )
+    )
+    selection = _write_fixed_selection(
+        closed_root,
+        closed_roots,
+        monkeypatch,
+        selected_count=2,
+        suffix="-post-retry",
+    )
     popen = _FakePopen(_FakeProcess(2, "", "adaptive failed"))
     monkeypatch.setattr(campaign, "_POPEN", popen)
     finish = _load(
         campaign.run_next(
-            campaign_root,
+            closed_root,
             "adaptive",
-            authorization,
-            anchor_analysis,
+            closed_authorization,
+            closed_anchor,
             selection_path=selection,
         )
     )
-    claim = campaign._validated_ledger(campaign_root)[-1]["claim"]
+    claim = campaign._validated_ledger(closed_root)[-1]["claim"]
     assert claim["phase"] == "adaptive"
     assert claim["phase_parent_refs"]["fixed_analysis_manifest"] == campaign.file_ref(
-        campaign_root, selection.parent / "analysis-manifest.json"
+        closed_root, selection.parent / "analysis-manifest.json"
     )
     assert claim["phase_parent_refs"]["adaptive_selection"] == campaign.file_ref(
-        campaign_root, selection
+        closed_root, selection
     )
     assert claim["phase_parent_refs"]["case_analysis_manifests"] == []
     assert finish["bundle_status"] == "failed"
@@ -2791,11 +2905,13 @@ def test_adaptive_selection_rejects_self_consistent_alternate_candidate_ranking(
     from scripts import run_progressive_s1_cross_sections as campaign
 
     campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES
     )
     selection_path = _write_fixed_selection(
         campaign_root,
         roots,
+        monkeypatch,
+        selected_count=2,
         suffix="-candidate-tamper",
     )
     selection = _load(selection_path)
@@ -2827,10 +2943,14 @@ def test_adaptive_selection_recomputes_scores_from_fixed_qualification(
     from scripts import run_progressive_s1_cross_sections as campaign
 
     campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES
     )
     selection_path = _write_fixed_selection(
-        campaign_root, roots, selected_count=2, suffix="-fixed-evidence-score-tamper"
+        campaign_root,
+        roots,
+        monkeypatch,
+        selected_count=2,
+        suffix="-fixed-evidence-score-tamper",
     )
     selection = _load(selection_path)
     selection["candidate_scores"][0]["mesh_score"] += 1.0
@@ -2853,6 +2973,62 @@ def test_adaptive_selection_recomputes_scores_from_fixed_qualification(
     assert never.calls == []
 
 
+def test_adaptive_selection_rejects_rehashed_incomplete_fixed_qualification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fixed qualification must remain the full seven-case engine projection."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, _, anchor_analysis, roots = _seed_complete_main_campaign(
+        tmp_path, monkeypatch
+    )
+    fixed_root = campaign.analyse_campaign(
+        campaign_root,
+        campaign_root / "preflight/authoritative",
+        "fixed",
+        parent_analysis_root=anchor_analysis,
+        case_analysis_roots=roots,
+    )
+    campaign._validate_adaptive_selection(
+        campaign_root,
+        fixed_root / "adaptive-selection.json",
+        campaign._validated_ledger(campaign_root),
+        _load(campaign_root / "invocation-plan.json"),
+    )
+    qualification_path = fixed_root / "qualification-evidence.json"
+    qualification = _load(qualification_path)
+    assert len(qualification["case_records"]) == 7
+    qualification["case_records"].pop()
+    qualification_path.write_bytes(campaign.canonical_json_bytes(qualification))
+    manifest_path = fixed_root / "analysis-manifest.json"
+    manifest = _load(manifest_path)
+    manifest["output_inventory"] = [
+        campaign.file_ref(campaign_root, qualification_path)
+        if ref["relative_path"].endswith("/qualification-evidence.json")
+        else ref
+        for ref in manifest["output_inventory"]
+    ]
+    manifest_path.write_bytes(campaign.canonical_json_bytes(manifest))
+    selection_path = fixed_root / "adaptive-selection.json"
+    selection = _load(selection_path)
+    selection["source_analysis_manifest"] = campaign.file_ref(
+        campaign_root, manifest_path
+    )
+    payload = {key: value for key, value in selection.items() if key != "selection_id"}
+    selection["selection_id"] = "s1sel-" + hashlib.sha256(
+        campaign.canonical_json_bytes(payload)
+    ).hexdigest()
+    selection_path.write_bytes(campaign.canonical_json_bytes(selection))
+
+    with pytest.raises(ValueError, match="fixed qualification|seven|recomputed|output"):
+        campaign._validate_adaptive_selection(
+            campaign_root,
+            selection_path,
+            campaign._validated_ledger(campaign_root),
+            _load(campaign_root / "invocation-plan.json"),
+        )
+
+
 def test_adaptive_retry_waits_for_selected_first_pass_and_enforces_both_caps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2860,11 +3036,12 @@ def test_adaptive_retry_waits_for_selected_first_pass_and_enforces_both_caps(
     from scripts import run_progressive_s1_cross_sections as campaign
 
     campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES
     )
     selection = _write_fixed_selection(
         campaign_root,
         roots,
+        monkeypatch,
         selected_count=2,
         suffix="-adaptive-retry",
     )
@@ -2943,17 +3120,19 @@ def test_historical_adaptive_cache_binds_fixed_manifest_and_selection_pair(
     from scripts import run_progressive_s1_cross_sections as campaign
 
     campaign_root, authorization, anchor_analysis, roots = _seed_complete_main_campaign(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES
     )
     selection = _write_fixed_selection(
         campaign_root,
         roots,
+        monkeypatch,
         selected_count=2,
         suffix="-cache-bound-selection",
     )
     alternate_selection = _write_fixed_selection(
         campaign_root,
         roots,
+        monkeypatch,
         selected_count=2,
         suffix="-cache-alternate-fixed",
     )
@@ -3322,6 +3501,59 @@ def test_main_common_blocker_merges_fresh_roots_with_partial_finish_evidence(
         )
 
 
+def test_common_reducer_merges_two_unrooted_cases_from_a_legal_ledger_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The common reducer sees two case finish streams from an exact case-major prefix."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, authorization, anchor_analysis = _seed_main_ready_campaign(
+        tmp_path, monkeypatch
+    )
+    plan = _load(campaign_root / "invocation-plan.json")
+    entries = [entry for entry in plan["mandatory"] if entry["phase"] == "main"]
+    ordered_cases = list(dict.fromkeys(str(entry["case_id"]) for entry in entries))
+    first_case, second_case = ordered_cases[:2]
+    authorization_record = _load(authorization)
+    initial_parents = {
+        "preflight_report": authorization_record["preflight_report"],
+        "authorization": campaign.file_ref(campaign_root, authorization),
+        "anchor_analysis_manifest": authorization_record["anchor_analysis_manifest"],
+        "anchor_decision": authorization_record["anchor_decision"],
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [],
+    }
+    for entry in [
+        *[item for item in entries if item["case_id"] == first_case],
+        next(item for item in entries if item["case_id"] == second_case),
+    ]:
+        _seed_finished_claim(
+            campaign_root,
+            authorization,
+            "main",
+            entry,
+            initial_parents,
+            accepted=False,
+            failure_bundle_status="measurement-invalid",
+            failure_reason="artifact-file-set-contract",
+        )
+    ledger = campaign._validated_ledger(campaign_root)
+    assert [
+        campaign._case_id_for_claim(plan, slot["claim"])
+        for slot in ledger
+        if slot["claim"]["phase"] == "main"
+    ] == [first_case] * 4 + [second_case]
+    assert campaign._phase_common_blocker(
+        campaign_root,
+        ledger,
+        plan,
+        [],
+        frozenset(),
+        partial_phase="main",
+    ) == "common-evidence-definition-failure:artifact:file-set:v1"
+
+
 @pytest.mark.parametrize("defect", ["missing", "extra", "duplicate", "stale"])
 def test_main_phase_rejects_nonexact_case_analysis_root_sets_before_popen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defect: str
@@ -3403,23 +3635,13 @@ def test_adaptive_common_blocker_recomputed_before_hard_cap_or_retry(
     """Two selected cases with the same artifact-definition failure block at the next gate."""
     from scripts import run_progressive_s1_cross_sections as campaign
 
-    campaign_root, authorization, anchor_analysis, roots0 = _seed_retry_ready_main_campaign(
-        tmp_path, monkeypatch
+    campaign_root, authorization, anchor_analysis, roots2 = _seed_complete_main_campaign(
+        tmp_path, monkeypatch, adaptive_case_ids=_ADAPTIVE_FIXTURE_CASES
     )
-    main_ids = [
-        entry["planned_id"]
-        for entry in _load(campaign_root / "invocation-plan.json")["mandatory"]
-        if entry["phase"] == "main"
-    ]
-    monkeypatch.setattr(campaign, "_POPEN", _FakePopen(_FakeProcess(2, "", "retry 1")))
-    campaign.retry_attempt(campaign_root, main_ids[0], authorization, anchor_analysis, roots0)
-    roots1 = _write_case_analysis_roots(campaign_root, suffix="-adaptive-common-r1")
-    monkeypatch.setattr(campaign, "_POPEN", _FakePopen(_FakeProcess(2, "", "retry 2")))
-    campaign.retry_attempt(campaign_root, main_ids[1], authorization, anchor_analysis, roots1)
-    roots2 = _write_case_analysis_roots(campaign_root, suffix="-adaptive-common-r2")
     selection = _write_fixed_selection(
         campaign_root,
         roots2,
+        monkeypatch,
         selected_count=2,
         suffix="-adaptive-common",
     )
@@ -5339,7 +5561,7 @@ def test_verify_independently_rejects_payload_external_and_symlink_tamper(
     authority_path = report_root / "terminal-authority.json"
     authority_bytes = authority_path.read_bytes()
     authority = json.loads(authority_bytes)
-    authority["created_at_utc"] = "2026-08-23T23:59:59.999999Z"
+    authority["created_at_utc"] = "2026-08-23 23:59:59Z"
     authority_payload = {
         key: value for key, value in authority.items() if key != "authority_id"
     }
@@ -5995,6 +6217,7 @@ def _run_real_synthetic_anchor_analysis(
     monkeypatch: pytest.MonkeyPatch,
     *,
     fine_field_shift_um: float = 0.0,
+    coarse_principal_effective_area_um2: float | None = None,
 ) -> tuple[Path, Path]:
     """Run real staging and analysis paths against seven-file synthetic bundles."""
     from scripts import run_progressive_s1_cross_sections as campaign
@@ -6019,6 +6242,12 @@ def _run_real_synthetic_anchor_analysis(
             producer_root,
             distinct_fields=True,
             principal_neff=1.5129597347474169 + offsets[level_id],
+            principal_effective_area_um2=(
+                coarse_principal_effective_area_um2
+                if level_id == "m1-coarse"
+                and coarse_principal_effective_area_um2 is not None
+                else 0.2
+            ),
             principal_field_shift_um=(
                 fine_field_shift_um if level_id == "m1-fine" else 0.0
             ),
@@ -6040,6 +6269,30 @@ def _run_real_synthetic_anchor_analysis(
     return campaign_root, campaign.analyse_campaign(
         campaign_root, preflight_root, "anchor"
     )
+
+
+def test_coarse_medium_identity_is_continuity_only_not_formal_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large coarse trend cannot become a formal mesh/scalar/bound reliability gate."""
+    _, analysis_root = _run_real_synthetic_anchor_analysis(
+        tmp_path, monkeypatch, coarse_principal_effective_area_um2=0.4
+    )
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    rectangle = next(
+        row
+        for row in qualification["case_records"]
+        if row["case_id"] == "s1-rectangle-anchor"
+    )
+    identity_gates = [
+        gate
+        for gate in qualification["gate_records"]
+        if gate["comparison_kind"] == "identity"
+    ]
+    assert identity_gates
+    assert {gate["metric"] for gate in identity_gates} == {"identity-continuity"}
+    assert rectangle["conclusion"] == "accepted"
+    assert rectangle["reliable_returned_bound_track"] is True
 
 
 def test_real_analysis_consumes_validated_bundles_tracking_gates_and_poynting(
@@ -6477,16 +6730,30 @@ def test_chinese_report_uses_per_case_delta_neff_only_sensitivity_envelopes(
         if row.get("comparison_kind", "mesh") in {"mesh", "domain", "order"}
     ]
     rows[0]["effective_area_relative_drift"] = 987654.0
+    unrelated = json.loads(json.dumps(rows[0]))
+    unrelated["track_id"] = "track-not-principal"
+    unrelated["delta_neff"] = 999.0
+    qualification["sensitivity_rows"].append(unrelated)
     report = campaign._stage_report_zh(qualification).decode("utf-8")
     for record in qualification["case_records"]:
         values = [
             abs(float(row["delta_neff"]))
             for row in rows
-            if row["case_id"] == record["case_id"] and row.get("delta_neff") is not None
+            if row["case_id"] == record["case_id"]
+            and row.get("track_id") == record.get("principal_track_id")
+            and row.get("delta_neff") is not None
         ]
-        expected = max((1e-4, *values))
-        assert f"{record['case_id']} 的经验 sensitivity envelope={expected!r}" in report
+        if (
+            record.get("conclusion") == "accepted"
+            and record.get("principal_track_stable") is True
+            and values
+        ):
+            expected = max((1e-4, *values))
+            assert f"{record['case_id']} 的经验 sensitivity envelope={expected!r}" in report
+        else:
+            assert f"{record['case_id']} 的经验 sensitivity envelope=unavailable" in report
     assert "sensitivity envelope 至少为 987654.0" not in report
+    assert "sensitivity envelope=999.0" not in report
 
 
 def test_h_shape_drift_evidence_excludes_identity_comparison(
@@ -6507,6 +6774,7 @@ def test_h_shape_drift_evidence_excludes_identity_comparison(
 
 def test_degenerate_report_panels_require_stable_subspace_evidence() -> None:
     """Multiplicity alone cannot be reported as a reliable degenerate subspace."""
+    from scripts.progressive_s1_analysis import GateRecord
     from scripts.run_progressive_s1_cross_sections import _stable_degenerate_track_ids
 
     endpoint_map = {
@@ -6551,4 +6819,43 @@ def test_degenerate_report_panels_require_stable_subspace_evidence() -> None:
     final_pairs["domain"] = ("m1-fine", "d6-fine")
     assert _stable_degenerate_track_ids(
         endpoint_map, [comparison, missing_domain_assignment], final_pairs
+    ) == set()
+    missing_domain_assignment["assignments"] = [
+        {
+            "track_id": "track-000",
+            "left_raw_mode_indices": (0, 1),
+            "right_raw_mode_indices": (0, 1),
+        }
+    ]
+    missing_domain_assignment["cluster_edges"] = [
+        {
+            "left_raw_mode_indices": (0, 1),
+            "right_raw_mode_indices": (0, 1),
+            "stable": True,
+        }
+    ]
+    canonical_unidentifiable = GateRecord(
+        "case", "track-000", "mesh", "m1-medium", "m1-fine",
+        "canonical-individual-identifiability", None, "==", 1.0, False,
+        "canonical-individual-metrics-unidentifiable",
+    )
+    assert _stable_degenerate_track_ids(
+        endpoint_map,
+        [comparison, missing_domain_assignment],
+        final_pairs,
+        gates=[canonical_unidentifiable],
+        accepted_levels={"m1-medium", "m1-fine", "d6-fine"},
+        returned_track_ids={"track-000"},
+    ) == {"track-000"}
+    quality_failure = GateRecord(
+        "case", "track-000", "domain", "m1-fine", "d6-fine",
+        "eigen-residual", 2e-8, "<=", 1e-8, False, "eigen-residual-quality",
+    )
+    assert _stable_degenerate_track_ids(
+        endpoint_map,
+        [comparison, missing_domain_assignment],
+        final_pairs,
+        gates=[canonical_unidentifiable, quality_failure],
+        accepted_levels={"m1-medium", "m1-fine", "d6-fine"},
+        returned_track_ids={"track-000"},
     ) == set()

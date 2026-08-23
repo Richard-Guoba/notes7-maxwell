@@ -2270,41 +2270,38 @@ def _validate_command_evidence(record: object, label: str) -> Mapping[str, objec
     return evidence
 
 
-def _validate_accepted_preflight_evidence(
+def _validate_preflight_evidence(
     campaign_root: Path,
     manifest: Mapping[str, object],
     report: Mapping[str, object],
 ) -> None:
     launcher = str(IMPLEMENTATION_ROOT / "bin/notes7-modes")
     capabilities = _validate_command_evidence(report["capabilities"], "preflight capabilities")
-    if capabilities["argv"] != [launcher, "capabilities"] or _capability_blockers(capabilities):
-        raise ValueError("accepted preflight capabilities evidence is semantically invalid")
+    if capabilities["argv"] != [launcher, "capabilities"]:
+        raise ValueError("preflight capabilities command is redirected")
     checks = report["checks"]
     if not isinstance(checks, list) or len(checks) != len(CASE_IDS):
-        raise ValueError("accepted preflight check count is invalid")
+        raise ValueError("preflight check count is invalid")
     checked: list[Mapping[str, object]] = []
     for case_id, record in zip(CASE_IDS, checks, strict=True):
         evidence = _validate_command_evidence(record, f"preflight check {case_id}")
         expected_input = campaign_root / f"frozen-inputs/base-cases/{BASE_CASE_FILES[case_id]}"
         if evidence["argv"] != [launcher, "check", str(expected_input)]:
-            raise ValueError("accepted preflight checks are duplicated, reordered, or redirected")
+            raise ValueError("preflight checks are duplicated, reordered, or redirected")
         input_record = _load_json(expected_input)
         parsed = evidence["parsed"]
-        if not isinstance(parsed, Mapping):
-            raise ValueError("accepted preflight check has no parsed evidence")
-        regions = build_regions(load_case(expected_input))
-        if (
-            parsed.get("status") != "valid"
-            or parsed.get("case_id") != case_id
-            or parsed.get("backend") != input_record["solver"]["backend"]
-            or parsed.get("geometry_kind") != input_record["geometry"]["kind"]
-            or parsed.get("geometry_regions") != list(regions.polygons)
-            or parsed.get("case") != input_record
-        ):
-            raise ValueError("accepted preflight check parsed evidence is not recomputed")
+        if isinstance(parsed, Mapping) and parsed.get("status") == "valid":
+            regions = build_regions(load_case(expected_input))
+            if (
+                evidence["exit_code"] != 0
+                or parsed.get("case_id") != case_id
+                or parsed.get("backend") != input_record["solver"]["backend"]
+                or parsed.get("geometry_kind") != input_record["geometry"]["kind"]
+                or parsed.get("geometry_regions") != list(regions.polygons)
+                or parsed.get("case") != input_record
+            ):
+                raise ValueError("preflight check parsed evidence is not recomputed")
         checked.append(evidence)
-    if _check_blockers(checked):
-        raise ValueError("accepted preflight checks are semantically invalid")
 
     template_refs = [
         _find_frozen_ref(manifest, f"frozen-inputs/mandatory/{item.planned_id}.json")
@@ -2319,71 +2316,109 @@ def _validate_accepted_preflight_evidence(
     ]
     geometry = report["geometry_audit"]
     if not isinstance(geometry, list) or len(geometry) != len(template_refs):
-        raise ValueError("accepted preflight geometry audit count is invalid")
+        raise ValueError("preflight geometry audit count is invalid")
     for index, (record, reference) in enumerate(zip(geometry, template_refs, strict=True)):
         _require_exact_keys(record, _GEOMETRY_AUDIT_KEYS, "preflight geometry audit")
         expected = _geometry_entry(campaign_root, reference)
         if record != expected:
-            raise ValueError(f"accepted preflight geometry audit {index} is not recomputed evidence")
+            raise ValueError(f"preflight geometry audit {index} is not recomputed evidence")
 
     lineage = _require_exact_keys(report["lineage_audit"], _LINEAGE_AUDIT_KEYS, "preflight lineage")
     expected = _require_exact_keys(lineage["expected"], LINEAGE_EXPECTED_KEYS, "preflight lineage expected")
     observed = _require_exact_keys(lineage["observed"], _LINEAGE_OBSERVED_KEYS, "preflight lineage observed")
     canonical_expected = _canonical_lineage_expected(campaign_root, manifest)
     if expected != canonical_expected:
-        raise ValueError("accepted preflight lineage expected evidence is not canonical")
-    expected_observed = {
-        "head_commit": manifest["campaign_seed"]["campaign_code_commit"],
-        "solver_diff_clean": True,
-        "solver_source_sha256": expected["solver_source_sha256"],
-        "lock": expected["lock"],
-        "producer_environment": expected["producer_environment"],
-        "analysis_environment": expected["analysis_environment"],
-        "background_refs": expected["background_refs"],
-        "missing_background_paths": [],
-        "spec": expected["spec"],
-        "plan": expected["plan"],
-        "campaign_code_inventory": expected["campaign_code_inventory"],
-        "missing_campaign_code_paths": [],
-    }
-    if observed != expected_observed:
-        raise ValueError("accepted preflight observed lineage is semantically invalid")
-    expected_gate_values = [
-        ("campaign-head", expected_observed["head_commit"], expected_observed["head_commit"]),
-        ("campaign-code-clean", True, True),
-        ("solver-diff-clean", True, True),
-        ("solver-source-sha256", expected["solver_source_sha256"], expected["solver_source_sha256"]),
-        ("lock", expected["lock"], expected["lock"]),
-        ("lock-pinned-sha256", LOCK_SHA256, expected["lock"]["sha256"]),
-        ("producer-environment", expected["producer_environment"], expected["producer_environment"]),
-        ("analysis-environment", expected["analysis_environment"], expected["analysis_environment"]),
-        ("background-refs", expected["background_refs"], expected["background_refs"]),
-        ("spec", expected["spec"], expected["spec"]),
-        ("plan", expected["plan"], expected["plan"]),
-        ("campaign-code-inventory", expected["campaign_code_inventory"], expected["campaign_code_inventory"]),
-        ("frozen-input-inventory", manifest["campaign_seed"]["frozen_input_inventory"], manifest["campaign_seed"]["frozen_input_inventory"]),
-        ("python-executable", str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python"), str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python")),
-    ]
+        raise ValueError("preflight lineage expected evidence is not canonical")
     gates = lineage["gates"]
-    if not isinstance(gates, list) or len(gates) != len(expected_gate_values):
-        raise ValueError("accepted preflight lineage gate set is incomplete")
-    for gate, (name, gate_expected, gate_observed) in zip(gates, expected_gate_values, strict=True):
-        exact = _require_exact_keys(gate, _AUDIT_GATE_KEYS, "preflight lineage gate")
-        if exact != {
-            "name": name,
-            "passed": True,
-            "expected": gate_expected,
-            "observed": gate_observed,
-            "reason": None,
-        }:
-            raise ValueError("accepted preflight lineage gates are duplicated or semantically invalid")
+    if not isinstance(gates, list) or not gates:
+        raise ValueError("preflight lineage gate set is incomplete")
+    if len(gates) == 1 and isinstance(gates[0], Mapping) and gates[0].get("name") == "audit-exception":
+        gate = _require_exact_keys(gates[0], _AUDIT_GATE_KEYS, "preflight audit exception gate")
+        detail = gate["observed"]
+        empty_observed = {
+            "head_commit": None,
+            "solver_diff_clean": None,
+            "solver_source_sha256": None,
+            "lock": None,
+            "producer_environment": None,
+            "analysis_environment": None,
+            "background_refs": [],
+            "missing_background_paths": [],
+            "spec": None,
+            "plan": None,
+            "campaign_code_inventory": [],
+            "missing_campaign_code_paths": [],
+        }
+        if (
+            gate["passed"] is not False
+            or gate["expected"] is not None
+            or not isinstance(detail, Mapping)
+            or set(detail) != {"error_type", "message"}
+            or not all(isinstance(detail[key], str) for key in detail)
+            or gate["reason"]
+            != f"audit-exception:{detail['error_type']}:{detail['message']}"
+            or observed != empty_observed
+        ):
+            raise ValueError("preflight audit exception gate is semantically invalid")
+        expected_gates = [dict(gate)]
+    else:
+        if len(gates) != 14:
+            raise ValueError("preflight lineage gate set is incomplete")
+        exact_gates = [
+            _require_exact_keys(gate, _AUDIT_GATE_KEYS, "preflight lineage gate")
+            for gate in gates
+        ]
+        campaign_clean = exact_gates[1]["observed"]
+        python_observed = exact_gates[-1]["observed"]
+        if type(campaign_clean) is not bool or not isinstance(python_observed, str):
+            raise ValueError("preflight lineage host-only observations have invalid types")
+        frozen_expected = manifest["campaign_seed"]["frozen_input_inventory"]
+        frozen_observed = [
+            file_ref(campaign_root, validate_file_ref(campaign_root, reference))
+            for reference in frozen_expected
+        ]
+        observed_lock = observed["lock"]
+        expected_python = str(IMPLEMENTATION_ROOT / ".environments/maxwell-2d/bin/python")
+        expected_gates = [
+            _audit_gate("campaign-head", manifest["campaign_seed"]["campaign_code_commit"], observed["head_commit"], observed["head_commit"] == manifest["campaign_seed"]["campaign_code_commit"]),
+            _audit_gate("campaign-code-clean", True, campaign_clean, campaign_clean),
+            _audit_gate("solver-diff-clean", True, observed["solver_diff_clean"], observed["solver_diff_clean"] is True),
+            _audit_gate("solver-source-sha256", expected["solver_source_sha256"], observed["solver_source_sha256"], observed["solver_source_sha256"] == expected["solver_source_sha256"]),
+            _audit_gate("lock", expected["lock"], observed_lock, observed_lock == expected["lock"]),
+            _audit_gate("lock-pinned-sha256", LOCK_SHA256, observed_lock.get("sha256") if isinstance(observed_lock, Mapping) else None, isinstance(observed_lock, Mapping) and observed_lock.get("sha256") == LOCK_SHA256),
+            _audit_gate("producer-environment", expected["producer_environment"], observed["producer_environment"], observed["producer_environment"] == expected["producer_environment"]),
+            _audit_gate("analysis-environment", expected["analysis_environment"], observed["analysis_environment"], observed["analysis_environment"] == expected["analysis_environment"]),
+            _audit_gate("background-refs", expected["background_refs"], observed["background_refs"], not observed["missing_background_paths"] and observed["background_refs"] == expected["background_refs"]),
+            _audit_gate("spec", expected["spec"], observed["spec"], observed["spec"] == expected["spec"]),
+            _audit_gate("plan", expected["plan"], observed["plan"], observed["plan"] == expected["plan"]),
+            _audit_gate("campaign-code-inventory", expected["campaign_code_inventory"], observed["campaign_code_inventory"], not observed["missing_campaign_code_paths"] and observed["campaign_code_inventory"] == expected["campaign_code_inventory"]),
+            _audit_gate("frozen-input-inventory", frozen_expected, frozen_observed, frozen_observed == frozen_expected),
+            _audit_gate("python-executable", expected_python, python_observed, python_observed == expected_python),
+        ]
+        if exact_gates != expected_gates:
+            raise ValueError("preflight lineage gates are duplicated or semantically invalid")
+    lineage_blockers = [str(gate["reason"]) for gate in expected_gates if not gate["passed"]]
     if (
-        lineage["status"] != "passed"
-        or lineage["blocker_reasons"] != []
+        lineage["status"] != ("passed" if not lineage_blockers else "failed")
+        or lineage["blocker_reasons"] != lineage_blockers
         or lineage["solver_source_inventory"]
         != _find_frozen_ref(manifest, "solver-source-inventory.json")
     ):
-        raise ValueError("accepted preflight lineage status/inventory is invalid")
+        raise ValueError("preflight lineage status/blockers/inventory are incoherent")
+    blockers = [
+        *_capability_blockers(capabilities),
+        *_check_blockers(checked),
+        *[
+            str(record["blocker_reason"])
+            for record in geometry
+            if record["status"] != "passed"
+        ],
+        *lineage_blockers,
+    ]
+    expected_status = "accepted" if not blockers else "blocked"
+    expected_blocker = None if not blockers else ";".join(blockers)
+    if report["status"] != expected_status or report["blocker_reason"] != expected_blocker:
+        raise ValueError("preflight status/blocker is not the exact nested-evidence reduction")
 
 
 def _terminal_authority_present(campaign_root: Path) -> bool:
@@ -2504,6 +2539,7 @@ def _validate_preflight(
         raise ValueError("preflight does not contain all 44 frozen geometry audits")
     if authority["status"] != report.get("status"):
         raise ValueError("preflight authority status mismatch")
+    _validate_preflight_evidence(campaign_root, manifest, report)
     if require_accepted:
         if (
             report.get("status") != "accepted"
@@ -2516,7 +2552,6 @@ def _validate_preflight(
             )
         ):
             raise ValueError("preflight authority is blocked")
-        _validate_accepted_preflight_evidence(campaign_root, manifest, report)
     return manifest, report, authority
 
 
@@ -3127,6 +3162,157 @@ def _main_phase_parents(
     return parents
 
 
+def _fixed_final_case_analysis_paths(
+    campaign_root: Path,
+    fixed_manifest: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+) -> list[Path]:
+    """Recover only the explicit post-sweep roots from a fixed frozen inventory."""
+    parent_ref = _analysis_seed(fixed_manifest).get("parent_analysis_manifest")
+    historical_case_refs = {
+        canonical_json_bytes(reference)
+        for slot in ledger
+        for event in slot.values()
+        if isinstance(event, Mapping)
+        for parents in (event.get("phase_parent_refs"),)
+        if isinstance(parents, Mapping)
+        for reference in parents.get("case_analysis_manifests", ())
+        if isinstance(reference, Mapping)
+    }
+    rooted: list[tuple[str, Path]] = []
+    for reference in _analysis_source_inventory(campaign_root, fixed_manifest):
+        relative = str(reference["relative_path"])
+        if (
+            not relative.endswith("/analysis-manifest.json")
+            or reference == parent_ref
+            or canonical_json_bytes(reference) in historical_case_refs
+        ):
+            continue
+        path = validate_file_ref(campaign_root, reference)
+        candidate = _strict_json_object(path, "fixed qualification case parent")
+        candidate_seed = _analysis_seed(candidate)
+        scope = candidate_seed.get("scope")
+        if isinstance(scope, Mapping) and scope.get("kind") == "case":
+            rooted.append((str(scope.get("case_id")), path.parent))
+    rooted.sort(key=lambda item: item[0])
+    return [path for _, path in rooted]
+
+
+def _fixed_ledger_prefix(
+    campaign_root: Path,
+    fixed_manifest: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+) -> list[Mapping[str, object]]:
+    """Recover the exact pre-adaptive ledger prefix frozen by a fixed analysis."""
+    source_identities = {
+        canonical_json_bytes(reference)
+        for reference in _analysis_source_inventory(campaign_root, fixed_manifest)
+    }
+    prefix: list[Mapping[str, object]] = []
+    after_prefix = False
+    for slot in ledger:
+        bound = all(
+            canonical_json_bytes(_event_ref(campaign_root, event)) in source_identities
+            for event in slot.values()
+        )
+        if bound:
+            if after_prefix:
+                raise ValueError("fixed qualification ledger events are not one exact prefix")
+            prefix.append(slot)
+            continue
+        after_prefix = True
+        if slot["claim"].get("phase") != "adaptive":
+            raise ValueError("fixed qualification omits a pre-adaptive ledger event")
+    if not prefix:
+        raise ValueError("fixed qualification has no frozen ledger prefix")
+    return prefix
+
+
+def _recomputed_fixed_qualification(
+    campaign_root: Path,
+    analysis_root: Path,
+    fixed_manifest: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> dict[str, object]:
+    """Rebuild every fixed-analysis semantic output from its immutable prefix."""
+    seed = _analysis_seed(fixed_manifest)
+    frozen_ledger = _fixed_ledger_prefix(campaign_root, fixed_manifest, ledger)
+    if seed.get("termination_request") is not None:
+        raise ValueError("fixed qualification cannot bind a termination request")
+    parent_ref = seed.get("parent_analysis_manifest")
+    if not isinstance(parent_ref, Mapping):
+        raise ValueError("fixed qualification lacks its exact anchor parent")
+    parent_path = validate_file_ref(campaign_root, parent_ref)
+    exact_anchor, _ = _validate_anchor_analysis(
+        campaign_root, parent_path.parent, frozen_ledger
+    )
+    if parent_ref != exact_anchor:
+        raise ValueError("fixed qualification anchor parent is not exact")
+    case_refs, common_records, rooted_ids = _validated_case_root_set(
+        campaign_root,
+        _fixed_final_case_analysis_paths(campaign_root, fixed_manifest, frozen_ledger),
+        frozen_ledger,
+        plan,
+        expected_termination_request=None,
+    )
+    blocker = _phase_common_blocker(
+        campaign_root,
+        frozen_ledger,
+        plan,
+        common_records,
+        frozenset(rooted_ids),
+        partial_phase="main",
+    )
+    if blocker is not None:
+        raise ValueError(f"fixed qualification has a common blocker: {blocker}")
+    preflight_root = campaign_root / "preflight/authoritative"
+    _, preflight, _ = _validate_preflight(campaign_root, preflight_root)
+    expected_sources = _analysis_source_refs(
+        campaign_root,
+        preflight_root,
+        frozen_ledger,
+        parent_manifest=parent_ref,
+        case_manifests=case_refs,
+        termination_request=None,
+    )
+    if _analysis_source_inventory(campaign_root, fixed_manifest) != expected_sources:
+        raise ValueError("fixed qualification source inventory is not the exact frozen prefix")
+    expected, array_outputs = _qualification_evidence(
+        campaign_root,
+        _validated_manifest(campaign_root),
+        preflight,
+        str(fixed_manifest["analysis_id"]),
+        "fixed",
+        None,
+        frozen_ledger,
+        plan,
+        False,
+        True,
+    )
+    expected_payloads = {
+        "qualification-evidence.json": canonical_json_bytes(expected),
+        **array_outputs,
+        **render_csv_projections(expected),
+    }
+    root = Path(analysis_root).resolve(strict=True)
+    actual_paths = {
+        validate_file_ref(campaign_root, reference).relative_to(root).as_posix():
+        validate_file_ref(campaign_root, reference)
+        for reference in fixed_manifest["output_inventory"]
+    }
+    if set(actual_paths) != set(expected_payloads):
+        raise ValueError("fixed qualification output inventory is not the full engine projection")
+    for relative, expected_bytes in expected_payloads.items():
+        if actual_paths[relative].read_bytes() != expected_bytes:
+            raise ValueError(f"fixed qualification output is not recomputed: {relative}")
+    if len(expected.get("case_records", ())) != len(CASE_IDS) or [
+        record.get("case_id") for record in expected["case_records"]
+    ] != sorted(CASE_IDS):
+        raise ValueError("fixed qualification does not contain seven canonical case records")
+    return expected
+
+
 def _validate_adaptive_selection(
     campaign_root: Path,
     selection_path: Path,
@@ -3153,8 +3339,8 @@ def _validate_adaptive_selection(
     _validate_canonical_utc(selection["created_at_utc"], "adaptive selection")
 
     qualification_path = lexical.parent / "qualification-evidence.json"
-    qualification = _strict_json_object(
-        qualification_path, "fixed qualification evidence"
+    qualification = _recomputed_fixed_qualification(
+        campaign_root, lexical.parent, fixed_manifest, ledger, plan
     )
     qualification_ref = file_ref(campaign_root, qualification_path)
     if qualification_ref not in fixed_manifest["output_inventory"]:
@@ -3378,22 +3564,14 @@ def _adaptive_phase_parents(
     events = [event for slot in ledger for event in slot.values()]
     if _eligible_retry_ids(plan, ledger, "main") and count_retry_claims(events) < RETRY_LIMIT:
         raise ValueError("adaptive-before-fixed-selection: deterministic main retry sweep is incomplete")
-    case_manifest_refs = [
-        reference
-        for reference in fixed_sources
-        if str(reference.get("relative_path", "")).endswith("/analysis-manifest.json")
-    ]
     rooted: list[CommonFailureEvidence] = []
     rooted_cases: set[str] = set()
-    for reference in case_manifest_refs:
-        path = validate_file_ref(campaign_root, reference)
-        candidate_manifest = _strict_json_object(path, "fixed analysis source manifest")
-        candidate_scope = _analysis_seed(candidate_manifest).get("scope")
-        if not isinstance(candidate_scope, Mapping) or candidate_scope.get("kind") != "case":
-            continue
+    for analysis_path in _fixed_final_case_analysis_paths(
+        campaign_root, fixed_record, ledger
+    ):
         case_id, _, records = _validate_case_analysis(
             campaign_root,
-            path.parent,
+            analysis_path,
             ledger,
             plan,
             phases=frozenset({"main"}),
@@ -3468,6 +3646,60 @@ def _append_event(campaign_root: Path, payload: Mapping[str, object]) -> Path:
         if temporary.exists():
             temporary.unlink()
     return target
+
+
+def _validate_finish_transition(
+    finish: Mapping[str, object], spawn: Mapping[str, object] | None
+) -> None:
+    """Validate the closed execution/recovery transition table for one finish."""
+    outcome = finish["outcome"]
+    process_started = finish["process_started"]
+    exit_code = finish["exit_code"]
+    published = finish["published_bundle"]
+    quarantine = finish["quarantine_path"]
+    producer_status = finish["producer_status"]
+    bundle_status = finish["bundle_status"]
+    reason = finish["reason_code"]
+    completed = outcome in {"completed", "recovered-complete"}
+    if completed != (published is not None):
+        raise ValueError("finish publication does not match a proven completion")
+    if completed:
+        if (
+            process_started is not True
+            or bundle_status != "accepted"
+            or producer_status not in {"accepted", "rejected"}
+            or quarantine is not None
+            or (reason is not None and not isinstance(reason, str))
+        ):
+            raise ValueError("finish completion fields violate the closed transition table")
+        if outcome == "completed" and (
+            spawn is None or type(exit_code) is not int
+        ):
+            raise ValueError("completed finish requires a spawn and exact process exit")
+        if outcome == "recovered-complete" and exit_code is not None:
+            raise ValueError("recovered-complete finish cannot invent a process exit")
+        return
+    if published is not None or not isinstance(reason, str) or not reason:
+        raise ValueError("failed/interrupted finish cannot publish and requires a reason")
+    if bundle_status not in BUNDLE_STATUSES:
+        raise ValueError("failed/interrupted finish requires a closed bundle status")
+    if spawn is None:
+        if outcome == "failed":
+            if (
+                process_started is not False
+                or exit_code is not None
+                or producer_status is not None
+                or bundle_status != "failed"
+                or quarantine is not None
+                or reason != "spawn-failed"
+            ):
+                raise ValueError("spawn-free failed finish is not the exact spawn-failed state")
+        elif process_started is not None or exit_code is not None:
+            raise ValueError("spawn-free interrupted recovery has invalid process evidence")
+    elif process_started is not True or (
+        outcome == "failed" and type(exit_code) is not int
+    ):
+        raise ValueError("spawn-bound failed/interrupted finish has invalid process evidence")
 
 
 def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]:
@@ -3872,6 +4104,7 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
             ):
                 raise ValueError("finish event status/type contract is invalid")
             _validate_canonical_utc(finish["finished_at_utc"], "finish event")
+            _validate_finish_transition(finish, spawn)
             if spawn is not None and finish["process_started"] is not True:
                 raise ValueError("finish event denies its hash-bound spawn")
             if finish["process_started"] in {False, None} and finish["exit_code"] is not None:
@@ -4774,6 +5007,7 @@ def _validate_authorization(
     record = _strict_json_object(candidate, "authorization")
     _require_exact_keys(record, AUTHORIZATION_KEYS, "authorization")
     _require_content_id(record, "authorization_id", "s1auth-", "authorization")
+    _validate_canonical_utc(record["authorized_at_utc"], "authorization")
     manifest, preflight, _ = _validate_preflight(campaign_root)
     expected_actions = (
         ["run-next:anchor"]
@@ -5158,6 +5392,7 @@ def _validated_termination_request(
     record = _strict_json_object(path, "termination request")
     _require_exact_keys(record, TERMINATION_KEYS, "termination request")
     _require_content_id(record, "termination_id", "s1term-", "termination request")
+    _validate_canonical_utc(record["requested_at_utc"], "termination request")
     _ensure_finished(ledger)
     expected_tail = None if not ledger else _event_ref(campaign_root, ledger[-1]["finish"])
     phase = "anchor"
@@ -5277,6 +5512,8 @@ def _validated_case_root_set(
     roots: Sequence[Path],
     ledger: Sequence[Mapping[str, object]],
     plan: Mapping[str, object],
+    *,
+    expected_termination_request: object = _CURRENT_TERMINATION,
 ) -> tuple[list[dict[str, object]], list[CommonFailureEvidence], list[str]]:
     validated: list[tuple[str, dict[str, object], list[CommonFailureEvidence]]] = []
     for root in roots:
@@ -5291,7 +5528,15 @@ def _validated_case_root_set(
                 or raw_scope.get("case_id") == "s1-rectangle-anchor"
             ):
                 raise ValueError("extra rectangle case analysis root is forbidden")
-        validated.append(_validate_case_analysis(campaign_root, candidate, ledger, plan))
+        validated.append(
+            _validate_case_analysis(
+                campaign_root,
+                candidate,
+                ledger,
+                plan,
+                expected_termination_request=expected_termination_request,
+            )
+        )
     case_ids = [item[0] for item in validated]
     required = _required_main_case_ids(ledger, plan)
     if case_ids != sorted(case_ids) or len(case_ids) != len(set(case_ids)):
@@ -5805,6 +6050,10 @@ def _stable_degenerate_track_ids(
     endpoint_map: Mapping[tuple[str, str], Mapping[str, object]],
     comparisons: Sequence[Mapping[str, object]],
     final_pairs: Mapping[str, tuple[str, str]],
+    *,
+    gates: Sequence[GateRecord] = (),
+    accepted_levels: set[str] | None = None,
+    returned_track_ids: set[str] | None = None,
 ) -> set[str]:
     """Return only multiplicity-bearing tracks with stable applicable subspace edges."""
     candidates = {
@@ -5812,8 +6061,15 @@ def _stable_degenerate_track_ids(
         for (_, track_id), endpoint in endpoint_map.items()
         if len(tuple(endpoint.get("raw_mode_indices", ()))) > 1
     }
+    if returned_track_ids is not None:
+        candidates &= returned_track_ids
     stable_ids: set[str] = set()
     for track_id in candidates:
+        endpoint_levels = {
+            level_id for (level_id, candidate_id) in endpoint_map if candidate_id == track_id
+        }
+        if accepted_levels is not None and not endpoint_levels <= accepted_levels:
+            continue
         edge_stability: list[bool] = []
         for comparison in comparisons:
             kind = str(comparison.get("comparison_kind"))
@@ -5856,7 +6112,30 @@ def _stable_degenerate_track_ids(
             edge_stability.append(
                 isinstance(edge, Mapping) and edge.get("stable") is True
             )
-        if edge_stability and all(edge_stability):
+        failed_gate = False
+        for gate in gates:
+            if gate.passed:
+                continue
+            if gate.reason_code == "canonical-individual-metrics-unidentifiable":
+                continue
+            base_track = gate.track_id.split("/member-", 1)[0].split(
+                "/canonical-", 1
+            )[0]
+            applies = base_track == track_id or (
+                gate.track_id == "comparison"
+                and (
+                    (gate.left_level, track_id) in endpoint_map
+                    or (gate.right_level, track_id) in endpoint_map
+                )
+            )
+            if applies and (
+                gate.comparison_kind not in final_pairs
+                or (gate.left_level, gate.right_level)
+                == final_pairs[gate.comparison_kind]
+            ):
+                failed_gate = True
+                break
+        if edge_stability and all(edge_stability) and not failed_gate:
             stable_ids.add(track_id)
     return stable_ids
 
@@ -6151,7 +6430,25 @@ def _engine_case_evidence(
             if item["left"]["level_id"] == left and item["right"]["level_id"] == right
         )
         comparisons.append({**comparison, "comparison_kind": kind})
-        gates.extend(compare_tracks(chain, kind, left, right))
+        if kind == "identity":
+            resolved = comparison.get("identity_resolved") is True
+            gates.append(
+                GateRecord(
+                    case_id,
+                    "comparison",
+                    "identity",
+                    left,
+                    right,
+                    "identity-continuity",
+                    1.0 if resolved else 0.0,
+                    "==",
+                    1.0,
+                    resolved,
+                    "mode-identity-unresolved",
+                )
+            )
+        else:
+            gates.extend(compare_tracks(chain, kind, left, right))
 
     primary = chains[0] if chains else None
     principal_track_id = (
@@ -6241,7 +6538,6 @@ def _engine_case_evidence(
         for state in states.values()
     ):
         classifier_states["workflow"] = "reserved"
-    conclusion, reason, evidence_level = classify_case(case_id, gates, classifier_states)
     returned_ids = {
         str(track_id)
         for chain in chains
@@ -6263,7 +6559,12 @@ def _engine_case_evidence(
         "anchor": ("old-1c", "m1-fine"),
     }
     stable_degenerate_ids = _stable_degenerate_track_ids(
-        endpoint_map, comparisons, final_pairs
+        endpoint_map,
+        comparisons,
+        final_pairs,
+        gates=gates,
+        accepted_levels={level for level, state in states.items() if state == "accepted"},
+        returned_track_ids=returned_ids,
     )
     applicable_gates = [
         gate
@@ -6271,10 +6572,28 @@ def _engine_case_evidence(
         if gate.comparison_kind not in final_pairs
         or (gate.left_level, gate.right_level) == final_pairs[gate.comparison_kind]
     ]
+    def waived_canonical_individual(gate: GateRecord) -> bool:
+        if gate.reason_code != "canonical-individual-metrics-unidentifiable":
+            return False
+        base_track = gate.track_id.split("/canonical-", 1)[0]
+        if base_track in stable_degenerate_ids:
+            return True
+        return gate.track_id == "comparison" and any(
+            (gate.left_level, track_id) in endpoint_map
+            or (gate.right_level, track_id) in endpoint_map
+            for track_id in stable_degenerate_ids
+        )
+
+    decision_gates = [
+        gate for gate in applicable_gates if not waived_canonical_individual(gate)
+    ]
+    conclusion, reason, evidence_level = classify_case(
+        case_id, decision_gates, classifier_states
+    )
     failed_by_track = {
         gate.track_id.split("/member-", 1)[0]
-        for gate in applicable_gates
-        if not gate.passed
+        for gate in decision_gates
+        if not gate.passed and gate.track_id != "comparison"
     }
     reliable_ids = sorted(returned_ids - failed_by_track)
     reliable = bool(reliable_ids)
@@ -6843,22 +7162,48 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
         for row in evidence.get(name, [])
         if isinstance(row, Mapping)
     ]
-    envelopes = {
-        str(record["case_id"]): 1e-4
-        for record in records
-        if isinstance(record, Mapping) and isinstance(record.get("case_id"), str)
-    }
-    for row in comparisons:
-        case_id = row.get("case_id")
-        kind = row.get("comparison_kind", "mesh")
-        delta_neff = row.get("delta_neff")
+    envelopes: dict[str, float | None] = {}
+    for record in records:
+        if not isinstance(record, Mapping) or not isinstance(record.get("case_id"), str):
+            continue
+        case_id = str(record["case_id"])
+        principal = record.get("principal_track_id")
+        expected_pairs = {
+            ("mesh", "m1-medium", "m1-fine"),
+            ("domain", "m1-fine", "d6-fine"),
+        }
+        if case_id in {"s1-slot-g0p10", "s1-ridge-equal-area"}:
+            expected_pairs.add(("order", "m1-fine", "o2-fine"))
+        if record.get("adaptive_kind") == "mesh":
+            expected_pairs.add(("mesh", "m1-fine", "m1-ultrafine"))
+        elif record.get("adaptive_kind") == "domain":
+            expected_pairs.add(("domain", "d6-fine", "d8-fine"))
+        values: dict[tuple[str, str, str], float] = {}
         if (
-            isinstance(case_id, str)
-            and case_id in envelopes
-            and kind in {"mesh", "domain", "order"}
-            and delta_neff is not None
+            record.get("conclusion") == "accepted"
+            and record.get("principal_track_stable") is True
+            and isinstance(principal, str)
+            and principal
         ):
-            envelopes[case_id] = max(envelopes[case_id], abs(float(delta_neff)))
+            for row in comparisons:
+                label = (
+                    str(row.get("comparison_kind", "mesh")),
+                    str(row.get("left_level")),
+                    str(row.get("right_level")),
+                )
+                if (
+                    row.get("case_id") == case_id
+                    and row.get("track_id") == principal
+                    and label in expected_pairs
+                    and row.get("delta_neff") is not None
+                    and label not in values
+                ):
+                    values[label] = abs(float(row["delta_neff"]))
+        envelopes[case_id] = (
+            max((1e-4, *values.values()))
+            if set(values) == expected_pairs
+            else None
+        )
     reliable = [
         (record["case_id"], track_id)
         for record in records
@@ -6930,13 +7275,13 @@ def _stage_report_zh(evidence: Mapping[str, object]) -> bytes:
             "",
             "## 4. 经验 sensitivity envelope",
             "",
-            "每个 case 的保守经验 sensitivity envelope 仅由其适用原 comparison pair 与 rescue pair 的 abs(delta_neff) 形成，且下限为 0.0001；它不是严格误差上界。",
+            "每个可用 case 的保守经验 sensitivity envelope 仅由其 tracked principal 的全部适用原 comparison pair 与 rescue pair 的 abs(delta_neff) 形成，且下限为 0.0001；它不是严格误差上界。未 accepted 或 evidence 不全时显式记为 unavailable。",
         ]
     )
     for case_id in sorted(envelopes):
-        lines.append(
-            f"- {case_id} 的经验 sensitivity envelope={envelopes[case_id]!r}"
-        )
+        value = envelopes[case_id]
+        rendered = "unavailable" if value is None else repr(value)
+        lines.append(f"- {case_id} 的经验 sensitivity envelope={rendered}")
     lines.extend(
         [
         "",
@@ -8204,6 +8549,8 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         report_seed = _require_exact_keys(
             report_manifest["report_seed"], REPORT_SEED_KEYS, "report seed"
         )
+        _validate_canonical_utc(report_seed["created_at_utc"], "report seed")
+        _validate_canonical_utc(authority["created_at_utc"], "terminal authority")
         expected_report_id = (
             f"s1r-{_compact_utc(str(report_seed['created_at_utc']))}-"
             f"{_sha256(canonical_json_bytes(report_seed))}"
@@ -8275,6 +8622,7 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         decision = _strict_json_object(decision_path, "next-stage decision")
         _require_exact_keys(decision, NEXT_STAGE_DECISION_KEYS, "next-stage decision")
         _require_content_id(decision, "decision_id", "s1dec-", "next-stage decision")
+        _validate_canonical_utc(decision["created_at_utc"], "next-stage decision")
         expected_decision = build_next_stage_decision(
             qualification, expected_report_id, str(report_seed["created_at_utc"])
         )
