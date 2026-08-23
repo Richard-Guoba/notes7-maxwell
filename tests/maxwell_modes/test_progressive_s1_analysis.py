@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+from types import MappingProxyType
 from typing import Callable
 import warnings
 import zipfile
@@ -796,3 +797,777 @@ def test_sampled_poynting_nested_gate_is_inclusive_at_one_percent(
 
     assert record["nested_relative_difference"] == pytest.approx(0.01, rel=1e-7)
     assert record["passed"] is (not above_limit)
+
+
+def _tracking_mode_fields(
+    domain_um: float,
+    count: int,
+    physical_mode: int,
+) -> dict[str, np.ndarray]:
+    extent = 0.499 * domain_um
+    x_um = np.linspace(-extent, extent, count)
+    y_um = np.linspace(-extent, extent, count)
+    x_grid, y_grid = np.meshgrid(x_um, y_um, indexing="xy")
+    center_x = -1.35 + 0.38 * physical_mode
+    center_y = 0.55 * np.sin(0.7 * physical_mode)
+    envelope = np.exp(
+        -((x_grid - center_x) ** 2) / (0.18 + 0.01 * physical_mode)
+        -((y_grid - center_y) ** 2) / (0.31 + 0.015 * physical_mode)
+    )
+    asymmetric = envelope * (
+        1.0
+        + 0.07 * x_grid
+        + 0.13 * y_grid
+        + 0.025 * x_grid * y_grid
+        + 1j * (0.09 * x_grid - 0.04 * y_grid)
+    )
+    if physical_mode % 2 == 0:
+        ex = asymmetric
+        ey = 0.12 * asymmetric * (1.0 + 0.2j)
+    else:
+        ex = 0.15 * asymmetric * (1.0 - 0.1j)
+        ey = asymmetric
+    return {
+        "Ex": ex,
+        "Ey": ey,
+        "Ez": 0.2 * asymmetric,
+        "Hx": -2.0 * ey,
+        "Hy": 2.0 * ex,
+        "Hz": -0.1j * asymmetric,
+    }
+
+
+def _tracking_bundle(
+    *,
+    domain_um: float = 4.0,
+    count: int = 41,
+    level_id: str = "left",
+    physical_for_raw: tuple[int, ...] = tuple(range(8)),
+    phase_by_raw: tuple[float, ...] = (0.0,) * 8,
+    clustered: int = 0,
+) -> object:
+    from scripts.progressive_s1_analysis import BundleEvidence, ModeEvidence
+
+    project_root = Path(__file__).resolve().parents[2]
+    input_record = load_case(
+        project_root / "cases/research/progressive_s1/rectangle-anchor.json"
+    ).materialized_record()
+    extent = 0.499 * domain_um
+    x_um = np.linspace(-extent, extent, count)
+    y_um = np.linspace(-extent, extent, count)
+    fields: dict[tuple[int, str], np.ndarray] = {}
+    modes = []
+    for raw_index, physical_mode in enumerate(physical_for_raw):
+        phase = np.exp(1j * phase_by_raw[raw_index])
+        for component, field in _tracking_mode_fields(domain_um, count, physical_mode).items():
+            fields[(raw_index, component)] = np.ascontiguousarray(field * phase)
+        if physical_mode < clustered:
+            real_neff = 1.61 - 5e-5 * physical_mode
+        else:
+            real_neff = 1.58 - 0.01 * physical_mode
+        modes.append(
+            ModeEvidence(
+                raw_mode_index=raw_index,
+                n_eff=complex(real_neff, 1e-12 * physical_mode),
+                beta_per_um=complex(6.0 - 0.1 * physical_mode, 0.0),
+                bound=physical_mode < 2,
+                effective_area_um2=0.2 + 0.01 * physical_mode,
+                confinement=0.8 - 0.01 * physical_mode,
+                te_fraction=0.7 if physical_mode % 2 == 0 else 0.3,
+                power_w=1.0,
+                power_error=1e-12,
+                eigenpair_residual=1e-12,
+            )
+        )
+    return BundleEvidence(
+        case_id="synthetic-tracking",
+        level_id=level_id,
+        bundle_path=Path(f"/synthetic/{level_id}"),
+        case_fingerprint="1" * 64,
+        manifest_sha256=("2" if level_id == "left" else "3") * 64,
+        input_record=MappingProxyType(input_record),
+        environment_record=MappingProxyType({}),
+        producer_status="accepted",
+        modes=tuple(modes),
+        x_um=x_um,
+        y_um=y_um,
+        fields=MappingProxyType(fields),
+        bundle_status="accepted",
+        reason_codes=(),
+    )
+
+
+def _replace_tracking_fields(bundle: object, transform: Callable[[np.ndarray], np.ndarray]) -> object:
+    return replace(
+        bundle,
+        fields=MappingProxyType(
+            {key: np.ascontiguousarray(transform(value)) for key, value in bundle.fields.items()}
+        ),
+    )
+
+
+@pytest.mark.parametrize("grid_points", [161, 81])
+def test_power_overlap_is_phase_invariant_and_recovers_rotation(grid_points: int) -> None:
+    from scripts.progressive_s1_analysis import power_overlap
+
+    original = _tracking_bundle(domain_um=4.0, count=41)
+    phased = _tracking_bundle(
+        domain_um=4.0,
+        count=41,
+        level_id="right",
+        phase_by_raw=(0.731,) + (0.0,) * 7,
+    )
+
+    self_record = power_overlap(original, 0, original, 0, grid_points)
+    record = power_overlap(original, 0, phased, 0, grid_points)
+
+    assert self_record["raw_overlap"] == pytest.approx(1.0, abs=1e-12)
+    assert self_record["overlap"] == pytest.approx(1.0, abs=1e-12)
+    assert record["raw_overlap"] == pytest.approx(1.0, abs=1e-12)
+    assert record["overlap"] == pytest.approx(1.0, abs=1e-12)
+    rotation = complex(record["phase_rotation"]["real"], record["phase_rotation"]["imag"])
+    assert np.angle(rotation) == pytest.approx(-0.731, abs=1e-10)
+    assert record["reason_codes"] == ()
+
+
+@pytest.mark.parametrize(("domain_um", "count"), [(4.0, 41), (6.0, 61), (8.0, 81)])
+@pytest.mark.parametrize("grid_points", [161, 81])
+def test_power_overlap_uses_only_fixed_common_window(
+    domain_um: float, count: int, grid_points: int
+) -> None:
+    from scripts.progressive_s1_analysis import power_overlap
+
+    left = _tracking_bundle(domain_um=domain_um, count=count)
+    changed_fields = dict(left.fields)
+    source_step = max(float(np.diff(left.x_um).max()), float(np.diff(left.y_um).max()))
+    outside = (np.abs(left.y_um[:, None]) > 1.9 + source_step) | (
+        np.abs(left.x_um[None, :]) > 1.9 + source_step
+    )
+    for component in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
+        field = np.array(changed_fields[(0, component)], copy=True)
+        field[outside] += (700.0 - 300.0j)
+        changed_fields[(0, component)] = field
+    right = replace(left, level_id="right", fields=MappingProxyType(changed_fields))
+
+    record = power_overlap(left, 0, right, 0, grid_points)
+
+    assert record["window_um"] == [-1.9, 1.9, -1.9, 1.9]
+    assert record["raw_overlap"] == pytest.approx(1.0, abs=2e-12)
+
+
+def test_power_overlap_detects_deliberate_xy_transposition() -> None:
+    from scripts.progressive_s1_analysis import power_overlap
+
+    left = _tracking_bundle()
+    transposed = _replace_tracking_fields(left, np.transpose)
+
+    record = power_overlap(left, 0, transposed, 0, 161)
+
+    assert record["overlap"] < 0.98
+
+
+def test_power_overlap_raw_overshoot_boundary_keeps_raw_but_rejects_edge() -> None:
+    from scripts.progressive_s1_analysis import _overlap_from_products
+
+    boundary = 1.0 + 1e-6
+    above = np.nextafter(boundary, np.inf)
+
+    allowed = _overlap_from_products(complex(boundary), 1.0 + 0.0j, 1.0 + 0.0j)
+    rejected = _overlap_from_products(complex(above), 1.0 + 0.0j, 1.0 + 0.0j)
+
+    assert allowed["raw_overlap"] == boundary
+    assert allowed["overlap"] == 1.0
+    assert allowed["reason_codes"] == ()
+    assert rejected["raw_overlap"] == above
+    assert rejected["overlap"] is None
+    assert rejected["stable"] is False
+    assert rejected["reason_codes"] == ("power-overlap-overshoot",)
+
+
+def test_tracking_restores_permuted_nondegenerate_modes(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import build_mode_tracks, decode_array_ref
+
+    left = _tracking_bundle()
+    permutation = (3, 0, 7, 2, 1, 6, 5, 4)
+    right = _tracking_bundle(
+        level_id="right",
+        physical_for_raw=permutation,
+        phase_by_raw=tuple(0.17 * index for index in range(8)),
+    )
+
+    record = build_mode_tracks((left, right), tmp_path)
+    comparison = record["comparisons"][0]
+    overlap_161 = decode_array_ref(tmp_path, comparison["overlap_grids"]["161"]["raw_overlap"])
+
+    expected_right_raw = {physical: raw for raw, physical in enumerate(permutation)}
+    endpoints = {
+        track["endpoints"][0]["raw_mode_indices"][0]: track["endpoints"][1]["raw_mode_indices"][0]
+        for track in record["tracks"]
+        if len(track["endpoints"]) == 2
+    }
+    assert endpoints == expected_right_raw
+    assert np.argmax(overlap_161, axis=1).tolist() == [expected_right_raw[index] for index in range(8)]
+    assert all(endpoint["track_id"].startswith("track-") for track in record["tracks"] for endpoint in track["endpoints"])
+    assert all(
+        assignment["track_id"].startswith("track-")
+        for assignment in comparison["assignments"]
+        if assignment["identity_resolved"]
+    )
+    first_member = record["tracks"][0]["endpoints"][0]["members"][0]
+    assert set(first_member["n_eff"]) == {"real", "imag"}
+
+
+@pytest.mark.parametrize(("has_bound", "role"), [(True, "bound-principal"), (False, "cutoff-candidate")])
+def test_build_tracking_seed_uses_highest_real_neff_returned_mode(
+    tmp_path: Path, has_bound: bool, role: str
+) -> None:
+    from scripts.progressive_s1_analysis import build_mode_tracks
+
+    bundle = _tracking_bundle(physical_for_raw=(3, 1, 0, 2, 4, 5, 6, 7))
+    if not has_bound:
+        bundle = replace(
+            bundle,
+            modes=tuple(replace(mode, bound=False) for mode in bundle.modes),
+        )
+
+    record = build_mode_tracks((bundle,), tmp_path)
+
+    assert record["seed_identity"]["raw_mode_index"] == 2
+    assert record["seed_identity"]["role"] == role
+    assert record["seed_identity"]["track_id"] == "track-000"
+
+
+def test_tracking_real_edges_obey_strict_dummy_boundary() -> None:
+    from scripts.progressive_s1_analysis import _maximum_weight_cluster_assignment
+
+    left = ((0,),)
+    right = ((0,), (1,), (2,))
+    below = np.nextafter(0.5, -np.inf)
+    above = np.nextafter(0.5, np.inf)
+
+    assignment = _maximum_weight_cluster_assignment(
+        left,
+        right,
+        np.array([[below, 0.5, above]], dtype=float),
+    )
+    boundary_only = _maximum_weight_cluster_assignment(
+        left,
+        right[:2],
+        np.array([[below, 0.5]], dtype=float),
+    )
+
+    assert assignment[0]["right_cluster_index"] == 2
+    assert assignment[0]["dummy"] is False
+    assert boundary_only[0]["right_cluster_index"] is None
+    assert boundary_only[0]["dummy"] is True
+    assert boundary_only[0]["weight"] == 0.5
+
+
+def test_tracking_maximum_weight_tie_uses_lexicographically_smallest_raw_tuple() -> None:
+    from scripts.progressive_s1_analysis import _maximum_weight_cluster_assignment
+
+    assignment = _maximum_weight_cluster_assignment(
+        ((7,), (4,)),
+        ((6,), (2,)),
+        np.full((2, 2), 0.9),
+    )
+
+    assert [item["right_raw_mode_indices"] for item in assignment] == [(2,), (6,)]
+
+
+@pytest.mark.parametrize(("above_margin", "ambiguous"), [(False, True), (True, False)])
+def test_tracking_best_second_margin_is_inclusive_at_one_thousandth(
+    above_margin: bool, ambiguous: bool
+) -> None:
+    from scripts.progressive_s1_analysis import _identity_ambiguities
+
+    second = 0.899
+    if above_margin:
+        second = np.nextafter(second, -np.inf)
+    overlaps = np.array([[0.9, second]], dtype=float)
+
+    records = _identity_ambiguities(((0,),), ((0,), (1,)), overlaps)
+
+    assert bool(records) is ambiguous
+    if records:
+        assert records[0]["margin"] == pytest.approx(1e-3, abs=2e-16)
+
+
+def test_tracking_clusters_use_longest_prefix_not_chain_merging() -> None:
+    from scripts.progressive_s1_analysis import ModeEvidence, _mode_clusters
+
+    values = (1.60010, 1.60004, 1.59998)
+    modes = tuple(
+        ModeEvidence(index, complex(value, 0.0), 0j, True, 1.0, 0.8, 0.5, 1.0, 0.0, 0.0)
+        for index, value in enumerate(values)
+    )
+
+    assert _mode_clusters(modes) == ((0, 1), (2,))
+
+
+def test_tracking_reports_ambiguity_without_equal_dimension_cluster() -> None:
+    from scripts.progressive_s1_analysis import _identity_ambiguities
+
+    records = _identity_ambiguities(
+        ((0,),),
+        ((2,), (5,)),
+        np.array([[0.8000, 0.7992]], dtype=float),
+    )
+
+    assert records == (
+        {
+            "side": "left",
+            "raw_mode_index": 0,
+            "best_raw_mode_index": 2,
+            "second_raw_mode_index": 5,
+            "best_score": 0.8,
+            "second_score": 0.7992,
+            "margin": pytest.approx(0.0008),
+            "reason": "mode-identity-ambiguous",
+        },
+    )
+
+
+def test_tracking_equal_dimension_cluster_resolves_individual_ambiguity() -> None:
+    from scripts.progressive_s1_analysis import _identity_ambiguities
+
+    records = _identity_ambiguities(
+        ((0, 1),),
+        ((2, 5),),
+        np.array([[0.8, 0.8], [0.8, 0.8]], dtype=float),
+    )
+
+    assert records == ()
+
+
+def test_tracking_radiation_only_ambiguity_does_not_fail_conclusion_identity(
+    tmp_path: Path,
+) -> None:
+    from scripts.progressive_s1_analysis import track_adjacent_modes
+
+    left = _tracking_bundle()
+    fields = dict(left.fields)
+    for component in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
+        fields[(7, component)] = np.array(left.fields[(6, component)], copy=True)
+    right = replace(
+        left,
+        level_id="right",
+        manifest_sha256="3" * 64,
+        fields=MappingProxyType(fields),
+    )
+
+    record = track_adjacent_modes(left, right, tmp_path)
+
+    assert any(
+        ambiguity["raw_mode_index"] in {6, 7} for ambiguity in record["ambiguities"]
+    )
+    assert all(
+        ambiguity["conclusion_relevant"] is False for ambiguity in record["ambiguities"]
+    )
+    assert record["identity_resolved"] is True
+    assert record["tracking_status"] == "resolved"
+
+
+def _unitary_rotated_cluster_bundles() -> tuple[object, object]:
+    left = _tracking_bundle(clustered=2)
+    theta = 0.43
+    unitary = np.array(
+        [
+            [np.cos(theta), np.sin(theta) * np.exp(0.37j)],
+            [-np.sin(theta) * np.exp(-0.37j), np.cos(theta)],
+        ],
+        dtype=complex,
+    )
+    fields = dict(left.fields)
+    for component in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
+        source = np.stack((left.fields[(0, component)], left.fields[(1, component)]))
+        mixed = np.einsum("ij,jyx->iyx", unitary, source)
+        fields[(0, component)] = mixed[0]
+        fields[(1, component)] = mixed[1]
+    right_modes = list(left.modes)
+    right_modes[0] = replace(right_modes[0], n_eff=left.modes[1].n_eff)
+    right_modes[1] = replace(right_modes[1], n_eff=left.modes[0].n_eff)
+    right = replace(
+        left,
+        level_id="right",
+        manifest_sha256="3" * 64,
+        modes=tuple(right_modes),
+        fields=MappingProxyType(fields),
+    )
+    return left, right
+
+
+def test_tracking_unitary_rotated_cluster_uses_subspace_sigma(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import decode_array_ref, track_adjacent_modes
+
+    left, right = _unitary_rotated_cluster_bundles()
+
+    record = track_adjacent_modes(left, right, tmp_path)
+    edge = next(
+        item
+        for item in record["cluster_edges"]
+        if item["left_raw_mode_indices"] == (0, 1)
+        and item["right_raw_mode_indices"] == (1, 0)
+    )
+    sigma_161 = decode_array_ref(tmp_path, edge["grids"]["161"]["sigma_raw"])
+    sigma_81 = decode_array_ref(tmp_path, edge["grids"]["81"]["sigma_raw"])
+
+    assert np.min(sigma_161) == pytest.approx(1.0, abs=2e-10)
+    assert np.min(sigma_81) == pytest.approx(1.0, abs=2e-10)
+    assert edge["q"] == pytest.approx(1.0, abs=2e-10)
+    assert edge["eligible"] is True
+    assert not record["ambiguities"]
+
+
+def test_tracking_failed_bottleneck_leaves_conclusion_identity_unresolved(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import track_adjacent_modes
+
+    left = _tracking_bundle(clustered=2)
+    right = replace(
+        left,
+        level_id="right",
+        manifest_sha256="3" * 64,
+        modes=tuple(
+            replace(mode, n_eff=mode.n_eff - 0.001) if mode.raw_mode_index < 2 else mode
+            for mode in left.modes
+        ),
+    )
+
+    record = track_adjacent_modes(left, right, tmp_path)
+    assignment = next(
+        item for item in record["assignments"] if item["left_raw_mode_indices"] == (0, 1)
+    )
+
+    assert assignment["bottleneck"]["passed"] is False
+    assert all(
+        set(pair["left_n_eff"]) == {"real", "imag"}
+        and set(pair["right_n_eff"]) == {"real", "imag"}
+        and set(pair["delta_n_eff"]) == {"real", "imag"}
+        for pair in assignment["bottleneck"]["pair_records"]
+    )
+    assert record["identity_resolved"] is False
+    assert record["unresolved_conclusion_left"] == (0, 1)
+    assert record["unresolved_conclusion_right"] == (0, 1)
+    assert "mode-identity-unresolved" in record["tracking_reason_codes"]
+
+
+def test_build_tracking_never_propagates_failed_bottleneck_identity(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import build_mode_tracks
+
+    left = _tracking_bundle(clustered=2)
+    right = replace(
+        left,
+        level_id="right",
+        manifest_sha256="3" * 64,
+        modes=tuple(
+            replace(mode, n_eff=mode.n_eff - 0.001) if mode.raw_mode_index < 2 else mode
+            for mode in left.modes
+        ),
+    )
+
+    record = build_mode_tracks((left, right), tmp_path)
+    cluster_tracks = [
+        track
+        for track in record["tracks"]
+        if any(endpoint["raw_mode_indices"] == (0, 1) for endpoint in track["endpoints"])
+    ]
+
+    assert len(cluster_tracks) == 2
+    assert sorted(len(track["endpoints"]) for track in cluster_tracks) == [1, 1]
+    assert all(
+        assignment["track_id"] is None
+        for assignment in record["comparisons"][0]["assignments"]
+        if assignment["left_raw_mode_indices"] == (0, 1)
+    )
+
+
+def test_tracking_nonfinite_self_product_persists_invalid_evidence(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import decode_array_ref, track_adjacent_modes
+
+    left = _tracking_bundle()
+    fields = dict(left.fields)
+    huge = np.full(fields[(0, "Ex")].shape, np.finfo(float).max + 0.0j)
+    fields[(0, "Ex")] = huge
+    fields[(0, "Hy")] = huge
+    overflowed = replace(left, fields=MappingProxyType(fields))
+
+    with np.errstate(over="raise", invalid="raise"):
+        record = track_adjacent_modes(overflowed, left, tmp_path)
+
+    grid = record["overlap_grids"]["161"]
+    left_self_valid = decode_array_ref(tmp_path, grid["left_self_valid"])
+    assert record["measurement_status"] == "measurement-invalid"
+    assert left_self_valid[0] == 0.0
+    assert grid["invalid_pairs"]
+
+
+def test_tracking_raw_sigma_overshoot_boundary_is_inclusive() -> None:
+    from scripts.progressive_s1_analysis import _singular_value_gate
+
+    boundary = 1.0 + 1e-6
+    above = np.nextafter(boundary, np.inf)
+
+    allowed = _singular_value_gate(np.array([boundary, 0.99]))
+    rejected = _singular_value_gate(np.array([above, 0.99]))
+
+    assert allowed["passed"] is True
+    assert allowed["raw"][0] == boundary
+    assert allowed["display"][0] == 1.0
+    assert rejected["passed"] is False
+    assert rejected["reason_codes"] == ("subspace-overlap-overshoot",)
+
+
+def test_tracking_subspace_rejects_dimension_mismatch() -> None:
+    from scripts.progressive_s1_analysis import _subspace_from_product_matrices
+
+    record = _subspace_from_product_matrices(
+        np.eye(2, dtype=complex),
+        np.eye(3, dtype=complex),
+        np.zeros((2, 3), dtype=complex),
+    )
+
+    assert record["passed"] is False
+    assert record["reason_codes"] == ("cluster-dimension-mismatch",)
+
+
+def test_tracking_subspace_rejects_ill_conditioned_gram() -> None:
+    from scripts.progressive_s1_analysis import _subspace_from_product_matrices
+
+    gram = np.diag([1.0, np.nextafter(1e-8, 0.0)]).astype(complex)
+    record = _subspace_from_product_matrices(gram, np.eye(2), np.eye(2))
+
+    assert record["passed"] is False
+    assert record["left_condition"] > 1e8
+    assert record["reason_codes"] == ("left-gram-not-spd-or-conditioned",)
+
+
+def test_tracking_subspace_hermitianizes_roundoff_before_whitening() -> None:
+    from scripts.progressive_s1_analysis import _subspace_from_product_matrices
+
+    gram = np.array([[1.0, 0.2 + 1e-13j], [0.2 + 3e-13j, 1.0]], dtype=complex)
+    hermitian = (gram + gram.conj().T) / 2.0
+    record = _subspace_from_product_matrices(gram, gram, hermitian)
+
+    assert record["passed"] is True
+    assert np.asarray(record["left_gram"]) == pytest.approx(hermitian)
+    assert np.asarray(record["right_gram"]) == pytest.approx(hermitian)
+    assert np.asarray(record["sigma_raw"]) == pytest.approx(np.ones(2), abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("d_matrix", "reason"),
+    [
+        (np.diag([1.0, 0.0]), "canonical-D-not-spd-or-conditioned"),
+        (
+            np.diag([1.0, np.nextafter(1e-8, 0.0)]),
+            "canonical-D-not-spd-or-conditioned",
+        ),
+    ],
+)
+def test_tracking_canonical_te_rejects_non_spd_or_condition_overflow(
+    d_matrix: np.ndarray, reason: str
+) -> None:
+    from scripts.progressive_s1_analysis import _canonical_te_basis
+
+    record = _canonical_te_basis(np.diag([0.8, 0.2]), d_matrix, (3, 7))
+
+    assert record["passed"] is False
+    assert reason in record["reason_codes"]
+
+
+def test_tracking_canonical_te_hermitianizes_roundoff_and_checks_tau_range() -> None:
+    from scripts.progressive_s1_analysis import _canonical_te_basis
+
+    t_roundoff = np.array([[0.8, 0.1 + 1e-13j], [0.1 + 3e-13j, 0.2]])
+    d_roundoff = np.array([[1.0, 0.0 + 2e-13j], [0.0 + 4e-13j, 1.0]])
+    accepted = _canonical_te_basis(t_roundoff, d_roundoff, (2, 4))
+    rejected = _canonical_te_basis(np.diag([1.0 + 2e-12, 0.0]), np.eye(2), (2, 4))
+
+    assert accepted["passed"] is True
+    assert np.asarray(accepted["T"]) == pytest.approx((t_roundoff + t_roundoff.conj().T) / 2)
+    assert np.asarray(accepted["D"]) == pytest.approx((d_roundoff + d_roundoff.conj().T) / 2)
+    assert rejected["passed"] is False
+    assert "canonical-tau-out-of-range" in rejected["reason_codes"]
+
+
+def test_tracking_generalized_residual_zero_denominator_branches() -> None:
+    from scripts.progressive_s1_analysis import _normalized_generalized_residual
+
+    zero = _normalized_generalized_residual(0.0, 0.0)
+    impossible = _normalized_generalized_residual(1.0, 0.0)
+
+    assert zero == {"residual": 0.0, "reason": None}
+    assert impossible == {
+        "residual": None,
+        "reason": "canonical-residual-zero-denominator",
+    }
+
+
+def test_tracking_canonical_te_rejects_nonunique_basis_at_strict_gap() -> None:
+    from scripts.progressive_s1_analysis import _canonical_te_basis
+
+    record = _canonical_te_basis(np.diag([0.52, 0.50]), np.eye(2), (0, 1))
+
+    assert record["passed"] is False
+    assert record["gaps"][0] == pytest.approx(0.02)
+    assert "canonical-tau-gap-not-unique" in record["reason_codes"]
+
+
+def test_tracking_canonical_columns_ignore_eigensolver_permutation_and_phase() -> None:
+    from scripts.progressive_s1_analysis import _canonicalize_eigenpairs
+
+    d_matrix = np.array([[2.0, 0.2j], [-0.2j, 1.0]], dtype=complex)
+    raw_coefficients = np.array([[1.0 + 1.0j, 0.2], [0.1j, 1.0 - 0.3j]], dtype=complex)
+    tau = np.array([0.2, 0.8])
+    canonical = _canonicalize_eigenpairs(tau, raw_coefficients, d_matrix, (4, 1))
+    permutation = (1, 0)
+    phases = np.exp(1j * np.array([0.61, -1.17]))
+    permuted = _canonicalize_eigenpairs(
+        tau[list(permutation)],
+        raw_coefficients[:, permutation] * phases,
+        d_matrix,
+        (4, 1),
+    )
+
+    assert canonical["tau_raw"] == pytest.approx(permuted["tau_raw"])
+    assert np.asarray(canonical["coefficients"]) == pytest.approx(
+        np.asarray(permuted["coefficients"]), abs=1e-12
+    )
+    for column in range(2):
+        coefficients = np.asarray(canonical["coefficients"])[:, column]
+        magnitudes = np.abs(coefficients)
+        anchor_candidates = np.flatnonzero(magnitudes >= magnitudes.max() - 1e-12)
+        anchor = min(anchor_candidates, key=lambda index: (4, 1)[index])
+        assert coefficients[anchor].imag == pytest.approx(0.0, abs=1e-12)
+        assert coefficients[anchor].real >= 0.0
+        assert np.vdot(coefficients, d_matrix @ coefficients) == pytest.approx(1.0, abs=1e-12)
+
+
+def test_tracking_endpoint_canonical_pairing_uses_nested_81_fields() -> None:
+    from scripts.progressive_s1_analysis import _canonical_overlap_records
+
+    bundle = _tracking_bundle(clustered=2)
+    coefficients = np.eye(2, dtype=complex)
+
+    records = _canonical_overlap_records(
+        bundle,
+        (0, 1),
+        coefficients,
+        bundle,
+        (0, 1),
+        coefficients * np.exp(0.731j),
+        81,
+    )
+
+    assert [item["canonical_index"] for item in records] == [0, 1]
+    assert all(item["overlap"] == pytest.approx(1.0, abs=1e-12) for item in records)
+    assert all(item["passed"] is True for item in records)
+    assert all(item["grid_points"] == 81 for item in records)
+
+
+def test_tracking_cross_level_canonical_individuals_are_stable() -> None:
+    from scripts.progressive_s1_analysis import _canonical_overlap_records
+
+    left = _tracking_bundle(clustered=2)
+    right = replace(left, level_id="right", manifest_sha256="3" * 64)
+    coefficients = np.eye(2, dtype=complex)
+
+    for grid_points in (161, 81):
+        records = _canonical_overlap_records(
+            left,
+            (0, 1),
+            coefficients,
+            right,
+            (0, 1),
+            coefficients,
+            grid_points,
+        )
+        assert all(item["passed"] is True for item in records)
+
+
+def test_tracking_successful_canonical_basis_persists_sampled_metrics(tmp_path: Path) -> None:
+    from scripts.progressive_s1_analysis import track_adjacent_modes
+
+    left, right = _unitary_rotated_cluster_bundles()
+
+    record = track_adjacent_modes(left, right, tmp_path)
+    canonical = record["canonical_clusters"][0]
+
+    assert canonical["passed"] is True
+    assert set(canonical["canonical_metrics"]) == {"left", "right"}
+    for side in ("left", "right"):
+        assert set(canonical["canonical_metrics"][side]) == {"161", "81"}
+        for grid_records in canonical["canonical_metrics"][side].values():
+            assert [item["canonical_index"] for item in grid_records] == [0, 1]
+            assert all(item["effective_area_um2"] > 0.0 for item in grid_records)
+            assert all(0.0 <= item["confinement"] <= 1.0 for item in grid_records)
+            assert all(0.0 <= item["te_fraction"] <= 1.0 for item in grid_records)
+
+
+def test_tracking_preserves_stable_subspace_when_canonical_individual_fails() -> None:
+    from scripts.progressive_s1_analysis import _canonical_overlap_records
+
+    left = _tracking_bundle(clustered=2)
+    coefficients = np.eye(2, dtype=complex)
+    rotated = np.array([[np.cos(0.25), -np.sin(0.25)], [np.sin(0.25), np.cos(0.25)]])
+
+    records = _canonical_overlap_records(
+        left,
+        (0, 1),
+        coefficients,
+        left,
+        (0, 1),
+        rotated,
+        161,
+    )
+
+    assert any(item["overlap"] < 0.98 for item in records)
+    assert any(item["passed"] is False for item in records)
+    assert all(item["canonical_metrics"] is None for item in records)
+    assert all(item["subspace_status"] == "stable-subspace" for item in records)
+
+
+def test_tracking_complex_and_array_refs_round_trip_exact_bytes_and_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.progressive_s1_analysis import (
+        decode_array_ref,
+        decode_complex,
+        encode_array_ref,
+        encode_complex,
+    )
+
+    scalars = (
+        complex(-0.0, 0.0),
+        complex(np.nextafter(0.0, 1.0), -np.nextafter(0.0, 1.0)),
+        complex(np.finfo(float).max, -np.finfo(float).tiny),
+    )
+    for value in scalars:
+        decoded = decode_complex(encode_complex(value))
+        assert np.float64(decoded.real).tobytes() == np.float64(value.real).tobytes()
+        assert np.float64(decoded.imag).tobytes() == np.float64(value.imag).tobytes()
+
+    arrays = (
+        np.asfortranarray(np.array([[1.0, -0.0], [np.pi, np.nextafter(1.0, 2.0)]])),
+        np.asfortranarray(np.array([[1.0 + 2.0j, -0.0 - 0.0j], [3.0j, -4.0]])),
+    )
+    original_load = np.load
+    observed_allow_pickle: list[bool] = []
+
+    def checked_load(*args: object, **kwargs: object) -> object:
+        observed_allow_pickle.append(kwargs.get("allow_pickle"))
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr(np, "load", checked_load)
+    for value in arrays:
+        reference = encode_array_ref(tmp_path, value)
+        decoded = decode_array_ref(tmp_path, reference)
+        expected_dtype = np.dtype("<c16" if np.iscomplexobj(value) else "<f8")
+        expected = np.ascontiguousarray(value, dtype=expected_dtype)
+        payload = (tmp_path / reference["file"]["relative_path"]).read_bytes()
+        assert decoded.dtype == expected_dtype
+        assert decoded.flags.c_contiguous
+        assert decoded.tobytes(order="C") == expected.tobytes(order="C")
+        assert reference["file"]["bytes"] == len(payload)
+        assert reference["file"]["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert observed_allow_pickle == [False, False]

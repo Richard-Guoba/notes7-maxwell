@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 import hashlib
+from itertools import permutations
 import json
 import math
 import os
@@ -19,8 +20,14 @@ from typing import Mapping, Sequence
 import zipfile
 
 import numpy as np
+from scipy import linalg as scipy_linalg
+from scipy.interpolate import RegularGridInterpolator
+from scipy.optimize import linear_sum_assignment
+from shapely import intersects_xy
+from shapely.ops import unary_union
 
 from experiments.maxwell_modes.artifacts import case_fingerprint
+from experiments.maxwell_modes.geometry import build_regions
 from experiments.maxwell_modes.schema import validate_case
 from scripts.progressive_s1_contract import InvocationSpec, planned_input_contract
 
@@ -482,6 +489,14 @@ def _deep_freeze(value: object) -> object:
     return value
 
 
+def _deep_thaw(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _deep_thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_deep_thaw(item) for item in value]
+    return value
+
+
 def _immutable_array(value: np.ndarray) -> np.ndarray:
     contiguous = np.ascontiguousarray(value)
     immutable_bytes = contiguous.tobytes(order="C")
@@ -854,3 +869,1441 @@ def sampled_poynting_evidence(bundle: BundleEvidence) -> Mapping[int, object]:
             "reason_codes": tuple(reasons),
         }
     return result
+
+
+_COMMON_WINDOW_UM = (-1.9, 1.9)
+_COMMON_GRID_POINTS = (161, 81)
+_MODE_COUNT = 8
+_OVERLAP_OVERSHOOT_TOLERANCE = 1e-6
+_OVERLAP_STABILITY_THRESHOLD = 0.98
+_REAL_EDGE_THRESHOLD = 0.5
+_ASSIGNMENT_TIE_TOLERANCE = 1e-12
+_IDENTITY_MARGIN = 1e-3
+_CLUSTER_WIDTH = 1e-4
+_GRAM_CONDITION_LIMIT = 1e8
+_CANONICAL_GAP = 0.02
+_CANONICAL_RESIDUAL_LIMIT = 1e-8
+
+
+def _require_bundle(bundle: BundleEvidence, label: str) -> None:
+    if not isinstance(bundle, BundleEvidence):
+        raise TypeError(f"{label} must be validated BundleEvidence")
+    if bundle.bundle_status != "accepted":
+        raise ValueError(f"{label} is not accepted immutable bundle evidence")
+    if len(bundle.modes) != _MODE_COUNT:
+        raise ValueError(f"{label} must contain all {_MODE_COUNT} returned modes")
+
+
+def _common_axes(grid_points: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if grid_points not in _COMMON_GRID_POINTS:
+        raise ValueError("common grid must contain exactly 161 or 81 points per axis")
+    axis = np.linspace(_COMMON_WINDOW_UM[0], _COMMON_WINDOW_UM[1], grid_points)
+    x_grid, y_grid = np.meshgrid(axis, axis, indexing="xy")
+    points_yx = np.column_stack((y_grid.ravel(order="C"), x_grid.ravel(order="C")))
+    return axis, axis.copy(), points_yx
+
+
+def _sample_fields(
+    bundle: BundleEvidence,
+    mode_indices: Sequence[int],
+    grid_points: int,
+) -> tuple[np.ndarray, np.ndarray, dict[tuple[int, str], np.ndarray]]:
+    _require_bundle(bundle, "bundle")
+    x_common, y_common, points_yx = _common_axes(grid_points)
+    available = {mode.raw_mode_index for mode in bundle.modes}
+    sampled: dict[tuple[int, str], np.ndarray] = {}
+    for mode_index in mode_indices:
+        if mode_index not in available:
+            raise ValueError(f"raw mode index {mode_index} is absent from bundle")
+        for component, _ in _FIELD_COMPONENTS:
+            source = np.asarray(bundle.fields[(mode_index, component)])
+            real_interpolator = RegularGridInterpolator(
+                (bundle.y_um, bundle.x_um),
+                source.real,
+                method="linear",
+                bounds_error=True,
+            )
+            imaginary_interpolator = RegularGridInterpolator(
+                (bundle.y_um, bundle.x_um),
+                source.imag,
+                method="linear",
+                bounds_error=True,
+            )
+            with np.errstate(over="ignore", invalid="ignore"):
+                values = real_interpolator(points_yx) + 1j * imaginary_interpolator(points_yx)
+            sampled[(mode_index, component)] = np.ascontiguousarray(
+                values.reshape((grid_points, grid_points), order="C"),
+                dtype=np.dtype("<c16"),
+            )
+    return x_common, y_common, sampled
+
+
+def _integrate_2d(value: np.ndarray, x_um: np.ndarray, y_um: np.ndarray) -> complex:
+    with np.errstate(over="ignore", invalid="ignore"):
+        return complex(
+            np.trapezoid(
+                np.trapezoid(value, x=x_um, axis=1),
+                x=y_um,
+                axis=0,
+            )
+        )
+
+
+def _power_product(
+    left_fields: Mapping[str, np.ndarray],
+    right_fields: Mapping[str, np.ndarray],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> complex:
+    with np.errstate(over="ignore", invalid="ignore"):
+        integrand = 0.5 * (
+            np.conj(left_fields["Ex"]) * right_fields["Hy"]
+            - np.conj(left_fields["Ey"]) * right_fields["Hx"]
+            + right_fields["Ex"] * np.conj(left_fields["Hy"])
+            - right_fields["Ey"] * np.conj(left_fields["Hx"])
+        )
+    return _integrate_2d(integrand, x_um, y_um)
+
+
+def _mode_field_view(
+    sampled: Mapping[tuple[int, str], np.ndarray], mode_index: int
+) -> dict[str, np.ndarray]:
+    return {component: sampled[(mode_index, component)] for component, _ in _FIELD_COMPONENTS}
+
+
+def _overlap_from_products(cross: complex, left_self: complex, right_self: complex) -> dict[str, object]:
+    reasons: list[str] = []
+    self_values = (left_self, right_self)
+    if any(not (math.isfinite(value.real) and math.isfinite(value.imag)) for value in self_values):
+        reasons.append("power-overlap-self-nonfinite")
+    if any(value.real <= 0.0 for value in self_values if math.isfinite(value.real)):
+        reasons.append("power-overlap-self-nonpositive")
+    if not (math.isfinite(cross.real) and math.isfinite(cross.imag)):
+        reasons.append("power-overlap-cross-nonfinite")
+    raw_overlap: float | None = None
+    overlap: float | None = None
+    phase_rotation: dict[str, float] | None = None
+    if not reasons:
+        denominator = math.sqrt(abs(left_self * right_self))
+        if not math.isfinite(denominator) or denominator <= 0.0:
+            reasons.append("power-overlap-self-nonpositive")
+        else:
+            raw_overlap = float(abs(cross) / denominator)
+            if not math.isfinite(raw_overlap):
+                reasons.append("power-overlap-nonfinite")
+                raw_overlap = None
+            elif raw_overlap > 1.0 + _OVERLAP_OVERSHOOT_TOLERANCE:
+                reasons.append("power-overlap-overshoot")
+                overlap = None
+            else:
+                overlap = min(raw_overlap, 1.0)
+            phase_rotation = encode_complex(np.exp(-1j * np.angle(cross)))
+    stable = not reasons and overlap is not None and overlap >= _OVERLAP_STABILITY_THRESHOLD
+    return {
+        "cross_product": encode_complex(cross) if math.isfinite(cross.real) and math.isfinite(cross.imag) else None,
+        "left_self_product": (
+            encode_complex(left_self)
+            if math.isfinite(left_self.real) and math.isfinite(left_self.imag)
+            else None
+        ),
+        "right_self_product": (
+            encode_complex(right_self)
+            if math.isfinite(right_self.real) and math.isfinite(right_self.imag)
+            else None
+        ),
+        "raw_overlap": raw_overlap,
+        "overlap": overlap,
+        "phase_rotation": phase_rotation,
+        "stable": stable,
+        "reason_codes": tuple(reasons),
+    }
+
+
+def _power_overlap_from_sampled(
+    left_fields: Mapping[str, np.ndarray],
+    right_fields: Mapping[str, np.ndarray],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> dict[str, object]:
+    left_self = _power_product(left_fields, left_fields, x_um, y_um)
+    right_self = _power_product(right_fields, right_fields, x_um, y_um)
+    cross = _power_product(left_fields, right_fields, x_um, y_um)
+    return _overlap_from_products(cross, left_self, right_self)
+
+
+def power_overlap(
+    left: BundleEvidence,
+    left_mode_index: int,
+    right: BundleEvidence,
+    right_mode_index: int,
+    grid_points: int = 161,
+) -> dict[str, object]:
+    """Compute the frozen phase-fixed transverse power overlap on one common grid."""
+    _require_bundle(left, "left")
+    _require_bundle(right, "right")
+    x_um, y_um, left_sampled = _sample_fields(left, (left_mode_index,), grid_points)
+    _, _, right_sampled = _sample_fields(right, (right_mode_index,), grid_points)
+    record = _power_overlap_from_sampled(
+        _mode_field_view(left_sampled, left_mode_index),
+        _mode_field_view(right_sampled, right_mode_index),
+        x_um,
+        y_um,
+    )
+    return {
+        "left_raw_mode_index": left_mode_index,
+        "right_raw_mode_index": right_mode_index,
+        "grid_points": grid_points,
+        "window_um": [-1.9, 1.9, -1.9, 1.9],
+        **record,
+    }
+
+
+def _mode_clusters(modes: Sequence[ModeEvidence]) -> tuple[tuple[int, ...], ...]:
+    """Apply the frozen descending-neff, left-to-right longest-prefix partition."""
+    ordered = sorted(modes, key=lambda mode: (-mode.n_eff.real, mode.raw_mode_index))
+    clusters: list[tuple[int, ...]] = []
+    offset = 0
+    while offset < len(ordered):
+        first = ordered[offset]
+        end = offset + 1
+        while end < len(ordered):
+            prefix = ordered[offset : end + 1]
+            values = [mode.n_eff.real for mode in prefix]
+            if max(values) - min(values) > _CLUSTER_WIDTH:
+                break
+            end += 1
+        clusters.append(tuple(mode.raw_mode_index for mode in ordered[offset:end]))
+        offset = end
+    return tuple(clusters)
+
+
+def _singular_value_gate(singular_values: object) -> dict[str, object]:
+    raw = np.ascontiguousarray(singular_values, dtype=np.dtype("<f8"))
+    reasons: list[str] = []
+    if raw.ndim != 1 or raw.size == 0 or not np.all(np.isfinite(raw)):
+        reasons.append("subspace-singular-values-invalid")
+    elif np.max(raw) > 1.0 + _OVERLAP_OVERSHOOT_TOLERANCE:
+        reasons.append("subspace-overlap-overshoot")
+    display = np.minimum(raw, 1.0)
+    return {
+        "raw": raw,
+        "display": display,
+        "passed": not reasons,
+        "stable": not reasons and bool(np.min(raw) >= _OVERLAP_STABILITY_THRESHOLD),
+        "reason_codes": tuple(reasons),
+    }
+
+
+def _subspace_from_product_matrices(
+    left_gram: object,
+    right_gram: object,
+    cross: object,
+) -> dict[str, object]:
+    left_raw = np.asarray(left_gram, dtype=complex)
+    right_raw = np.asarray(right_gram, dtype=complex)
+    cross_matrix = np.asarray(cross, dtype=complex)
+    left = (left_raw + left_raw.conj().T) / 2.0 if left_raw.ndim == 2 else left_raw
+    right = (right_raw + right_raw.conj().T) / 2.0 if right_raw.ndim == 2 else right_raw
+    record: dict[str, object] = {
+        "left_gram": left,
+        "right_gram": right,
+        "cross": cross_matrix,
+        "left_condition": None,
+        "right_condition": None,
+        "whitened_cross": np.empty((0, 0), dtype=complex),
+        "U": np.empty((0, 0), dtype=complex),
+        "sigma_raw": np.empty((0,), dtype=float),
+        "sigma_display": np.empty((0,), dtype=float),
+        "Vh": np.empty((0, 0), dtype=complex),
+        "passed": False,
+        "stable": False,
+        "reason_codes": (),
+    }
+    if (
+        left.ndim != 2
+        or right.ndim != 2
+        or left.shape[0] != left.shape[1]
+        or right.shape[0] != right.shape[1]
+        or cross_matrix.shape != (left.shape[0], right.shape[0])
+        or left.shape[0] != right.shape[0]
+    ):
+        record["reason_codes"] = ("cluster-dimension-mismatch",)
+        return record
+    if not (
+        np.all(np.isfinite(left))
+        and np.all(np.isfinite(right))
+        and np.all(np.isfinite(cross_matrix))
+    ):
+        record["reason_codes"] = ("subspace-product-nonfinite",)
+        return record
+    inverse_roots: list[np.ndarray] = []
+    reasons: list[str] = []
+    for label, gram in (("left", left), ("right", right)):
+        eigenvalues, eigenvectors = np.linalg.eigh(gram)
+        if np.any(eigenvalues <= 0.0):
+            condition = math.inf
+        else:
+            condition = float(eigenvalues[-1] / eigenvalues[0])
+        record[f"{label}_condition"] = condition
+        if not math.isfinite(condition) or condition > _GRAM_CONDITION_LIMIT:
+            reasons.append(f"{label}-gram-not-spd-or-conditioned")
+            inverse_roots.append(np.empty_like(gram))
+        else:
+            inverse_roots.append(
+                (eigenvectors * (1.0 / np.sqrt(eigenvalues))[None, :]) @ eigenvectors.conj().T
+            )
+    if reasons:
+        record["reason_codes"] = tuple(reasons)
+        return record
+    whitened = inverse_roots[0] @ cross_matrix @ inverse_roots[1]
+    u_matrix, sigma, vh_matrix = np.linalg.svd(whitened, full_matrices=False)
+    gate = _singular_value_gate(sigma)
+    record.update(
+        {
+            "whitened_cross": whitened,
+            "U": u_matrix,
+            "sigma_raw": gate["raw"],
+            "sigma_display": gate["display"],
+            "Vh": vh_matrix,
+            "passed": gate["passed"],
+            "stable": gate["stable"],
+            "reason_codes": gate["reason_codes"],
+        }
+    )
+    return record
+
+
+def _cluster_product_matrices(
+    left_indices: Sequence[int],
+    right_indices: Sequence[int],
+    left_sampled: Mapping[tuple[int, str], np.ndarray],
+    right_sampled: Mapping[tuple[int, str], np.ndarray],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    left_gram = np.empty((len(left_indices), len(left_indices)), dtype=complex)
+    right_gram = np.empty((len(right_indices), len(right_indices)), dtype=complex)
+    cross = np.empty((len(left_indices), len(right_indices)), dtype=complex)
+    for row, first in enumerate(left_indices):
+        for column, second in enumerate(left_indices):
+            left_gram[row, column] = _power_product(
+                _mode_field_view(left_sampled, first),
+                _mode_field_view(left_sampled, second),
+                x_um,
+                y_um,
+            )
+    for row, first in enumerate(right_indices):
+        for column, second in enumerate(right_indices):
+            right_gram[row, column] = _power_product(
+                _mode_field_view(right_sampled, first),
+                _mode_field_view(right_sampled, second),
+                x_um,
+                y_um,
+            )
+    for row, first in enumerate(left_indices):
+        for column, second in enumerate(right_indices):
+            cross[row, column] = _power_product(
+                _mode_field_view(left_sampled, first),
+                _mode_field_view(right_sampled, second),
+                x_um,
+                y_um,
+            )
+    return left_gram, right_gram, cross
+
+
+def _maximum_weight_cluster_assignment(
+    left_clusters: Sequence[Sequence[int]],
+    right_clusters: Sequence[Sequence[int]],
+    scores: object,
+) -> tuple[dict[str, object], ...]:
+    """Assign eligible real edges plus one private 0.5 dummy per left cluster."""
+    left = tuple(tuple(cluster) for cluster in left_clusters)
+    right = tuple(tuple(cluster) for cluster in right_clusters)
+    score_matrix = np.asarray(scores, dtype=float)
+    if score_matrix.shape != (len(left), len(right)):
+        raise ValueError("cluster score matrix shape does not match the cluster sets")
+    row_count = len(left)
+    column_count = len(right) + row_count
+    unavailable = -1e100
+    weights = np.full((row_count, column_count), unavailable, dtype=float)
+    for row in range(row_count):
+        for column in range(len(right)):
+            score = score_matrix[row, column]
+            if math.isfinite(score) and score > _REAL_EDGE_THRESHOLD:
+                weights[row, column] = score
+        weights[row, len(right) + row] = _REAL_EDGE_THRESHOLD
+
+    def optimum(rows: Sequence[int], columns: Sequence[int]) -> float:
+        if not rows:
+            return 0.0
+        matrix = weights[np.ix_(rows, columns)]
+        chosen_rows, chosen_columns = linear_sum_assignment(matrix, maximize=True)
+        selected = matrix[chosen_rows, chosen_columns]
+        if np.any(selected <= unavailable / 2):
+            return unavailable
+        return float(np.sum(selected))
+
+    available_columns = list(range(column_count))
+    target = optimum(tuple(range(row_count)), available_columns)
+    fixed_score = 0.0
+    selected_columns: list[int] = []
+    for row in range(row_count):
+        candidates = [
+            column
+            for column in available_columns
+            if weights[row, column] > unavailable / 2
+        ]
+
+        def assignment_key(column: int) -> tuple[int, ...]:
+            return right[column] if column < len(right) else (_MODE_COUNT,)
+
+        for column in sorted(candidates, key=assignment_key):
+            remaining_rows = tuple(range(row + 1, row_count))
+            remaining_columns = tuple(item for item in available_columns if item != column)
+            suffix = optimum(remaining_rows, remaining_columns)
+            total = fixed_score + weights[row, column] + suffix
+            if abs(total - target) <= _ASSIGNMENT_TIE_TOLERANCE:
+                selected_columns.append(column)
+                fixed_score += weights[row, column]
+                available_columns.remove(column)
+                break
+        else:  # pragma: no cover - every row always has its private dummy
+            raise RuntimeError("no feasible deterministic cluster assignment")
+    records: list[dict[str, object]] = []
+    for row, column in enumerate(selected_columns):
+        dummy = column >= len(right)
+        records.append(
+            {
+                "left_cluster_index": row,
+                "left_raw_mode_indices": left[row],
+                "right_cluster_index": None if dummy else column,
+                "right_raw_mode_indices": None if dummy else right[column],
+                "dummy": dummy,
+                "dummy_sentinel": _MODE_COUNT if dummy else None,
+                "weight": float(weights[row, column]),
+            }
+        )
+    return tuple(records)
+
+
+def _identity_ambiguities(
+    left_clusters: Sequence[Sequence[int]],
+    right_clusters: Sequence[Sequence[int]],
+    individual_scores: object,
+    *,
+    side: str = "left",
+) -> tuple[dict[str, object], ...]:
+    """Return unresolved best/second individual edges not covered by equal clusters."""
+    left = tuple(tuple(cluster) for cluster in left_clusters)
+    right = tuple(tuple(cluster) for cluster in right_clusters)
+    left_order = tuple(index for cluster in left for index in cluster)
+    right_order = tuple(index for cluster in right for index in cluster)
+    scores = np.asarray(individual_scores, dtype=float)
+    if scores.shape != (len(left_order), len(right_order)):
+        raise ValueError("individual overlap score shape does not match flattened clusters")
+    records: list[dict[str, object]] = []
+    row_by_raw = {raw: position for position, raw in enumerate(left_order)}
+    for cluster in left:
+        if len(cluster) != 1:
+            continue
+        raw_index = cluster[0]
+        candidates = [
+            (float(scores[row_by_raw[raw_index], column]), right_raw)
+            for column, right_raw in enumerate(right_order)
+            if math.isfinite(float(scores[row_by_raw[raw_index], column]))
+            and float(scores[row_by_raw[raw_index], column]) > _REAL_EDGE_THRESHOLD
+        ]
+        candidates.sort(key=lambda item: (-item[0], item[1]))
+        if len(candidates) < 2:
+            continue
+        best, second = candidates[:2]
+        if second[0] >= best[0] - _IDENTITY_MARGIN:
+            records.append(
+                {
+                    "side": side,
+                    "raw_mode_index": raw_index,
+                    "best_raw_mode_index": best[1],
+                    "second_raw_mode_index": second[1],
+                    "best_score": best[0],
+                    "second_score": second[0],
+                    "margin": best[0] - second[0],
+                    "reason": "mode-identity-ambiguous",
+                }
+            )
+    return tuple(records)
+
+
+def _bottleneck_assignment(
+    left_indices: Sequence[int],
+    right_indices: Sequence[int],
+    left_modes: Mapping[int, ModeEvidence],
+    right_modes: Mapping[int, ModeEvidence],
+) -> dict[str, object]:
+    if len(left_indices) != len(right_indices):
+        return {
+            "pairs": (),
+            "pair_records": (),
+            "maximum_n_eff_difference": None,
+            "passed": False,
+            "reason_codes": ("cluster-dimension-mismatch",),
+        }
+    best_maximum = math.inf
+    best_pairs: tuple[tuple[int, int], ...] | None = None
+    for candidate in permutations(tuple(right_indices)):
+        pairs = tuple(zip(tuple(left_indices), candidate, strict=True))
+        maximum = max(
+            (abs(left_modes[left].n_eff - right_modes[right].n_eff) for left, right in pairs),
+            default=0.0,
+        )
+        if maximum < best_maximum - _ASSIGNMENT_TIE_TOLERANCE or (
+            abs(maximum - best_maximum) <= _ASSIGNMENT_TIE_TOLERANCE
+            and (best_pairs is None or pairs < best_pairs)
+        ):
+            best_maximum = float(maximum)
+            best_pairs = pairs
+    passed = best_maximum <= _CLUSTER_WIDTH
+    pair_records = tuple(
+        {
+            "left_raw_mode_index": left_index,
+            "right_raw_mode_index": right_index,
+            "left_n_eff": encode_complex(left_modes[left_index].n_eff),
+            "right_n_eff": encode_complex(right_modes[right_index].n_eff),
+            "delta_n_eff": encode_complex(
+                right_modes[right_index].n_eff - left_modes[left_index].n_eff
+            ),
+            "absolute_n_eff_difference": float(
+                abs(right_modes[right_index].n_eff - left_modes[left_index].n_eff)
+            ),
+        }
+        for left_index, right_index in (best_pairs or ())
+    )
+    return {
+        "pairs": best_pairs or (),
+        "pair_records": pair_records,
+        "maximum_n_eff_difference": best_maximum,
+        "passed": passed,
+        "reason_codes": () if passed else ("cluster-bottleneck-n-eff-drift",),
+    }
+
+
+def _normalized_generalized_residual(numerator: float, denominator: float) -> dict[str, object]:
+    if not (math.isfinite(numerator) and math.isfinite(denominator)) or numerator < 0 or denominator < 0:
+        return {"residual": None, "reason": "canonical-residual-nonfinite"}
+    if denominator > 0.0:
+        return {"residual": float(numerator / denominator), "reason": None}
+    if numerator == 0.0:
+        return {"residual": 0.0, "reason": None}
+    return {"residual": None, "reason": "canonical-residual-zero-denominator"}
+
+
+def _finite_or_none(value: object) -> float | None:
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        result = float(value)
+        return result if math.isfinite(result) else None
+    return None
+
+
+def _finite_array_payload(value: object) -> tuple[np.ndarray, bool]:
+    array = np.asarray(value)
+    valid = bool(np.all(np.isfinite(array)))
+    if valid:
+        return array, True
+    return np.where(np.isfinite(array), array, 0), False
+
+
+def _canonicalize_eigenpairs(
+    tau_raw: object,
+    coefficients: object,
+    d_matrix: object,
+    raw_mode_indices: Sequence[int],
+) -> dict[str, object]:
+    tau = np.asarray(tau_raw, dtype=float)
+    vectors = np.asarray(coefficients, dtype=complex)
+    d_value = np.asarray(d_matrix, dtype=complex)
+    raw_indices = tuple(raw_mode_indices)
+    dimension = len(raw_indices)
+    if tau.shape != (dimension,) or vectors.shape != (dimension, dimension) or d_value.shape != (
+        dimension,
+        dimension,
+    ):
+        raise ValueError("canonical eigenpair dimensions do not match the raw cluster")
+    columns: list[tuple[float, int, np.ndarray, int]] = []
+    for original_column in range(dimension):
+        vector = np.array(vectors[:, original_column], copy=True)
+        norm_squared = complex(np.vdot(vector, d_value @ vector))
+        if not (math.isfinite(norm_squared.real) and math.isfinite(norm_squared.imag)) or norm_squared.real <= 0:
+            raise ValueError("canonical eigenvector has non-positive D norm")
+        vector /= math.sqrt(norm_squared.real)
+        magnitudes = np.abs(vector)
+        maximum = float(np.max(magnitudes))
+        candidates = np.flatnonzero(magnitudes >= maximum - _ASSIGNMENT_TIE_TOLERANCE)
+        anchor_local = min((int(index) for index in candidates), key=lambda index: raw_indices[index])
+        vector *= np.exp(-1j * np.angle(vector[anchor_local]))
+        if vector[anchor_local].real < 0.0:
+            vector *= -1.0
+        columns.append((float(tau[original_column]), original_column, vector, raw_indices[anchor_local]))
+    columns.sort(key=lambda item: (-item[0], item[1]))
+    return {
+        "tau_raw": np.ascontiguousarray([item[0] for item in columns], dtype=np.dtype("<f8")),
+        "coefficients": np.ascontiguousarray(
+            np.column_stack([item[2] for item in columns]), dtype=np.dtype("<c16")
+        ),
+        "original_eigensolver_columns": tuple(item[1] for item in columns),
+        "phase_anchor_raw_mode_indices": tuple(item[3] for item in columns),
+        "canonical_indices": tuple(range(dimension)),
+    }
+
+
+def _canonical_te_basis(
+    t_matrix: object,
+    d_matrix: object,
+    raw_mode_indices: Sequence[int],
+) -> dict[str, object]:
+    t_raw = np.asarray(t_matrix, dtype=complex)
+    d_raw = np.asarray(d_matrix, dtype=complex)
+    t_value = (t_raw + t_raw.conj().T) / 2.0 if t_raw.ndim == 2 else t_raw
+    d_value = (d_raw + d_raw.conj().T) / 2.0 if d_raw.ndim == 2 else d_raw
+    raw_indices = tuple(raw_mode_indices)
+    dimension = len(raw_indices)
+    base: dict[str, object] = {
+        "T": t_value,
+        "D": d_value,
+        "D_condition": None,
+        "tau_raw": np.empty((0,), dtype=float),
+        "tau_display": np.empty((0,), dtype=float),
+        "coefficients": np.empty((dimension, 0), dtype=complex),
+        "residuals": np.empty((0,), dtype=float),
+        "residual_records": (),
+        "gaps": np.empty((0,), dtype=float),
+        "original_eigensolver_columns": (),
+        "phase_anchor_raw_mode_indices": (),
+        "canonical_indices": (),
+        "passed": False,
+        "reason_codes": (),
+    }
+    if (
+        t_value.shape != (dimension, dimension)
+        or d_value.shape != (dimension, dimension)
+        or not np.all(np.isfinite(t_value))
+        or not np.all(np.isfinite(d_value))
+    ):
+        base["reason_codes"] = ("canonical-matrix-invalid",)
+        return base
+    d_eigenvalues = np.linalg.eigvalsh(d_value)
+    if np.any(d_eigenvalues <= 0.0):
+        condition = math.inf
+    else:
+        condition = float(d_eigenvalues[-1] / d_eigenvalues[0])
+    base["D_condition"] = condition
+    if not math.isfinite(condition) or condition > _GRAM_CONDITION_LIMIT:
+        base["reason_codes"] = ("canonical-D-not-spd-or-conditioned",)
+        return base
+    try:
+        tau, coefficients = scipy_linalg.eigh(t_value, d_value, check_finite=True)
+        canonical = _canonicalize_eigenpairs(tau, coefficients, d_value, raw_indices)
+    except (ValueError, scipy_linalg.LinAlgError) as error:
+        base["reason_codes"] = (f"canonical-eigensolve-failed:{type(error).__name__}",)
+        return base
+    tau_sorted = np.asarray(canonical["tau_raw"])
+    vectors = np.asarray(canonical["coefficients"])
+    residual_values: list[float] = []
+    residual_records: list[dict[str, object]] = []
+    reasons: list[str] = []
+    for column, tau_value in enumerate(tau_sorted):
+        vector = vectors[:, column]
+        numerator = float(np.linalg.norm(t_value @ vector - tau_value * (d_value @ vector), 2))
+        denominator = float(
+            (np.linalg.norm(t_value, 2) + abs(tau_value) * np.linalg.norm(d_value, 2))
+            * np.linalg.norm(vector, 2)
+        )
+        residual = _normalized_generalized_residual(numerator, denominator)
+        residual_records.append(
+            {
+                "canonical_index": column,
+                "numerator": _finite_or_none(numerator),
+                "denominator": _finite_or_none(denominator),
+                "residual": residual["residual"],
+                "reason": residual["reason"],
+            }
+        )
+        if residual["reason"] is not None:
+            reasons.append(str(residual["reason"]))
+            residual_values.append(0.0)
+        else:
+            residual_value = float(residual["residual"])
+            residual_values.append(residual_value)
+            if residual_value > _CANONICAL_RESIDUAL_LIMIT:
+                reasons.append("canonical-residual-too-large")
+        if not math.isfinite(float(tau_value)) or not (-1e-12 <= tau_value <= 1.0 + 1e-12):
+            reasons.append("canonical-tau-out-of-range")
+    gaps = np.diff(tau_sorted) * -1.0
+    for upper, lower in zip(tau_sorted[:-1], tau_sorted[1:], strict=True):
+        if lower >= upper - _CANONICAL_GAP:
+            reasons.append("canonical-tau-gap-not-unique")
+            break
+    base.update(
+        {
+            "tau_raw": tau_sorted,
+            "tau_display": np.clip(tau_sorted, 0.0, 1.0),
+            "coefficients": vectors,
+            "residuals": np.ascontiguousarray(residual_values, dtype=np.dtype("<f8")),
+            "residual_records": tuple(residual_records),
+            "gaps": np.ascontiguousarray(gaps, dtype=np.dtype("<f8")),
+            "original_eigensolver_columns": canonical["original_eigensolver_columns"],
+            "phase_anchor_raw_mode_indices": canonical["phase_anchor_raw_mode_indices"],
+            "canonical_indices": canonical["canonical_indices"],
+            "passed": not reasons,
+            "reason_codes": tuple(dict.fromkeys(reasons)),
+        }
+    )
+    return base
+
+
+def _te_product_matrices(
+    sampled: Mapping[tuple[int, str], np.ndarray],
+    mode_indices: Sequence[int],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    dimension = len(mode_indices)
+    t_matrix = np.empty((dimension, dimension), dtype=complex)
+    d_matrix = np.empty((dimension, dimension), dtype=complex)
+    for row, first in enumerate(mode_indices):
+        for column, second in enumerate(mode_indices):
+            ex_product = np.conj(sampled[(first, "Ex")]) * sampled[(second, "Ex")]
+            ey_product = np.conj(sampled[(first, "Ey")]) * sampled[(second, "Ey")]
+            t_matrix[row, column] = _integrate_2d(ex_product, x_um, y_um)
+            d_matrix[row, column] = _integrate_2d(ex_product + ey_product, x_um, y_um)
+    return t_matrix, d_matrix
+
+
+def _combined_fields(
+    sampled: Mapping[tuple[int, str], np.ndarray],
+    mode_indices: Sequence[int],
+    coefficients: np.ndarray,
+    canonical_index: int,
+) -> dict[str, np.ndarray]:
+    return {
+        component: np.einsum(
+            "i,iyx->yx",
+            coefficients[:, canonical_index],
+            np.stack([sampled[(index, component)] for index in mode_indices]),
+        )
+        for component, _ in _FIELD_COMPONENTS
+    }
+
+
+def _sampled_canonical_metrics(
+    bundle: BundleEvidence,
+    fields: Mapping[str, np.ndarray],
+    x_um: np.ndarray,
+    y_um: np.ndarray,
+) -> dict[str, float]:
+    """Recompute the frozen sampled scalar formulas for one canonical field."""
+    input_record = _deep_thaw(bundle.input_record)
+    if not isinstance(input_record, dict):
+        raise ValueError("bundle input record cannot be reconstructed for canonical metrics")
+    case = validate_case(input_record)
+    regions = build_regions(case)
+    x_grid, y_grid = np.meshgrid(x_um, y_um, indexing="xy")
+    cladding_index = float(case.materials["cladding_refractive_index"])
+    epsilon = np.full(x_grid.shape, cladding_index**2, dtype=float)
+    core_mask = np.zeros(x_grid.shape, dtype=bool)
+    for name, polygon in regions.polygons.items():
+        mask = np.asarray(intersects_xy(polygon, x_grid, y_grid), dtype=bool)
+        core_mask |= mask
+        epsilon[mask] = float(regions.indices[name]) ** 2
+    realized = unary_union(tuple(regions.polygons.values()))
+    if realized.is_empty or not realized.is_valid:
+        raise ValueError("realized canonical core polygon is invalid")
+    transverse_intensity = np.abs(fields["Ex"]) ** 2 + np.abs(fields["Ey"]) ** 2
+    total_electric_intensity = transverse_intensity + np.abs(fields["Ez"]) ** 2
+    transverse_integral = _integrate_2d(transverse_intensity, x_um, y_um).real
+    fourth_integral = _integrate_2d(transverse_intensity**2, x_um, y_um).real
+    ex_integral = _integrate_2d(np.abs(fields["Ex"]) ** 2, x_um, y_um).real
+    weighted_total = _integrate_2d(epsilon * total_electric_intensity, x_um, y_um).real
+    weighted_core = _integrate_2d(
+        np.where(core_mask, epsilon * total_electric_intensity, 0.0),
+        x_um,
+        y_um,
+    ).real
+    if min(transverse_integral, fourth_integral, weighted_total) <= 0.0:
+        raise ValueError("canonical sampled metric denominator is non-positive")
+    effective_area = transverse_integral**2 / fourth_integral
+    confinement = weighted_core / weighted_total
+    te_fraction = ex_integral / transverse_integral
+    values = (effective_area, confinement, te_fraction)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("canonical sampled metric is non-finite")
+    if effective_area <= 0.0 or not (-1e-12 <= confinement <= 1.0 + 1e-12) or not (
+        -1e-12 <= te_fraction <= 1.0 + 1e-12
+    ):
+        raise ValueError("canonical sampled metric is outside its physical range")
+    return {
+        "effective_area_um2": float(effective_area),
+        "confinement": float(np.clip(confinement, 0.0, 1.0)),
+        "te_fraction": float(np.clip(te_fraction, 0.0, 1.0)),
+    }
+
+
+def _canonical_overlap_records(
+    left: BundleEvidence,
+    left_indices: Sequence[int],
+    left_coefficients: object,
+    right: BundleEvidence,
+    right_indices: Sequence[int],
+    right_coefficients: object,
+    grid_points: int,
+) -> tuple[dict[str, object], ...]:
+    left_indices = tuple(left_indices)
+    right_indices = tuple(right_indices)
+    left_coefficients = np.asarray(left_coefficients, dtype=complex)
+    right_coefficients = np.asarray(right_coefficients, dtype=complex)
+    if len(left_indices) != len(right_indices) or left_coefficients.shape != right_coefficients.shape:
+        raise ValueError("canonical coefficient dimensions must match")
+    dimension = len(left_indices)
+    if left_coefficients.shape != (dimension, dimension):
+        raise ValueError("canonical coefficient matrix must be square")
+    x_um, y_um, left_sampled = _sample_fields(left, left_indices, grid_points)
+    _, _, right_sampled = _sample_fields(right, right_indices, grid_points)
+    records: list[dict[str, object]] = []
+    for canonical_index in range(dimension):
+        overlap = _power_overlap_from_sampled(
+            _combined_fields(left_sampled, left_indices, left_coefficients, canonical_index),
+            _combined_fields(right_sampled, right_indices, right_coefficients, canonical_index),
+            x_um,
+            y_um,
+        )
+        records.append(
+            {
+                "canonical_index": canonical_index,
+                "grid_points": grid_points,
+                "raw_overlap": overlap["raw_overlap"],
+                "overlap": overlap["overlap"],
+                "phase_rotation": overlap["phase_rotation"],
+                "passed": overlap["stable"],
+                "reason_codes": overlap["reason_codes"],
+                "canonical_metrics": {},
+                "subspace_status": "stable-subspace",
+            }
+        )
+    if not all(record["passed"] for record in records):
+        for record in records:
+            record["canonical_metrics"] = None
+    return tuple(records)
+
+
+def _persist_subspace(root: Path, record: Mapping[str, object]) -> dict[str, object]:
+    array_names = (
+        "left_gram",
+        "right_gram",
+        "cross",
+        "whitened_cross",
+        "U",
+        "sigma_raw",
+        "sigma_display",
+        "Vh",
+    )
+    arrays = {name: _finite_array_payload(record[name]) for name in array_names}
+    return {
+        **{name: encode_array_ref(root, arrays[name][0]) for name in array_names},
+        "arrays_valid": all(item[1] for item in arrays.values()),
+        "left_condition": _finite_or_none(record["left_condition"]),
+        "right_condition": _finite_or_none(record["right_condition"]),
+        "passed": record["passed"],
+        "stable": record["stable"],
+        "reason_codes": record["reason_codes"],
+    }
+
+
+def _persist_canonical(root: Path, record: Mapping[str, object]) -> dict[str, object]:
+    array_names = (
+        "T",
+        "D",
+        "tau_raw",
+        "tau_display",
+        "coefficients",
+        "residuals",
+        "gaps",
+    )
+    arrays = {name: _finite_array_payload(record[name]) for name in array_names}
+    return {
+        **{name: encode_array_ref(root, arrays[name][0]) for name in array_names},
+        "arrays_valid": all(item[1] for item in arrays.values()),
+        "D_condition": _finite_or_none(record["D_condition"]),
+        "residual_records": record["residual_records"],
+        "original_eigensolver_columns": record["original_eigensolver_columns"],
+        "phase_anchor_raw_mode_indices": record["phase_anchor_raw_mode_indices"],
+        "canonical_indices": record["canonical_indices"],
+        "passed": record["passed"],
+        "reason_codes": record["reason_codes"],
+    }
+
+
+def _full_overlap_grid(
+    left: BundleEvidence,
+    right: BundleEvidence,
+    grid_points: int,
+) -> tuple[dict[str, object], dict[tuple[int, str], np.ndarray], dict[tuple[int, str], np.ndarray]]:
+    indices = tuple(range(_MODE_COUNT))
+    x_um, y_um, left_sampled = _sample_fields(left, indices, grid_points)
+    _, _, right_sampled = _sample_fields(right, indices, grid_points)
+    raw_overlap = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=float)
+    clipped_overlap = np.zeros_like(raw_overlap)
+    valid = np.zeros_like(raw_overlap)
+    cross = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=complex)
+    phase = np.zeros((_MODE_COUNT, _MODE_COUNT), dtype=complex)
+    left_self_raw = np.empty((_MODE_COUNT,), dtype=complex)
+    right_self_raw = np.empty((_MODE_COUNT,), dtype=complex)
+    reason_records: list[dict[str, object]] = []
+    for index in indices:
+        fields = _mode_field_view(left_sampled, index)
+        left_self_raw[index] = _power_product(fields, fields, x_um, y_um)
+        fields = _mode_field_view(right_sampled, index)
+        right_self_raw[index] = _power_product(fields, fields, x_um, y_um)
+    for left_index in indices:
+        for right_index in indices:
+            cross_value = _power_product(
+                _mode_field_view(left_sampled, left_index),
+                _mode_field_view(right_sampled, right_index),
+                x_um,
+                y_um,
+            )
+            record = _overlap_from_products(
+                cross_value,
+                left_self_raw[left_index],
+                right_self_raw[right_index],
+            )
+            cross[left_index, right_index] = cross_value if record["cross_product"] is not None else 0j
+            if record["raw_overlap"] is not None:
+                raw_overlap[left_index, right_index] = record["raw_overlap"]
+            if record["overlap"] is not None and not record["reason_codes"]:
+                clipped_overlap[left_index, right_index] = record["overlap"]
+                valid[left_index, right_index] = 1.0
+            if record["phase_rotation"] is not None:
+                phase_record = record["phase_rotation"]
+                phase[left_index, right_index] = complex(phase_record["real"], phase_record["imag"])
+            if record["reason_codes"]:
+                reason_records.append(
+                    {
+                        "left_raw_mode_index": left_index,
+                        "right_raw_mode_index": right_index,
+                        "reason_codes": record["reason_codes"],
+                    }
+                )
+    left_self_valid = np.isfinite(left_self_raw.real) & np.isfinite(left_self_raw.imag)
+    right_self_valid = np.isfinite(right_self_raw.real) & np.isfinite(right_self_raw.imag)
+    left_self = np.where(left_self_valid, left_self_raw, 0.0 + 0.0j)
+    right_self = np.where(right_self_valid, right_self_raw, 0.0 + 0.0j)
+    return (
+        {
+            "grid_points": grid_points,
+            "window_um": [-1.9, 1.9, -1.9, 1.9],
+            "raw_overlap_array": raw_overlap,
+            "overlap_array": clipped_overlap,
+            "valid_array": valid,
+            "cross_product_array": cross,
+            "phase_rotation_array": phase,
+            "left_self_product_array": left_self,
+            "right_self_product_array": right_self,
+            "left_self_valid_array": left_self_valid.astype(float),
+            "right_self_valid_array": right_self_valid.astype(float),
+            "invalid_pairs": tuple(reason_records),
+        },
+        left_sampled,
+        right_sampled,
+    )
+
+
+def _persist_overlap_grid(root: Path, record: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "grid_points": record["grid_points"],
+        "window_um": record["window_um"],
+        "raw_overlap": encode_array_ref(root, record["raw_overlap_array"]),
+        "overlap": encode_array_ref(root, record["overlap_array"]),
+        "valid": encode_array_ref(root, record["valid_array"]),
+        "cross_product": encode_array_ref(root, record["cross_product_array"]),
+        "phase_rotation": encode_array_ref(root, record["phase_rotation_array"]),
+        "left_self_product": encode_array_ref(root, record["left_self_product_array"]),
+        "right_self_product": encode_array_ref(root, record["right_self_product_array"]),
+        "left_self_valid": encode_array_ref(root, record["left_self_valid_array"]),
+        "right_self_valid": encode_array_ref(root, record["right_self_valid_array"]),
+        "invalid_pairs": record["invalid_pairs"],
+    }
+
+
+def _canonical_cluster_evidence(
+    root: Path,
+    left: BundleEvidence,
+    right: BundleEvidence,
+    left_indices: Sequence[int],
+    right_indices: Sequence[int],
+    sampled_by_grid: Mapping[int, tuple[Mapping[tuple[int, str], np.ndarray], Mapping[tuple[int, str], np.ndarray]]],
+) -> dict[str, object]:
+    bases: dict[str, dict[str, dict[str, object]]] = {"left": {}, "right": {}}
+    raw_bases: dict[tuple[str, int], dict[str, object]] = {}
+    reasons: list[str] = []
+    for grid_points in _COMMON_GRID_POINTS:
+        axis, _, _ = _common_axes(grid_points)
+        left_sampled, right_sampled = sampled_by_grid[grid_points]
+        for side, sampled, indices in (
+            ("left", left_sampled, left_indices),
+            ("right", right_sampled, right_indices),
+        ):
+            t_matrix, d_matrix = _te_product_matrices(sampled, indices, axis, axis)
+            basis = _canonical_te_basis(t_matrix, d_matrix, indices)
+            raw_bases[(side, grid_points)] = basis
+            bases[side][str(grid_points)] = _persist_canonical(root, basis)
+            reasons.extend(str(reason) for reason in basis["reason_codes"])
+    endpoint_pairings: dict[str, tuple[dict[str, object], ...]] = {}
+    cross_level_pairings: dict[str, tuple[dict[str, object], ...]] = {}
+    for side, bundle, indices in (("left", left, left_indices), ("right", right, right_indices)):
+        first = raw_bases[(side, 161)]
+        second = raw_bases[(side, 81)]
+        if first["passed"] and second["passed"]:
+            records = _canonical_overlap_records(
+                bundle,
+                indices,
+                first["coefficients"],
+                bundle,
+                indices,
+                second["coefficients"],
+                81,
+            )
+        else:
+            records = ()
+        endpoint_pairings[side] = records
+        if records and not all(record["passed"] for record in records):
+            reasons.append("canonical-endpoint-cross-grid-overlap")
+    for grid_points in _COMMON_GRID_POINTS:
+        first = raw_bases[("left", grid_points)]
+        second = raw_bases[("right", grid_points)]
+        if first["passed"] and second["passed"]:
+            records = _canonical_overlap_records(
+                left,
+                left_indices,
+                first["coefficients"],
+                right,
+                right_indices,
+                second["coefficients"],
+                grid_points,
+            )
+        else:
+            records = ()
+        cross_level_pairings[str(grid_points)] = records
+        if records and not all(record["passed"] for record in records):
+            reasons.append("canonical-cross-level-overlap")
+    passed = not reasons and all(
+        raw_bases[(side, grid_points)]["passed"]
+        for side in ("left", "right")
+        for grid_points in _COMMON_GRID_POINTS
+    )
+    canonical_metrics: dict[str, dict[str, tuple[dict[str, object], ...]]] | None = None
+    if passed:
+        canonical_metrics = {"left": {}, "right": {}}
+        try:
+            for side, bundle, indices in (
+                ("left", left, left_indices),
+                ("right", right, right_indices),
+            ):
+                for grid_points in _COMMON_GRID_POINTS:
+                    axis, _, _ = _common_axes(grid_points)
+                    sampled = sampled_by_grid[grid_points][0 if side == "left" else 1]
+                    coefficients = np.asarray(raw_bases[(side, grid_points)]["coefficients"])
+                    canonical_metrics[side][str(grid_points)] = tuple(
+                        {
+                            "canonical_index": canonical_index,
+                            **_sampled_canonical_metrics(
+                                bundle,
+                                _combined_fields(
+                                    sampled,
+                                    indices,
+                                    coefficients,
+                                    canonical_index,
+                                ),
+                                axis,
+                                axis,
+                            ),
+                        }
+                        for canonical_index in range(len(indices))
+                    )
+        except (TypeError, ValueError, OverflowError):
+            reasons.append("canonical-metrics-invalid")
+            canonical_metrics = None
+            passed = False
+    return {
+        "left_raw_mode_indices": tuple(left_indices),
+        "right_raw_mode_indices": tuple(right_indices),
+        "bases": bases,
+        "endpoint_cross_grid_pairings": endpoint_pairings,
+        "cross_level_pairings": cross_level_pairings,
+        "stable_subspace": True,
+        "canonical_individuals_stable": passed,
+        "canonical_metrics": canonical_metrics,
+        "passed": passed,
+        "reason_codes": tuple(dict.fromkeys(reasons)),
+    }
+
+
+def track_adjacent_modes(
+    left: BundleEvidence,
+    right: BundleEvidence,
+    evidence_root: Path,
+) -> dict[str, object]:
+    """Track all eight returned modes between adjacent validated bundles."""
+    _require_bundle(left, "left")
+    _require_bundle(right, "right")
+    if left.case_id != right.case_id:
+        raise ValueError("adjacent mode tracking requires the same case_id")
+    root = Path(evidence_root)
+    root.mkdir(parents=True, exist_ok=True)
+    left_clusters = _mode_clusters(left.modes)
+    right_clusters = _mode_clusters(right.modes)
+    overlap_raw: dict[int, dict[str, object]] = {}
+    sampled_by_grid: dict[
+        int,
+        tuple[Mapping[tuple[int, str], np.ndarray], Mapping[tuple[int, str], np.ndarray]],
+    ] = {}
+    overlap_grids: dict[str, dict[str, object]] = {}
+    measurement_reasons: list[str] = []
+    for grid_points in _COMMON_GRID_POINTS:
+        grid_record, left_sampled, right_sampled = _full_overlap_grid(left, right, grid_points)
+        overlap_raw[grid_points] = grid_record
+        sampled_by_grid[grid_points] = (left_sampled, right_sampled)
+        overlap_grids[str(grid_points)] = _persist_overlap_grid(root, grid_record)
+        if grid_record["invalid_pairs"]:
+            measurement_reasons.append("power-overlap-invalid")
+    both_valid = (
+        np.asarray(overlap_raw[161]["valid_array"], dtype=bool)
+        & np.asarray(overlap_raw[81]["valid_array"], dtype=bool)
+    )
+    individual_scores = np.where(
+        both_valid,
+        np.minimum(
+            overlap_raw[161]["overlap_array"],
+            overlap_raw[81]["overlap_array"],
+        ),
+        np.nan,
+    )
+    left_order = tuple(index for cluster in left_clusters for index in cluster)
+    right_order = tuple(index for cluster in right_clusters for index in cluster)
+    ordered_individual_scores = individual_scores[np.ix_(left_order, right_order)]
+    ambiguities = list(_identity_ambiguities(left_clusters, right_clusters, ordered_individual_scores))
+    reverse = _identity_ambiguities(
+        right_clusters,
+        left_clusters,
+        ordered_individual_scores.T,
+        side="right",
+    )
+    ambiguities.extend(reverse)
+    conclusion_left = {
+        mode.raw_mode_index for mode in left.modes if mode.bound
+    } or {
+        max(left.modes, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index)).raw_mode_index
+    }
+    conclusion_right = {
+        mode.raw_mode_index for mode in right.modes if mode.bound
+    } or {
+        max(right.modes, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index)).raw_mode_index
+    }
+    for ambiguity in ambiguities:
+        relevant_indices = conclusion_left if ambiguity["side"] == "left" else conclusion_right
+        ambiguity["conclusion_relevant"] = ambiguity["raw_mode_index"] in relevant_indices
+
+    cluster_edges: list[dict[str, object]] = []
+    edge_lookup: dict[tuple[int, int], dict[str, object]] = {}
+    scores = np.full((len(left_clusters), len(right_clusters)), np.nan, dtype=float)
+    for left_cluster_index, left_indices in enumerate(left_clusters):
+        for right_cluster_index, right_indices in enumerate(right_clusters):
+            edge: dict[str, object] = {
+                "left_cluster_index": left_cluster_index,
+                "right_cluster_index": right_cluster_index,
+                "left_raw_mode_indices": left_indices,
+                "right_raw_mode_indices": right_indices,
+                "dimension": len(left_indices),
+                "q": None,
+                "eligible": False,
+                "stable": False,
+                "grids": {},
+                "reason_codes": (),
+            }
+            if len(left_indices) != len(right_indices):
+                edge["reason_codes"] = ("cluster-dimension-mismatch",)
+            elif len(left_indices) == 1:
+                left_index = left_indices[0]
+                right_index = right_indices[0]
+                q = float(individual_scores[left_index, right_index])
+                if math.isfinite(q):
+                    edge["q"] = q
+                    edge["eligible"] = q > _REAL_EDGE_THRESHOLD
+                    edge["stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
+                else:
+                    edge["reason_codes"] = ("power-overlap-invalid",)
+                edge["grids"] = {
+                    str(grid_points): {
+                        "raw_overlap": float(
+                            overlap_raw[grid_points]["raw_overlap_array"][left_index, right_index]
+                        ),
+                        "overlap": float(
+                            overlap_raw[grid_points]["overlap_array"][left_index, right_index]
+                        ),
+                        "phase_rotation": encode_complex(
+                            overlap_raw[grid_points]["phase_rotation_array"][left_index, right_index]
+                        ),
+                    }
+                    for grid_points in _COMMON_GRID_POINTS
+                }
+            else:
+                grid_records: dict[str, dict[str, object]] = {}
+                raw_grid_records: list[dict[str, object]] = []
+                for grid_points in _COMMON_GRID_POINTS:
+                    axis, _, _ = _common_axes(grid_points)
+                    left_sampled, right_sampled = sampled_by_grid[grid_points]
+                    matrices = _cluster_product_matrices(
+                        left_indices,
+                        right_indices,
+                        left_sampled,
+                        right_sampled,
+                        axis,
+                        axis,
+                    )
+                    subspace = _subspace_from_product_matrices(*matrices)
+                    raw_grid_records.append(subspace)
+                    grid_records[str(grid_points)] = _persist_subspace(root, subspace)
+                edge["grids"] = grid_records
+                reasons = tuple(
+                    dict.fromkeys(
+                        reason
+                        for record in raw_grid_records
+                        for reason in record["reason_codes"]
+                    )
+                )
+                edge["reason_codes"] = reasons
+                if all(record["passed"] for record in raw_grid_records):
+                    q = float(min(np.min(record["sigma_raw"]) for record in raw_grid_records))
+                    edge["q"] = q
+                    edge["eligible"] = q > _REAL_EDGE_THRESHOLD
+                    edge["stable"] = q >= _OVERLAP_STABILITY_THRESHOLD
+                elif reasons:
+                    measurement_reasons.extend(reasons)
+            if edge["q"] is not None:
+                scores[left_cluster_index, right_cluster_index] = edge["q"]
+            cluster_edges.append(edge)
+            edge_lookup[(left_cluster_index, right_cluster_index)] = edge
+
+    assignments = list(_maximum_weight_cluster_assignment(left_clusters, right_clusters, scores))
+    left_modes = {mode.raw_mode_index: mode for mode in left.modes}
+    right_modes = {mode.raw_mode_index: mode for mode in right.modes}
+    canonical_clusters: list[dict[str, object]] = []
+    for assignment in assignments:
+        assignment["track_id"] = None
+        if assignment["dummy"]:
+            assignment["bottleneck"] = None
+            assignment["phase_rotations"] = None
+            assignment["stable"] = False
+            assignment["identity_resolved"] = False
+            continue
+        left_indices = assignment["left_raw_mode_indices"]
+        right_indices = assignment["right_raw_mode_indices"]
+        bottleneck = _bottleneck_assignment(left_indices, right_indices, left_modes, right_modes)
+        assignment["bottleneck"] = bottleneck
+        assignment["phase_rotations"] = {
+            str(grid_points): tuple(
+                {
+                    "left_raw_mode_index": left_index,
+                    "right_raw_mode_index": right_index,
+                    "phase_rotation": encode_complex(
+                        overlap_raw[grid_points]["phase_rotation_array"][left_index, right_index]
+                    ),
+                }
+                for left_index, right_index in bottleneck["pairs"]
+            )
+            for grid_points in _COMMON_GRID_POINTS
+        }
+        edge = edge_lookup[(assignment["left_cluster_index"], assignment["right_cluster_index"])]
+        has_ambiguity = any(
+            (
+                ambiguity["side"] == "left"
+                and ambiguity["raw_mode_index"] in left_indices
+            )
+            or (
+                ambiguity["side"] == "right"
+                and ambiguity["raw_mode_index"] in right_indices
+            )
+            for ambiguity in ambiguities
+        )
+        assignment["identity_resolved"] = bool(bottleneck["passed"] and not has_ambiguity)
+        assignment["stable"] = bool(edge["stable"] and bottleneck["passed"])
+        if len(left_indices) > 1 and edge["stable"]:
+            canonical = _canonical_cluster_evidence(
+                root,
+                left,
+                right,
+                left_indices,
+                right_indices,
+                sampled_by_grid,
+            )
+            canonical_clusters.append(canonical)
+            if not canonical["passed"]:
+                measurement_reasons.extend(canonical["reason_codes"])
+                assignment["stable"] = False
+
+    matched_left = {
+        index
+        for assignment in assignments
+        if assignment["identity_resolved"]
+        for index in assignment["left_raw_mode_indices"]
+    }
+    matched_right = {
+        index
+        for assignment in assignments
+        if assignment["identity_resolved"]
+        for index in assignment["right_raw_mode_indices"]
+    }
+    unresolved_left = tuple(sorted(conclusion_left - matched_left))
+    unresolved_right = tuple(sorted(conclusion_right - matched_right))
+    conclusion_ambiguities = tuple(
+        ambiguity for ambiguity in ambiguities if ambiguity["conclusion_relevant"]
+    )
+    identity_resolved = not conclusion_ambiguities and not unresolved_left and not unresolved_right
+    tracking_reasons: list[str] = []
+    if conclusion_ambiguities:
+        tracking_reasons.append("mode-identity-ambiguous")
+    if unresolved_left or unresolved_right:
+        tracking_reasons.append("mode-identity-unresolved")
+    measurement_reasons = list(dict.fromkeys(measurement_reasons))
+    return {
+        "schema_version": 1,
+        "kind": "progressive-s1-adjacent-mode-tracking",
+        "left": {
+            "case_id": left.case_id,
+            "level_id": left.level_id,
+            "manifest_sha256": left.manifest_sha256,
+        },
+        "right": {
+            "case_id": right.case_id,
+            "level_id": right.level_id,
+            "manifest_sha256": right.manifest_sha256,
+        },
+        "common_window_um": [-1.9, 1.9, -1.9, 1.9],
+        "common_grid_points": (161, 81),
+        "left_clusters": left_clusters,
+        "right_clusters": right_clusters,
+        "overlap_grids": overlap_grids,
+        "cluster_edges": tuple(cluster_edges),
+        "assignments": tuple(assignments),
+        "ambiguities": tuple(ambiguities),
+        "unresolved_conclusion_left": unresolved_left,
+        "unresolved_conclusion_right": unresolved_right,
+        "identity_resolved": identity_resolved,
+        "tracking_status": "resolved" if identity_resolved else "identity-unresolved",
+        "tracking_reason_codes": tuple(tracking_reasons),
+        "canonical_clusters": tuple(canonical_clusters),
+        "measurement_status": "measurement-invalid" if measurement_reasons else "accepted",
+        "measurement_reason_codes": tuple(measurement_reasons),
+        "modal_coverage": "search-window-limited",
+    }
+
+
+def build_mode_tracks(
+    bundles: Sequence[BundleEvidence],
+    evidence_root: Path,
+) -> dict[str, object]:
+    """Build global deterministic track IDs from adjacent cluster assignments."""
+    ordered = tuple(bundles)
+    if not ordered:
+        raise ValueError("at least one validated bundle is required")
+    for bundle in ordered:
+        _require_bundle(bundle, "bundle")
+    if len({bundle.case_id for bundle in ordered}) != 1:
+        raise ValueError("global mode tracks cannot mix case IDs")
+    tracks: dict[str, dict[str, object]] = {}
+    active_by_cluster: dict[tuple[int, ...], str] = {}
+    next_track = 0
+
+    def new_track_id() -> str:
+        nonlocal next_track
+        track_id = f"track-{next_track:03d}"
+        next_track += 1
+        return track_id
+
+    def endpoint(bundle: BundleEvidence, cluster: Sequence[int], track_id: str) -> dict[str, object]:
+        modes = {mode.raw_mode_index: mode for mode in bundle.modes}
+        return {
+            "track_id": track_id,
+            "level_id": bundle.level_id,
+            "manifest_sha256": bundle.manifest_sha256,
+            "raw_mode_indices": tuple(cluster),
+            "members": tuple(
+                {
+                    "raw_mode_index": raw_mode_index,
+                    "n_eff": encode_complex(modes[raw_mode_index].n_eff),
+                    "bound": modes[raw_mode_index].bound,
+                }
+                for raw_mode_index in cluster
+            ),
+        }
+
+    first_clusters = _mode_clusters(ordered[0].modes)
+    for cluster in first_clusters:
+        track_id = new_track_id()
+        first_endpoint = endpoint(ordered[0], cluster, track_id)
+        tracks[track_id] = {"track_id": track_id, "endpoints": [first_endpoint]}
+        active_by_cluster[cluster] = track_id
+    seed_bound_modes = tuple(mode for mode in ordered[0].modes if mode.bound)
+    seed_candidates = seed_bound_modes or tuple(ordered[0].modes)
+    seed_mode = max(seed_candidates, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index))
+    seed_cluster = next(cluster for cluster in first_clusters if seed_mode.raw_mode_index in cluster)
+    seed_identity = {
+        "track_id": active_by_cluster[seed_cluster],
+        "raw_mode_index": seed_mode.raw_mode_index,
+        "n_eff": encode_complex(seed_mode.n_eff),
+        "role": "bound-principal" if seed_bound_modes else "cutoff-candidate",
+        "spectral_scope": "returned-eight-mode-shift-invert-window",
+    }
+    comparisons: list[dict[str, object]] = []
+    root = Path(evidence_root)
+    for left, right in zip(ordered[:-1], ordered[1:], strict=True):
+        comparison = track_adjacent_modes(left, right, root)
+        comparisons.append(comparison)
+        next_active: dict[tuple[int, ...], str] = {}
+        matched_right: set[tuple[int, ...]] = set()
+        for assignment in comparison["assignments"]:
+            if not assignment["identity_resolved"]:
+                continue
+            left_cluster = tuple(assignment["left_raw_mode_indices"])
+            right_cluster = tuple(assignment["right_raw_mode_indices"])
+            track_id = active_by_cluster[left_cluster]
+            assignment["track_id"] = track_id
+            right_endpoint = endpoint(right, right_cluster, track_id)
+            tracks[track_id]["endpoints"].append(right_endpoint)
+            next_active[right_cluster] = track_id
+            matched_right.add(right_cluster)
+        for right_cluster in comparison["right_clusters"]:
+            right_cluster = tuple(right_cluster)
+            if right_cluster in matched_right:
+                continue
+            track_id = new_track_id()
+            right_endpoint = endpoint(right, right_cluster, track_id)
+            tracks[track_id] = {"track_id": track_id, "endpoints": [right_endpoint]}
+            next_active[right_cluster] = track_id
+        active_by_cluster = next_active
+    return {
+        "schema_version": 1,
+        "kind": "progressive-s1-global-mode-tracks",
+        "case_id": ordered[0].case_id,
+        "modal_coverage": "search-window-limited",
+        "bundle_levels": tuple(bundle.level_id for bundle in ordered),
+        "seed_identity": seed_identity,
+        "comparisons": tuple(comparisons),
+        "tracks": tuple(tracks[track_id] for track_id in sorted(tracks)),
+        "returned_bound_track_ids": tuple(
+            track_id
+            for track_id in sorted(tracks)
+            if any(
+                member["bound"]
+                for endpoint_record in tracks[track_id]["endpoints"]
+                for member in endpoint_record["members"]
+            )
+        ),
+    }
