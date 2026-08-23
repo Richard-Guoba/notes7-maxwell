@@ -14,13 +14,15 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+from types import MappingProxyType
 from typing import Mapping, Sequence
+import zipfile
 
 import numpy as np
 
 from experiments.maxwell_modes.artifacts import case_fingerprint
 from experiments.maxwell_modes.schema import validate_case
-from scripts.progressive_s1_contract import InvocationSpec
+from scripts.progressive_s1_contract import InvocationSpec, planned_input_contract
 
 
 FILE_REF_KEYS = frozenset({"relative_path", "bytes", "sha256"})
@@ -146,6 +148,7 @@ class BundleEvidence:
     manifest_sha256: str
     input_record: Mapping[str, object]
     environment_record: Mapping[str, object]
+    producer_status: str
     modes: Sequence[ModeEvidence]
     x_um: np.ndarray
     y_um: np.ndarray
@@ -471,6 +474,20 @@ def _positive_integer(value: object, label: str) -> int:
     return value
 
 
+def _deep_freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _deep_freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_deep_freeze(item) for item in value)
+    return value
+
+
+def _immutable_array(value: np.ndarray) -> np.ndarray:
+    contiguous = np.ascontiguousarray(value)
+    immutable_bytes = contiguous.tobytes(order="C")
+    return np.frombuffer(immutable_bytes, dtype=contiguous.dtype).reshape(contiguous.shape)
+
+
 def _validate_expected_producer_environment(expected: Mapping[str, object]) -> dict[str, object]:
     record = dict(_require_exact_keys(expected, _PRODUCER_ENVIRONMENT_KEYS, "producer environment"))
     packages = record["packages"]
@@ -595,12 +612,14 @@ def _validate_result(
     record: dict[str, object],
     input_record: Mapping[str, object],
     expected: InvocationSpec,
-) -> tuple[ModeEvidence, ...]:
+) -> tuple[str, tuple[ModeEvidence, ...]]:
     _require_exact_keys(record, _RESULT_KEYS, "result")
     if record["schema_version"] != 1 or record["case_id"] != expected.case_id:
         raise ValueError("result case/schema does not match the InvocationSpec")
-    if record["status"] != "accepted" or record["backend"] != "femwell":
-        raise ValueError("result producer status/backend does not match the S1 contract")
+    if record["status"] not in {"accepted", "rejected"}:
+        raise ValueError("result producer status must be accepted or rejected")
+    if record["backend"] != "femwell":
+        raise ValueError("result producer backend does not match the S1 contract")
     wavelength = input_record["wavelength"]
     if not isinstance(wavelength, Mapping):
         raise ValueError("input wavelength is malformed")
@@ -628,7 +647,9 @@ def _validate_result(
     modes = record["modes"]
     if not isinstance(modes, list) or len(modes) != 8:
         raise ValueError("result must contain exactly 8 modes")
-    return tuple(_validate_mode_record(mode, index) for index, mode in enumerate(modes))
+    return str(record["status"]), tuple(
+        _validate_mode_record(mode, index) for index, mode in enumerate(modes)
+    )
 
 
 def _validate_fields(
@@ -640,6 +661,18 @@ def _validate_fields(
         expected_names.update(
             f"mode_{mode_index}_{archive_name}" for _, archive_name in _FIELD_COMPONENTS
         )
+    expected_members = {f"{name}.npy" for name in expected_names}
+    try:
+        with zipfile.ZipFile(path, "r") as archive_file:
+            members = [member.filename for member in archive_file.infolist()]
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as error:
+        raise ValueError("fields NPZ is not a valid ZIP archive") from error
+    if (
+        len(members) != len(expected_members)
+        or len(set(members)) != len(members)
+        or set(members) != expected_members
+    ):
+        raise ValueError("fields NPZ member names/multiplicity must be exact and duplicate-free")
     try:
         with np.load(path, allow_pickle=False) as archive:
             if set(archive.files) != expected_names:
@@ -666,8 +699,7 @@ def _validate_fields(
             raise ValueError(f"field axis {name} does not match the frozen linspace")
         if axis[0] > -1.9 or axis[-1] < 1.9:
             raise ValueError(f"field axis {name} does not cover [-1.9,1.9]")
-        axis.setflags(write=False)
-        axes.append(axis)
+        axes.append(_immutable_array(axis))
     fields: dict[tuple[int, str], np.ndarray] = {}
     for mode_index in range(8):
         for component, archive_name in _FIELD_COMPONENTS:
@@ -678,8 +710,7 @@ def _validate_fields(
                 )
             if not np.all(np.isfinite(field)):
                 raise ValueError(f"field mode_{mode_index}_{archive_name} contains non-finite values")
-            field.setflags(write=False)
-            fields[(mode_index, component)] = field
+            fields[(mode_index, component)] = _immutable_array(field)
     return axes[0], axes[1], fields
 
 
@@ -709,6 +740,12 @@ def validate_bundle(
     manifest_fingerprint = _validate_manifest(bundle, manifest)
     input_record = _load_json_object(bundle / "input.json", "input")
     input_fingerprint = _validate_input(input_record, expected)
+    planned_record, planned_fingerprint = planned_input_contract(
+        Path(__file__).resolve().parents[1],
+        expected,
+    )
+    if input_record != planned_record or input_fingerprint != planned_fingerprint:
+        raise ValueError("input does not match the frozen planned input/fingerprint")
     if manifest["case_id"] != expected.case_id:
         raise ValueError("manifest case_id does not match the InvocationSpec")
     if manifest_fingerprint != input_fingerprint:
@@ -720,7 +757,7 @@ def validate_bundle(
         raise ValueError("producer environment does not equal the accepted preflight environment")
 
     result_record = _load_json_object(bundle / "result.json", "result")
-    modes = _validate_result(result_record, input_record, expected)
+    producer_status, modes = _validate_result(result_record, input_record, expected)
     x_um, y_um, fields = _validate_fields(bundle / "fields.npz", expected)
     return BundleEvidence(
         case_id=expected.case_id,
@@ -728,12 +765,13 @@ def validate_bundle(
         bundle_path=bundle.resolve(strict=True),
         case_fingerprint=input_fingerprint,
         manifest_sha256=_sha256(manifest_bytes),
-        input_record=input_record,
-        environment_record=environment_record,
+        input_record=_deep_freeze(input_record),
+        environment_record=_deep_freeze(environment_record),
+        producer_status=producer_status,
         modes=modes,
         x_um=x_um,
         y_um=y_um,
-        fields=fields,
+        fields=MappingProxyType(fields),
         bundle_status="accepted",
         reason_codes=(),
     )
@@ -765,23 +803,36 @@ def sampled_poynting_evidence(bundle: BundleEvidence) -> Mapping[int, object]:
         ey = bundle.fields[(index, "Ey")]
         hx = bundle.fields[(index, "Hx")]
         hy = bundle.fields[(index, "Hy")]
-        sz_w_per_m2 = 0.5 * np.real(ex * np.conj(hy) - ey * np.conj(hx))
-        native_power = float(
-            np.trapezoid(np.trapezoid(sz_w_per_m2, x=x_m, axis=1), x=y_m, axis=0)
-        )
-        nested_sz = sz_w_per_m2[::2, ::2]
-        nested_power = float(
-            np.trapezoid(
-                np.trapezoid(nested_sz, x=x_m[::2], axis=1),
-                x=y_m[::2],
-                axis=0,
+        with np.errstate(over="ignore", invalid="ignore"):
+            sz_w_per_m2 = 0.5 * np.real(ex * np.conj(hy) - ey * np.conj(hx))
+            native_power = float(
+                np.trapezoid(np.trapezoid(sz_w_per_m2, x=x_m, axis=1), x=y_m, axis=0)
             )
-        )
+            nested_sz = sz_w_per_m2[::2, ::2]
+            nested_power = float(
+                np.trapezoid(
+                    np.trapezoid(nested_sz, x=x_m[::2], axis=1),
+                    x=y_m[::2],
+                    axis=0,
+                )
+            )
+        gates_applied = index in conclusion_indices
         if not math.isfinite(native_power) or not math.isfinite(nested_power):
-            raise ValueError("sampled Poynting integration produced a non-finite value")
+            result[index] = {
+                "raw_mode_index": index,
+                "native_power_w": None,
+                "nested_power_w": None,
+                "producer_power_w": mode.power_w,
+                "producer_power_error": mode.power_error,
+                "producer_relative_difference": None,
+                "nested_relative_difference": None,
+                "gates_applied": gates_applied,
+                "passed": False if gates_applied else None,
+                "reason_codes": ("sampled-power-nonfinite",),
+            }
+            continue
         producer_difference = _relative_difference(native_power, mode.power_w, mode.power_w)
         nested_difference = _relative_difference(native_power, nested_power, native_power)
-        gates_applied = index in conclusion_indices
         reasons: list[str] = []
         if gates_applied:
             if native_power <= 0:

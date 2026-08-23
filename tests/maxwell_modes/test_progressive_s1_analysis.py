@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import platform
 from typing import Callable
+import warnings
+import zipfile
 
 import numpy as np
 import pytest
@@ -206,6 +208,7 @@ def test_bundle_uses_explicit_preflight_environment_not_validator_host(
     assert evidence.case_id == "s1-rectangle-anchor"
     assert evidence.level_id == "m1-coarse"
     assert evidence.bundle_status == "accepted"
+    assert evidence.producer_status == "accepted"
     assert evidence.reason_codes == ()
     assert len(evidence.modes) == 8
     assert evidence.x_um.shape == (161,)
@@ -217,6 +220,31 @@ def test_bundle_uses_explicit_preflight_environment_not_validator_host(
     wrong["platform"] = "P2"
     with pytest.raises(ValueError, match="environment"):
         validate_bundle(synthetic_bundle.path, synthetic_bundle.expected, wrong)
+
+
+def test_bundle_evidence_is_deeply_immutable(synthetic_bundle: SyntheticBundle) -> None:
+    from scripts.progressive_s1_analysis import validate_bundle
+
+    evidence = validate_bundle(
+        synthetic_bundle.path,
+        synthetic_bundle.expected,
+        synthetic_bundle.expected_environment,
+    )
+
+    with pytest.raises(TypeError):
+        evidence.input_record["case_id"] = "forged"
+    with pytest.raises(TypeError):
+        evidence.input_record["solver"]["mode_count"] = 7
+    with pytest.raises(TypeError):
+        evidence.environment_record["packages"]["numpy"] = "forged"
+    with pytest.raises(TypeError):
+        evidence.fields[(0, "Ex")] = np.zeros((161, 161), dtype=complex)
+    with pytest.raises(ValueError, match="WRITEABLE|writeable"):
+        evidence.x_um.setflags(write=True)
+    with pytest.raises(ValueError, match="WRITEABLE|writeable"):
+        evidence.y_um.setflags(write=True)
+    with pytest.raises(ValueError, match="WRITEABLE|writeable"):
+        evidence.fields[(0, "Ex")].setflags(write=True)
 
 
 @pytest.mark.parametrize(
@@ -310,6 +338,49 @@ def test_bundle_rejects_input_contract_drift(
         )
 
 
+@pytest.mark.parametrize("mutation", ["geometry", "material", "wavelength"])
+def test_bundle_rejects_canonical_mutation_of_frozen_planned_input(
+    synthetic_bundle: SyntheticBundle, mutation: str
+) -> None:
+    from scripts.progressive_s1_analysis import validate_bundle
+
+    input_record = _read_json(synthetic_bundle.path / "input.json")
+    result = _read_json(synthetic_bundle.path / "result.json")
+    if mutation == "geometry":
+        input_record["geometry"]["width"]["value"] = 0.67
+    elif mutation == "material":
+        input_record["materials"]["core_refractive_index"] = 2.1
+    else:
+        input_record["wavelength"]["value"] = 1.56
+        result["wavelength_um"] = 1.56
+        _write_json(synthetic_bundle.path / "result.json", result)
+    _write_json(synthetic_bundle.path / "input.json", input_record)
+    fingerprint = case_fingerprint(validate_case(input_record))
+    _refresh_manifest(synthetic_bundle.path, fingerprint=fingerprint)
+
+    with pytest.raises(ValueError, match="planned|frozen|fingerprint"):
+        validate_bundle(
+            synthetic_bundle.path,
+            synthetic_bundle.expected,
+            synthetic_bundle.expected_environment,
+        )
+
+
+@pytest.mark.parametrize("field", ["planned_id", "phase"])
+def test_bundle_rejects_invocation_spec_that_disagrees_with_frozen_plan(
+    synthetic_bundle: SyntheticBundle, field: str
+) -> None:
+    from scripts.progressive_s1_analysis import validate_bundle
+
+    expected = replace(synthetic_bundle.expected, **{field: "forged"})
+    with pytest.raises(ValueError, match="planned|InvocationSpec|phase"):
+        validate_bundle(
+            synthetic_bundle.path,
+            expected,
+            synthetic_bundle.expected_environment,
+        )
+
+
 @pytest.mark.parametrize(
     ("mutation", "value"),
     [
@@ -388,6 +459,26 @@ def test_bundle_rejects_result_mode_mesh_and_finite_contracts(
         )
 
 
+def test_bundle_preserves_rejected_producer_status_without_invalidating_artifacts(
+    synthetic_bundle: SyntheticBundle,
+) -> None:
+    from scripts.progressive_s1_analysis import validate_bundle
+
+    result = _read_json(synthetic_bundle.path / "result.json")
+    result["status"] = "rejected"
+    _write_json(synthetic_bundle.path / "result.json", result)
+    _refresh_manifest(synthetic_bundle.path)
+
+    evidence = validate_bundle(
+        synthetic_bundle.path,
+        synthetic_bundle.expected,
+        synthetic_bundle.expected_environment,
+    )
+    assert evidence.producer_status == "rejected"
+    assert evidence.bundle_status == "accepted"
+    assert evidence.reason_codes == ()
+
+
 @pytest.mark.parametrize(
     "mutation",
     ["missing-component", "noncomplex", "wrong-shape", "nonfinite", "wrong-axis", "integer-axis"],
@@ -426,7 +517,7 @@ def test_bundle_rejects_field_array_and_axis_contracts(
 def test_bundle_rejects_grid_that_does_not_cover_common_window(
     synthetic_bundle: SyntheticBundle,
 ) -> None:
-    from scripts.progressive_s1_analysis import validate_bundle
+    from scripts.progressive_s1_analysis import _validate_fields
     from scripts.progressive_s1_contract import NumericLevel
 
     too_small = NumericLevel("small", 0.1, 0.2, 3.0, 121, 1)
@@ -448,7 +539,26 @@ def test_bundle_rejects_grid_that_does_not_cover_common_window(
 
     _rewrite_npz(synthetic_bundle.path, mutate)
     with pytest.raises(ValueError, match="cover|1.9|axis"):
-        validate_bundle(synthetic_bundle.path, expected, synthetic_bundle.expected_environment)
+        _validate_fields(synthetic_bundle.path / "fields.npz", expected)
+
+
+def test_bundle_rejects_duplicate_npz_member(synthetic_bundle: SyntheticBundle) -> None:
+    from scripts.progressive_s1_analysis import validate_bundle
+
+    fields_path = synthetic_bundle.path / "fields.npz"
+    with zipfile.ZipFile(fields_path, "a") as archive:
+        payload = archive.read("x_um.npy")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            archive.writestr("x_um.npy", payload)
+    _refresh_manifest(synthetic_bundle.path)
+
+    with pytest.raises(ValueError, match="duplicate|multiplicity|NPZ"):
+        validate_bundle(
+            synthetic_bundle.path,
+            synthetic_bundle.expected,
+            synthetic_bundle.expected_environment,
+        )
 
 
 def test_sampled_poynting_applies_gates_only_to_bound_modes(
@@ -506,6 +616,58 @@ def test_sampled_poynting_gates_no_bound_cutoff_candidate_only(
     assert records[0]["reason_codes"] == ("sampled-power-producer-reconciliation",)
     assert all(records[index]["gates_applied"] is False for index in range(1, 8))
     assert all(records[index]["passed"] is None for index in range(1, 8))
+
+
+def _with_overflowing_mode(bundle: object, mode_index: int) -> object:
+    shape = bundle.fields[(mode_index, "Ex")].shape
+    huge = np.full(shape, complex(np.finfo(np.float64).max, 0.0))
+    fields = dict(bundle.fields)
+    fields[(mode_index, "Ex")] = huge
+    fields[(mode_index, "Hy")] = huge
+    return replace(bundle, fields=fields)
+
+
+def test_sampled_poynting_preserves_nonfinite_radiation_diagnostic(
+    synthetic_bundle: SyntheticBundle,
+) -> None:
+    from scripts.progressive_s1_analysis import sampled_poynting_evidence, validate_bundle
+
+    bundle = validate_bundle(
+        synthetic_bundle.path,
+        synthetic_bundle.expected,
+        synthetic_bundle.expected_environment,
+    )
+    records = sampled_poynting_evidence(_with_overflowing_mode(bundle, 1))
+
+    assert records[0]["passed"] is True
+    assert records[1]["native_power_w"] is None
+    assert records[1]["nested_power_w"] is None
+    assert records[1]["producer_relative_difference"] is None
+    assert records[1]["nested_relative_difference"] is None
+    assert records[1]["gates_applied"] is False
+    assert records[1]["passed"] is None
+    assert records[1]["reason_codes"] == ("sampled-power-nonfinite",)
+
+
+def test_sampled_poynting_fails_only_nonfinite_conclusion_mode(
+    synthetic_bundle: SyntheticBundle,
+) -> None:
+    from scripts.progressive_s1_analysis import sampled_poynting_evidence, validate_bundle
+
+    bundle = validate_bundle(
+        synthetic_bundle.path,
+        synthetic_bundle.expected,
+        synthetic_bundle.expected_environment,
+    )
+    records = sampled_poynting_evidence(_with_overflowing_mode(bundle, 0))
+
+    assert records[0]["native_power_w"] is None
+    assert records[0]["nested_power_w"] is None
+    assert records[0]["gates_applied"] is True
+    assert records[0]["passed"] is False
+    assert records[0]["reason_codes"] == ("sampled-power-nonfinite",)
+    assert records[1]["gates_applied"] is False
+    assert records[1]["passed"] is None
 
 
 @pytest.mark.parametrize("above_limit", [False, True])

@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Literal, Mapping, Sequence
 
 from experiments.maxwell_modes.artifacts import case_fingerprint
-from experiments.maxwell_modes.schema import validate_case
+from experiments.maxwell_modes.schema import load_case, validate_case
 
 
 SOLVER_BASELINE_COMMIT = "ae5606ad4bdc2be508ae649107e0a501627cafa8"
@@ -29,6 +29,18 @@ CASE_IDS = (
     "s1-slot-g0p10",
     "s1-ridge-equal-area",
     "s1-hybrid-disconnected-g0p10",
+)
+
+BASE_CASE_FILES: Mapping[str, str] = MappingProxyType(
+    {
+        "s1-rectangle-anchor": "rectangle-anchor.json",
+        "s1-circle-equal-area": "circle-equal-area.json",
+        "s1-ellipse-equal-area-ar2p2": "ellipse-equal-area-ar2p2.json",
+        "s1-trapezoid-equal-area": "trapezoid-equal-area.json",
+        "s1-slot-g0p10": "slot-g0p10.json",
+        "s1-ridge-equal-area": "ridge-equal-area.json",
+        "s1-hybrid-disconnected-g0p10": "hybrid-disconnected-g0p10.json",
+    }
 )
 
 PLANNED_CASE_FINGERPRINTS: Mapping[str, str] = MappingProxyType(
@@ -158,6 +170,40 @@ def adaptive_spec(case_id: str, kind: Literal["mesh", "domain"]) -> InvocationSp
     """Return the sole allowable rescue template for one selected case and direction."""
     level = M1_ULTRAFINE if kind == "mesh" else D8_FINE
     return InvocationSpec(f"{case_id}--{level.level_id}", case_id, "adaptive", level)
+
+
+def planned_input_contract(
+    project_root: Path,
+    expected: InvocationSpec,
+) -> tuple[dict[str, object], str]:
+    """Return the authoritative materialized input and fingerprint for an invocation."""
+    if not isinstance(expected, InvocationSpec):
+        raise TypeError("expected must be an InvocationSpec")
+    invocations = (
+        *mandatory_plan(project_root),
+        *(
+            adaptive_spec(case_id, kind)
+            for case_id in CASE_IDS
+            for kind in ("mesh", "domain")
+        ),
+    )
+    by_planned_id = {invocation.planned_id: invocation for invocation in invocations}
+    authoritative = by_planned_id.get(expected.planned_id)
+    if authoritative is None or authoritative != expected:
+        raise ValueError("InvocationSpec does not match the frozen planned_id/case/phase/level")
+    case_path = (
+        Path(project_root)
+        / "cases"
+        / "research"
+        / "progressive_s1"
+        / BASE_CASE_FILES[expected.case_id]
+    )
+    record = materialize_case(load_case(case_path).materialized_record(), expected.level)
+    fingerprint = case_fingerprint(validate_case(record))
+    if expected.planned_id in PLANNED_CASE_FINGERPRINTS:
+        if fingerprint != PLANNED_CASE_FINGERPRINTS[expected.planned_id]:
+            raise ValueError("contract-owned planned input fingerprint has drifted")
+    return record, fingerprint
 
 
 def solver_source_identity(project_root: Path) -> dict[str, object]:
