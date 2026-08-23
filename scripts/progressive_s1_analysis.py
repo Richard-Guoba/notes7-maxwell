@@ -22,6 +22,7 @@ FILE_REF_KEYS = frozenset({"relative_path", "bytes", "sha256"})
 SOURCE_REF_KEYS = frozenset({"base_role", "path", "bytes", "sha256", "source_commit"})
 ARRAY_REF_KEYS = frozenset({"file", "dtype", "shape"})
 SOURCE_ROLES = frozenset({"implementation-worktree", "project-root", "results-root"})
+FIXED_RESULTS_ROOT = Path("/home/guoba/projects/summer-research/maxwell-results")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 
@@ -160,6 +161,8 @@ def source_ref(
     if base_role not in SOURCE_ROLES:
         raise ValueError(f"unknown SourceRef base_role: {base_role!r}")
     root = _checked_base(Path(base))
+    if base_role == "results-root" and root != _checked_base(FIXED_RESULTS_ROOT):
+        raise ValueError("results-root base does not match the fixed results root")
     candidate = Path(path)
     if not candidate.is_absolute():
         candidate = root / candidate
@@ -205,6 +208,9 @@ def validate_source_ref(record: object, bases: Mapping[str, Path]) -> Path:
     stored = record["path"]
     commit = record["source_commit"]
     if role == "results-root":
+        fixed_results_root = _checked_base(FIXED_RESULTS_ROOT)
+        if root != fixed_results_root:
+            raise ValueError("results-root base does not match the fixed results root")
         if not isinstance(stored, str) or not Path(stored).is_absolute() or commit is not None:
             raise ValueError("results-root SourceRef requires an absolute path and null commit")
         candidate = Path(stored)

@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from types import SimpleNamespace
+from typing import Mapping
 
 import numpy as np
 import pytest
@@ -52,12 +54,23 @@ class _Completed:
 
 
 class _FakeRunner:
-    def __init__(self, *, missing_geometry: str | None = None, dirty: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        missing_geometry: str | None = None,
+        missing_output: str | None = None,
+        forbidden_output: str | None = None,
+        dirty: bool = False,
+    ) -> None:
         self.missing_geometry = missing_geometry
+        self.missing_output = missing_output
+        self.forbidden_output = forbidden_output
         self.dirty = dirty
+        self.calls: list[list[str]] = []
 
     def __call__(self, argv: list[str], **_: object) -> _Completed:
         args = [str(part) for part in argv]
+        self.calls.append(args)
         if args[-2:] == ["rev-parse", "HEAD"]:
             result = subprocess.run(args, capture_output=True, text=True, check=False)
             return _Completed(args, result.returncode, result.stdout, result.stderr)
@@ -67,6 +80,7 @@ class _FakeRunner:
             return _Completed(args, 0)
         if args[-1] == "capabilities":
             kinds = GEOMETRY_KINDS - ({self.missing_geometry} if self.missing_geometry else set())
+            outputs = ADVERTISED_OUTPUTS - ({self.missing_output} if self.missing_output else set())
             parsed = {
                 "schema_version": 1,
                 "backend": "femwell",
@@ -75,7 +89,7 @@ class _FakeRunner:
                     kind: {"supported": True, "representation": f"fake {kind}"}
                     for kind in sorted(kinds)
                 },
-                "outputs": {kind: {"supported": True} for kind in sorted(ADVERTISED_OUTPUTS)},
+                "outputs": {kind: {"supported": True} for kind in sorted(outputs)},
                 "limitations": [
                     "isotropic, nondispersive scalar refractive indices only",
                     "multi-region polygons must not overlap",
@@ -85,6 +99,8 @@ class _FakeRunner:
                     "no anisotropic, dispersive, absorbing, leaky, or PML-normalized mode contract",
                 ],
             }
+            if self.forbidden_output:
+                parsed["outputs"][self.forbidden_output] = {"supported": True}
             return _Completed(args, 0, json.dumps(parsed))
         if "check" in args:
             record = json.loads(Path(args[-1]).read_text(encoding="utf-8"))
@@ -205,6 +221,18 @@ def test_reference_validation_enforces_exact_roles_and_campaign_boundaries(tmp_p
         validate_source_ref({**ref, "base_role": "results-root"}, bases)
 
 
+def test_results_source_ref_boundary_is_fixed_not_caller_selected(tmp_path: Path) -> None:
+    """A caller cannot redefine results-root to authenticate an arbitrary absolute file."""
+    from scripts.progressive_s1_analysis import source_ref
+
+    fake_results = tmp_path / "results"
+    fake_results.mkdir()
+    payload = fake_results / "result.json"
+    payload.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="fixed results root"):
+        source_ref("results-root", fake_results, payload, None)
+
+
 def test_materialize_freezes_exact_inventory_lineage_budget_and_timestamp_free_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -293,13 +321,66 @@ def test_materialize_id_is_independent_of_creation_time(tmp_path: Path, monkeypa
     assert second.name == first_id
 
 
+def test_materialize_authenticates_pinned_lock_before_claiming_seed_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CampaignSeed cannot claim a pinned lock digest while freezing different bytes."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
+    monkeypatch.setattr(campaign, "LOCK_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="lock.*hash|hash.*lock"):
+        campaign.materialize_campaign(tmp_path / "campaigns", SPEC_PATH, PLAN_PATH)
+
+
+def test_expected_python_identity_is_frozen_not_observed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Materialization always records the approved Python 3.12.3 expectation."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    class _Version:
+        major = 3
+        minor = 11
+        micro = 9
+
+    monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
+    monkeypatch.setattr(
+        campaign,
+        "sys",
+        SimpleNamespace(version_info=_Version(), executable=campaign.sys.executable),
+    )
+    root = campaign.materialize_campaign(tmp_path / "campaigns", SPEC_PATH, PLAN_PATH)
+    expected = _load(root / "campaign-manifest.json")["lineage_expected"]
+    assert expected["producer_environment"]["python"] == "3.12.3"
+    assert expected["analysis_environment"]["python"] == "3.12.3"
+
+
+def test_equal_area_mismatch_is_evidence_not_a_preflight_blocker(tmp_path: Path) -> None:
+    """An otherwise valid contained geometry remains preflight-valid when ranking-ineligible by area."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes, file_ref
+    from scripts.run_progressive_s1_cross_sections import _geometry_entry
+
+    root = tmp_path / "campaign"
+    root.mkdir()
+    record = json.loads((PROJECT_ROOT / "cases/research/progressive_s1/rectangle-anchor.json").read_text())
+    record["geometry"]["width"]["value"] = 0.70
+    path = root / "changed-area.json"
+    path.write_bytes(canonical_json_bytes(record))
+    entry = _geometry_entry(root, file_ref(root, path))
+    assert entry["relative_area_error"] > 0.001
+    assert entry["status"] == "passed"
+    assert entry["blocker_reason"] is None
+
+
 def test_preflight_records_seven_non_solving_checks_and_all_geometry_templates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Preflight cannot omit a capability, claim solver-only evidence, or skip a materialized template audit."""
-    campaign_root = _materialize(tmp_path, monkeypatch)
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
     manifest_before = (campaign_root / "campaign-manifest.json").read_bytes()
-    preflight_root = _preflight(campaign_root, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
     report = _load(preflight_root / "preflight-report.json")
 
     assert report["status"] == "accepted"
@@ -344,6 +425,86 @@ def test_preflight_records_seven_non_solving_checks_and_all_geometry_templates(
     }
     assert authority["preflight_id"] == report["preflight_id"]
     assert authority["status"] == "accepted"
+    launcher_calls = [args for args in runner.calls if args and args[0].endswith("bin/notes7-modes")]
+    assert sum(args[-1] == "capabilities" for args in launcher_calls) == 1
+    assert sum("check" in args for args in launcher_calls) == 7
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [
+        _FakeRunner(missing_geometry="multi_region"),
+        _FakeRunner(missing_output="effective_area"),
+        _FakeRunner(forbidden_output="mesh"),
+        _FakeRunner(forbidden_output="power_error"),
+        _FakeRunner(forbidden_output="eigenpair_residual"),
+    ],
+    ids=("missing-geometry", "missing-output", "mesh-claim", "power-claim", "residual-claim"),
+)
+def test_preflight_rejects_missing_or_forbidden_capability_claims(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: _FakeRunner
+) -> None:
+    """Only the required seven geometries and six advertised outputs can support preflight."""
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert report["blocker_reason"].startswith("capabilities-")
+    assert report["solver_invocations"] == 0
+
+
+def test_manifest_pointer_tamper_is_strictly_rejected_and_publishes_blocked_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Manifest pointers cannot redirect audits away from the seed-authenticated 30+14 plan."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+    from scripts.progressive_s1_analysis import canonical_json_bytes
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    manifest["invocation_plan"] = manifest["case_matrix"]
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+
+    with pytest.raises(ValueError, match="invocation.plan|identity DAG"):
+        campaign._validated_manifest(campaign_root)
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    report = _load(preflight_root / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert "manifest-identity" in report["blocker_reason"]
+    assert len(report["geometry_audit"]) == 44
+
+
+def test_self_consistent_seed_cannot_authenticate_false_nested_solver_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hashing a false inventory into a new seed cannot bypass its frozen inner aggregate/source closure."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+    from scripts.progressive_s1_analysis import canonical_json_bytes, file_ref
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    inventory_path = campaign_root / "solver-source-inventory.json"
+    inventory = _load(inventory_path)
+    inventory["aggregate_sha256"] = "0" * 64
+    inventory_path.write_bytes(canonical_json_bytes(inventory))
+    replacement = file_ref(campaign_root, inventory_path)
+    frozen = manifest["campaign_seed"]["frozen_input_inventory"]
+    frozen[frozen.index(next(item for item in frozen if item["relative_path"] == "solver-source-inventory.json"))] = replacement
+    new_id = "s1c-" + hashlib.sha256(canonical_json_bytes(manifest["campaign_seed"])).hexdigest()
+    new_root = campaign_root.parent / new_id
+    manifest["campaign_id"] = new_id
+    manifest["campaign_root"] = str(new_root)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+    os.rename(campaign_root, new_root)
+
+    with pytest.raises(ValueError, match="solver.*inventory|identity DAG"):
+        campaign._validated_manifest(new_root)
+    report = _load(_preflight(new_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert "solver-inventory" in report["blocker_reason"]
 
 
 def test_preflight_schema_and_environments_are_exact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -381,6 +542,139 @@ def test_preflight_schema_and_environments_are_exact(tmp_path: Path, monkeypatch
     assert "scipy" not in expected["producer_environment"]["packages"]
     assert report["lineage_audit"]["status"] == "passed"
     assert report["lineage_audit"]["blocker_reasons"] == []
+
+
+def test_preflight_report_authority_identities_and_nested_schemas_recompute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every nested evidence object and both content identities use the exact frozen schemas."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes, validate_file_ref
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    report = _load(preflight_root / "preflight-report.json")
+    authority = _load(preflight_root / "preflight-authority.json")
+    preflight_id = report.pop("preflight_id")
+    expected_preflight_id = (
+        "s1p-20260823T123456123456Z-" + hashlib.sha256(canonical_json_bytes(report)).hexdigest()
+    )
+    assert preflight_id == expected_preflight_id
+    authority_id = authority.pop("authority_id")
+    assert authority_id == "s1pa-" + hashlib.sha256(canonical_json_bytes(authority)).hexdigest()
+    authority["authority_id"] = authority_id
+    report["preflight_id"] = preflight_id
+    assert validate_file_ref(campaign_root, authority["preflight_report"]) == preflight_root / "preflight-report.json"
+
+    lineage = report["lineage_audit"]
+    assert set(lineage) == {"status", "blocker_reasons", "solver_source_inventory", "expected", "observed", "gates"}
+    assert set(lineage["expected"]) == {
+        "solver_baseline_commit",
+        "solver_source_sha256",
+        "lock",
+        "producer_environment",
+        "analysis_environment",
+        "background_refs",
+        "spec",
+        "plan",
+        "campaign_code_inventory",
+    }
+    assert set(lineage["observed"]) == {
+        "head_commit",
+        "solver_diff_clean",
+        "solver_source_sha256",
+        "lock",
+        "producer_environment",
+        "analysis_environment",
+        "background_refs",
+        "missing_background_paths",
+        "spec",
+        "plan",
+        "campaign_code_inventory",
+        "missing_campaign_code_paths",
+    }
+    geometry_keys = {
+        "case_id",
+        "input",
+        "status",
+        "blocker_reason",
+        "nominal_area_um2",
+        "realized_area_um2",
+        "relative_area_error",
+        "realized_centroid_um",
+        "bounds_um",
+        "domain_bounds_um",
+        "strictly_contained",
+        "minimum_gap_um",
+        "geometry_connectivity",
+    }
+    assert all(set(entry) == geometry_keys for entry in report["geometry_audit"])
+    assert all(set(entry) == {"argv", "exit_code", "stdout_utf8", "stderr_utf8", "parsed"} for entry in report["checks"])
+    assert all(set(entry) == {"name", "passed", "expected", "observed", "reason"} for entry in lineage["gates"])
+    assert all(set(entry) == {"base_role", "path", "bytes", "sha256", "source_commit"} for entry in report["preflight_code_inventory"])
+
+
+@pytest.mark.parametrize(
+    ("defect", "failed_gate"),
+    [
+        ("lock", "lock"),
+        ("solver", "solver-source-sha256"),
+        ("background", "background-refs"),
+        ("spec", "spec"),
+        ("plan", "plan"),
+        ("environment", "producer-environment"),
+    ],
+)
+def test_preflight_blocks_each_frozen_lineage_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    defect: str,
+    failed_gate: str,
+) -> None:
+    """Lock, solver, background, copied docs, and environment are independent fail-closed gates."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    if defect == "lock":
+        real_source_ref = campaign.source_ref
+
+        def changed_lock_ref(base_role: str, base: Path, path: Path, commit: str | None) -> dict[str, object]:
+            record = real_source_ref(base_role, base, path, commit)
+            if Path(path).name == "requirements-linux-2d.lock":
+                record["sha256"] = "0" * 64
+            return record
+
+        monkeypatch.setattr(campaign, "source_ref", changed_lock_ref)
+    elif defect == "solver":
+        monkeypatch.setattr(
+            campaign,
+            "solver_source_identity",
+            lambda _root: {"aggregate_sha256": "0" * 64, "files": [], "algorithm": "sha256"},
+        )
+    elif defect == "background":
+        real_validate = campaign.validate_source_ref
+
+        def missing_background(record: object, bases: Mapping[str, Path]) -> Path:
+            if isinstance(record, dict) and record.get("base_role") == "results-root":
+                raise FileNotFoundError("injected missing background")
+            return real_validate(record, bases)
+
+        monkeypatch.setattr(campaign, "validate_source_ref", missing_background)
+    elif defect in {"spec", "plan"}:
+        manifest = _load(campaign_root / "campaign-manifest.json")
+        key = "frozen_spec" if defect == "spec" else "frozen_plan"
+        path = campaign_root / manifest[key]["relative_path"]
+        path.write_bytes(path.read_bytes() + b"tamper")
+    else:
+        observed = campaign._observed_producer_environment()
+        observed["packages"] = {**observed["packages"], "numpy": "0.0.0"}
+        monkeypatch.setattr(campaign, "_observed_producer_environment", lambda: observed)
+
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    gates = {gate["name"]: gate for gate in report["lineage_audit"]["gates"]}
+    assert gates[failed_gate]["passed"] is False
+    assert gates[failed_gate]["expected"] != gates[failed_gate]["observed"]
 
 
 def test_blocked_preflight_preserves_partial_evidence_and_is_permanent(
@@ -437,7 +731,7 @@ def test_preflight_atomic_publication_quarantines_pre_rename_crash(
     campaign_root = _materialize(tmp_path, monkeypatch)
     monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
     monkeypatch.setattr(campaign, "_utc_now", lambda: "2026-08-23T12:34:56.123456Z")
-    real_rename = os.rename
+    real_rename = campaign._rename_directory_noreplace
     injected = False
 
     def crash_preflight_rename(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
@@ -447,7 +741,7 @@ def test_preflight_atomic_publication_quarantines_pre_rename_crash(
             raise RuntimeError("injected pre-rename crash")
         real_rename(source, target)
 
-    monkeypatch.setattr(campaign.os, "rename", crash_preflight_rename)
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", crash_preflight_rename)
     with pytest.raises(RuntimeError, match="injected"):
         campaign.run_preflight(campaign_root)
     assert injected
@@ -457,7 +751,7 @@ def test_preflight_atomic_publication_quarantines_pre_rename_crash(
     assert (quarantines[0] / "preflight-report.json").is_file()
     assert (quarantines[0] / "preflight-authority.json").is_file()
 
-    monkeypatch.setattr(campaign.os, "rename", real_rename)
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", real_rename)
     assert campaign.run_preflight(campaign_root) == campaign_root / "preflight/authoritative"
 
 
@@ -469,14 +763,14 @@ def test_materialize_atomic_publication_never_exposes_half_campaign(
 
     output_root = tmp_path / "campaigns"
     monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
-    real_rename = os.rename
+    real_rename = campaign._rename_directory_noreplace
 
     def crash_before_rename(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
         if Path(source).name.startswith(".s1-campaign-quarantine-"):
             raise RuntimeError("injected materialize crash")
         real_rename(source, target)
 
-    monkeypatch.setattr(campaign.os, "rename", crash_before_rename)
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", crash_before_rename)
     with pytest.raises(RuntimeError, match="injected"):
         campaign.materialize_campaign(output_root, SPEC_PATH, PLAN_PATH)
     assert not list(output_root.glob("s1c-*"))
@@ -484,8 +778,142 @@ def test_materialize_atomic_publication_never_exposes_half_campaign(
     assert len(quarantines) == 1
     assert (quarantines[0] / "campaign-manifest.json").is_file()
 
-    monkeypatch.setattr(campaign.os, "rename", real_rename)
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", real_rename)
     published = campaign.materialize_campaign(output_root, SPEC_PATH, PLAN_PATH)
     assert published.is_dir()
     with pytest.raises(FileExistsError):
         campaign.materialize_campaign(output_root, SPEC_PATH, PLAN_PATH)
+
+
+def test_campaign_publication_does_not_replace_target_created_after_precheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A racing empty campaign directory remains untouched by atomic no-replace publication."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runner = _FakeRunner()
+    monkeypatch.setattr(campaign, "_RUN", runner)
+    output_root = tmp_path / "campaigns"
+    first = campaign.materialize_campaign(output_root, SPEC_PATH, PLAN_PATH)
+    expected_target = output_root / first.name
+    shutil.rmtree(first)
+    real_publish = campaign._rename_directory_noreplace
+
+    def create_racing_target(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
+        Path(target).mkdir()
+        real_publish(source, target)
+
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", create_racing_target)
+    with pytest.raises(FileExistsError):
+        campaign.materialize_campaign(output_root, SPEC_PATH, PLAN_PATH)
+    assert expected_target.is_dir()
+    assert list(expected_target.iterdir()) == []
+
+
+def test_preflight_no_replace_race_and_post_rename_state_are_exclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Authority publication never replaces a racing target; post-rename failure is fully published."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    monkeypatch.setattr(campaign, "_RUN", runner)
+    monkeypatch.setattr(campaign, "_utc_now", lambda: "2026-08-23T12:34:56.123456Z")
+    target = campaign_root / "preflight/authoritative"
+    real_publish = campaign._rename_directory_noreplace
+
+    def create_racing_target(source: str | os.PathLike[str], destination: str | os.PathLike[str]) -> None:
+        Path(destination).mkdir()
+        real_publish(source, destination)
+
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", create_racing_target)
+    with pytest.raises(FileExistsError):
+        campaign.run_preflight(campaign_root)
+    assert list(target.iterdir()) == []
+    target.rmdir()
+
+    def publish_then_crash(source: str | os.PathLike[str], destination: str | os.PathLike[str]) -> None:
+        real_publish(source, destination)
+        raise RuntimeError("injected post-rename crash")
+
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", publish_then_crash)
+    with pytest.raises(RuntimeError, match="post-rename"):
+        campaign.run_preflight(campaign_root)
+    assert {path.name for path in target.iterdir()} == {"preflight-report.json", "preflight-authority.json"}
+    monkeypatch.setattr(campaign, "_rename_directory_noreplace", real_publish)
+    with pytest.raises(FileExistsError):
+        campaign.run_preflight(campaign_root)
+
+
+def test_git_audit_exception_publishes_canonical_blocked_partial_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An internal lineage command exception is evidence, not an aborted preflight."""
+    class _AuditExceptionRunner(_FakeRunner):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Completed:
+            args = [str(part) for part in argv]
+            if "status" in args and "--porcelain" in args:
+                raise OSError("injected git audit failure")
+            return super().__call__(argv, **kwargs)
+
+    runner = _AuditExceptionRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert report["solver_invocations"] == 0
+    assert len(report["checks"]) == 7
+    assert len(report["geometry_audit"]) == 44
+    assert report["lineage_audit"]["status"] == "failed"
+    assert "audit-exception" in ";".join(report["lineage_audit"]["blocker_reasons"])
+    assert all(set(gate) == {"name", "passed", "expected", "observed", "reason"} for gate in report["lineage_audit"]["gates"])
+
+
+def test_malformed_lineage_expected_still_publishes_exact_blocked_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Malformed expected lineage is never copied as though it were canonical blocked evidence."""
+    from scripts.progressive_s1_analysis import canonical_json_bytes
+
+    runner = _FakeRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    manifest_path = campaign_root / "campaign-manifest.json"
+    manifest = _load(manifest_path)
+    del manifest["lineage_expected"]["plan"]
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert set(report["lineage_audit"]["expected"]) == {
+        "solver_baseline_commit",
+        "solver_source_sha256",
+        "lock",
+        "producer_environment",
+        "analysis_environment",
+        "background_refs",
+        "spec",
+        "plan",
+        "campaign_code_inventory",
+    }
+    assert "manifest-identity:lineage-expected-schema" in report["blocker_reason"]
+
+
+def test_nonfinite_command_json_is_preserved_as_blocked_command_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NaN from a subprocess cannot abort canonical report encoding or be treated as parsed evidence."""
+    class _NonfiniteRunner(_FakeRunner):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Completed:
+            args = [str(part) for part in argv]
+            if args[-1] == "capabilities":
+                self.calls.append(args)
+                return _Completed(args, 0, '{"schema_version":1,"geometries":{},"outputs":{},"bad":NaN}')
+            return super().__call__(argv, **kwargs)
+
+    runner = _NonfiniteRunner()
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    assert report["capabilities"]["parsed"] is None
+    assert report["capabilities"]["stdout_utf8"].endswith("NaN}")
+    assert _load(campaign_root / "preflight/authoritative/preflight-authority.json")["status"] == "blocked"
