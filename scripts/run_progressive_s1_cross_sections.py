@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Materialize and preflight the immutable progressive S1 campaign.
+"""Materialize, authorize, and execute the immutable progressive S1 campaign.
 
-Both commands are zero-simulation operations.  In particular, this module only
-uses the stable launcher's ``capabilities`` and ``check`` commands and never
-imports the solver workflow.
+Producer execution is confined to the frozen ``bin/notes7-modes solve``
+subprocess contract.  Campaign orchestration never imports or changes solver
+workflow code.
 """
 
 from __future__ import annotations
@@ -23,9 +23,11 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Callable, Iterable, Mapping, Sequence
 
 from shapely.geometry import box
@@ -35,10 +37,18 @@ from experiments.maxwell_modes.artifacts import case_fingerprint
 from experiments.maxwell_modes.geometry import build_regions
 from experiments.maxwell_modes.schema import load_case, validate_case
 from scripts.progressive_s1_analysis import (
+    CommonFailureEvidence,
+    audit_anchor_seed_contract,
     canonical_json_bytes,
+    common_failure_evidence,
+    count_claim_events,
+    count_retry_claims,
     file_ref,
     file_ref_from_bytes,
+    reduce_common_blocker,
+    sampled_poynting_evidence,
     source_ref,
+    validate_bundle,
     validate_file_ref,
     validate_source_ref,
 )
@@ -171,6 +181,215 @@ EXPECTED_BACKGROUND_HASHES = {
 }
 
 _RUN: Callable[..., object] | None = None
+_POPEN: Callable[..., object] | None = None
+
+AUTHORIZATION_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "campaign_root",
+        "stage",
+        "allowed_actions",
+        "preflight_id",
+        "preflight_report",
+        "anchor_analysis_manifest",
+        "anchor_decision",
+        "claim_count_before",
+        "max_new_claims",
+        "campaign_claim_ceiling",
+        "authorization_message_utf8",
+        "authorization_message_sha256",
+        "authorized_at_utc",
+        "authorization_id",
+    }
+)
+TERMINATION_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "preflight_report",
+        "ledger_tail",
+        "phase_at_request",
+        "claims_at_request",
+        "termination_message_utf8",
+        "termination_message_sha256",
+        "requested_at_utc",
+        "termination_id",
+    }
+)
+PREFLIGHT_AUTHORITY_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "preflight_id",
+        "preflight_report",
+        "status",
+        "created_at_utc",
+        "authority_id",
+    }
+)
+PREFLIGHT_REPORT_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "created_at_utc",
+        "campaign_manifest",
+        "preflight_code_inventory",
+        "capabilities",
+        "checks",
+        "geometry_audit",
+        "lineage_audit",
+        "solver_invocations",
+        "status",
+        "blocker_reason",
+        "preflight_id",
+    }
+)
+ANCHOR_DECISION_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "analysis_id",
+        "case_id",
+        "conclusion",
+        "reason_code",
+        "gate_record_refs",
+        "old_1c_comparison",
+        "claims_used",
+        "main_enabled",
+        "decision_id",
+    }
+)
+ADAPTIVE_SELECTION_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "created_at_utc",
+        "source_analysis_id",
+        "source_analysis_manifest",
+        "candidate_scores",
+        "selected",
+        "selection_id",
+    }
+)
+SELECTED_SPEC_KEYS = frozenset(
+    {
+        "rank",
+        "case_id",
+        "kind",
+        "planned_id",
+        "level_id",
+        "input_sha256",
+        "case_fingerprint",
+    }
+)
+CANDIDATE_SCORE_KEYS = frozenset(
+    {"case_id", "mesh_score", "domain_score", "score", "kind", "rank"}
+)
+PHASE_PARENT_KEYS = frozenset(
+    {
+        "preflight_report",
+        "authorization",
+        "anchor_analysis_manifest",
+        "anchor_decision",
+        "fixed_analysis_manifest",
+        "adaptive_selection",
+        "case_analysis_manifests",
+    }
+)
+RETRY_PARENT_KEYS = frozenset({"attempt_id", "claim_event", "finish_event"})
+DIRECTORY_REF_KEYS = frozenset({"relative_path"})
+PUBLISHED_BUNDLE_KEYS = frozenset({"directory", "manifest"})
+CLAIM_EVENT_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "ordinal",
+        "ledger_tail",
+        "attempt_id",
+        "planned_id",
+        "attempt_number",
+        "retry_parent",
+        "phase",
+        "authorization_id",
+        "authorization_sha256",
+        "phase_parent_refs",
+        "input_sha256",
+        "case_fingerprint",
+        "command",
+        "solver_source_sha256",
+        "campaign_code_commit",
+        "claimed_at_utc",
+        "event_id",
+    }
+)
+SPAWN_EVENT_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "ordinal",
+        "attempt_id",
+        "claim_event_id",
+        "claim_event_ref",
+        "pid",
+        "spawned_at_utc",
+        "event_id",
+    }
+)
+FINISH_EVENT_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "ordinal",
+        "attempt_id",
+        "claim_event_id",
+        "claim_event_ref",
+        "spawn_event_ref",
+        "finished_at_utc",
+        "duration_s",
+        "outcome",
+        "process_started",
+        "exit_code",
+        "stdout",
+        "stderr",
+        "producer_status",
+        "bundle_status",
+        "published_bundle",
+        "quarantine_path",
+        "reason_code",
+        "event_id",
+    }
+)
+EVENT_KINDS = frozenset({"claim", "spawn", "finish"})
+BUNDLE_STATUSES = frozenset(
+    {
+        "accepted",
+        "rejected-physics",
+        "grid-sensitive",
+        "sensitivity-failed",
+        "measurement-invalid",
+        "failed",
+        "unsupported",
+    }
+)
+ANCHOR_TERMINAL_REASONS = (
+    "artifact-",
+    "measurement-",
+    "producer-bundle-incomplete",
+    "producer-process-failed",
+    "producer-output-invalid",
+    "spawn-failed",
+    "anchor-seed-contract-invalid",
+)
 
 
 def _sha256(data: bytes) -> str:
@@ -245,9 +464,12 @@ def _rename_directory_noreplace(source: str | os.PathLike[str], target: str | os
 def _exclusive_lock(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
-            yield
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f"campaign lock is busy: {path}") from error
+        try:
+            yield handle.fileno()
         finally:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
@@ -1707,6 +1929,7 @@ def run_preflight(campaign_root: Path) -> Path:
     authority_root = root / "preflight/authoritative"
     lock_path = root / "ledger/run.lock"
     with _exclusive_lock(lock_path):
+        _require_nonterminal(root)
         if authority_root.exists():
             raise FileExistsError(f"authoritative preflight already exists: {authority_root}")
         try:
@@ -1752,8 +1975,2104 @@ def run_preflight(campaign_root: Path) -> Path:
     return authority_root
 
 
+def _strict_json_object(path: Path, label: str) -> dict[str, object]:
+    def reject_constant(value: str) -> object:
+        raise ValueError(f"{label} contains non-finite JSON constant {value}")
+
+    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} contains duplicate key {key!r}")
+            result[key] = value
+        return result
+
+    raw = path.read_bytes()
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{label} is not UTF-8") from error
+    try:
+        value = json.loads(
+            decoded,
+            parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicates,
+        )
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{label} is not valid JSON") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a JSON object")
+    if raw != canonical_json_bytes(value):
+        raise ValueError(f"{label} is not in canonical JSON byte form")
+    return value
+
+
+def _require_exact_keys(record: object, keys: frozenset[str], label: str) -> Mapping[str, object]:
+    if not isinstance(record, Mapping) or set(record) != keys:
+        raise ValueError(f"{label} has the wrong exact key set")
+    return record
+
+
+def _require_content_id(record: Mapping[str, object], id_key: str, prefix: str, label: str) -> None:
+    identifier = record.get(id_key)
+    if not isinstance(identifier, str):
+        raise ValueError(f"{label} {id_key} must be a string")
+    payload = {key: deepcopy(value) for key, value in record.items() if key != id_key}
+    expected = prefix + _sha256(canonical_json_bytes(payload))
+    if identifier != expected:
+        raise ValueError(f"{label} {id_key} does not match its payload")
+
+
+def _terminal_authority_present(campaign_root: Path) -> bool:
+    return (campaign_root / "reports/authoritative").exists()
+
+
+def _require_nonterminal(campaign_root: Path) -> None:
+    if _terminal_authority_present(campaign_root):
+        raise ValueError("campaign has fixed terminal authority")
+
+
+def _termination_path(campaign_root: Path) -> Path:
+    return campaign_root / "frozen-inputs/termination-request.json"
+
+
+def _require_not_terminated(campaign_root: Path) -> None:
+    if _termination_path(campaign_root).exists():
+        raise ValueError("campaign has an immutable termination request")
+
+
+def _read_message_file(path: Path, label: str) -> tuple[str, str]:
+    lexical = Path(path).absolute()
+    if lexical.is_symlink() or not lexical.is_file():
+        raise ValueError(f"{label} must be an exact regular message file")
+    raw = lexical.read_bytes()
+    try:
+        message = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{label} must contain UTF-8") from error
+    if not message:
+        raise ValueError(f"{label} must not be empty")
+    return message, _sha256(raw)
+
+
+def _publish_new_file(target: Path, data: bytes) -> None:
+    """Publish one fixed record with a same-filesystem no-replace hard link."""
+    destination = Path(target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"immutable target already exists: {destination}")
+    quarantine = Path(tempfile.mkdtemp(prefix=".s1-fixed-record-quarantine-", dir=destination.parents[2]))
+    source = quarantine / destination.name
+    published = False
+    try:
+        _write_bytes(source, data)
+        os.link(source, destination, follow_symlinks=False)
+        _fsync_directory(destination.parent)
+        published = True
+    finally:
+        if published:
+            shutil.rmtree(quarantine)
+
+
+def _validate_preflight(
+    campaign_root: Path,
+    preflight_root: Path | None = None,
+    *,
+    require_accepted: bool = True,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    manifest = _validated_manifest(campaign_root)
+    fixed_root = campaign_root / "preflight/authoritative"
+    candidate = fixed_root if preflight_root is None else Path(preflight_root)
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"preflight authority is missing: {candidate}") from error
+    if resolved != fixed_root.resolve(strict=True):
+        raise ValueError("preflight root is not the campaign's fixed authority")
+    report_path = resolved / "preflight-report.json"
+    authority_path = resolved / "preflight-authority.json"
+    report = _strict_json_object(report_path, "preflight report")
+    authority = _strict_json_object(authority_path, "preflight authority")
+    _require_exact_keys(report, PREFLIGHT_REPORT_KEYS, "preflight report")
+    _require_exact_keys(authority, PREFLIGHT_AUTHORITY_KEYS, "preflight authority")
+    _require_content_id(authority, "authority_id", "s1pa-", "preflight authority")
+    if authority["schema_version"] != 1 or authority["kind"] != "progressive-s1-preflight-authority":
+        raise ValueError("preflight authority schema is invalid")
+    if report.get("schema_version") != 1 or report.get("kind") != "progressive-s1-preflight-seed":
+        raise ValueError("preflight report schema is invalid")
+    if report.get("campaign_id") != manifest["campaign_id"] or authority["campaign_id"] != manifest["campaign_id"]:
+        raise ValueError("preflight campaign identity mismatch")
+    preflight_id = report.get("preflight_id")
+    if not isinstance(preflight_id, str):
+        raise ValueError("preflight report has no valid ID")
+    report_seed = {key: deepcopy(value) for key, value in report.items() if key != "preflight_id"}
+    expected_preflight_id = f"s1p-{_compact_utc(str(report.get('created_at_utc')))}-{_sha256(canonical_json_bytes(report_seed))}"
+    if preflight_id != expected_preflight_id or authority["preflight_id"] != preflight_id:
+        raise ValueError("preflight ID mismatch")
+    expected_report_ref = file_ref(campaign_root, report_path)
+    if authority["preflight_report"] != expected_report_ref:
+        raise ValueError("preflight authority does not bind the exact report")
+    validate_file_ref(campaign_root, authority["preflight_report"])
+    expected_manifest_ref = file_ref(campaign_root, campaign_root / "campaign-manifest.json")
+    if report.get("campaign_manifest") != expected_manifest_ref:
+        raise ValueError("preflight does not bind the current campaign manifest")
+    if report.get("preflight_code_inventory") != manifest["lineage_expected"]["campaign_code_inventory"]:
+        raise ValueError("preflight runtime inventory mismatch")
+    lineage = report.get("lineage_audit")
+    if not isinstance(lineage, Mapping) or lineage.get("expected") != manifest["lineage_expected"]:
+        raise ValueError("preflight lineage authority mismatch")
+    if report.get("solver_invocations") != 0:
+        raise ValueError("preflight claimed solver execution")
+    checks = report.get("checks")
+    geometry_audit = report.get("geometry_audit")
+    if not isinstance(checks, list) or len(checks) != len(CASE_IDS):
+        raise ValueError("preflight does not contain exactly seven check records")
+    if not isinstance(geometry_audit, list) or len(geometry_audit) != 44:
+        raise ValueError("preflight does not contain all 44 frozen geometry audits")
+    if authority["status"] != report.get("status"):
+        raise ValueError("preflight authority status mismatch")
+    if require_accepted:
+        if (
+            report.get("status") != "accepted"
+            or report.get("blocker_reason") is not None
+            or lineage.get("status") != "passed"
+            or any(not isinstance(check, Mapping) or check.get("exit_code") != 0 for check in checks)
+            or any(
+                not isinstance(record, Mapping) or record.get("status") != "passed"
+                for record in geometry_audit
+            )
+        ):
+            raise ValueError("preflight authority is blocked")
+    return manifest, report, authority
+
+
+def _validate_analysis_manifest(campaign_root: Path, analysis_root: Path, scope: str) -> tuple[dict[str, object], Path]:
+    lexical = Path(analysis_root).absolute()
+    if any(part.is_symlink() for part in (lexical, *lexical.parents)):
+        raise ValueError("analysis root must not use symlinks")
+    resolved = lexical.resolve(strict=True)
+    try:
+        resolved.relative_to((campaign_root / "analyses").resolve())
+    except ValueError as error:
+        raise ValueError("analysis root is outside the campaign analyses directory") from error
+    path = resolved / "analysis-manifest.json"
+    manifest = _strict_json_object(path, "analysis manifest")
+    campaign_id = _validated_manifest(campaign_root)["campaign_id"]
+    if manifest.get("campaign_id") != campaign_id:
+        raise ValueError("analysis manifest campaign mismatch")
+    analysis_id = manifest.get("analysis_id")
+    if not isinstance(analysis_id, str) or resolved.name != analysis_id:
+        raise ValueError("analysis manifest identity mismatch")
+    seed = manifest.get("analysis_seed")
+    if not isinstance(seed, Mapping):
+        seed = manifest.get("seed")
+    scope_record = seed.get("scope") if isinstance(seed, Mapping) else manifest.get("scope")
+    if not isinstance(scope_record, Mapping) or scope_record.get("kind") != scope:
+        raise ValueError(f"analysis manifest is not {scope} scope")
+    inventory = manifest.get("output_inventory")
+    if inventory is None:
+        inventory = manifest.get("artifact_inventory")
+    if not isinstance(inventory, list):
+        raise ValueError("analysis manifest has no output inventory")
+    for reference in inventory:
+        validate_file_ref(campaign_root, reference)
+    return manifest, path
+
+
+def _validate_anchor_analysis(campaign_root: Path, analysis_root: Path) -> tuple[dict[str, object], dict[str, object]]:
+    manifest, manifest_path = _validate_analysis_manifest(campaign_root, analysis_root, "anchor")
+    decision_path = Path(analysis_root).resolve(strict=True) / "anchor-decision.json"
+    decision = _strict_json_object(decision_path, "anchor decision")
+    _require_exact_keys(decision, ANCHOR_DECISION_KEYS, "anchor decision")
+    decision_payload = {
+        key: deepcopy(value) for key, value in decision.items() if key != "decision_id"
+    }
+    decision_digest = _sha256(canonical_json_bytes(decision_payload))
+    if not isinstance(decision["decision_id"], str) or not decision["decision_id"].endswith(
+        decision_digest
+    ):
+        raise ValueError("anchor decision ID does not match its payload")
+    if (
+        decision["schema_version"] != 1
+        or decision["kind"] != "progressive-s1-anchor-decision"
+        or decision["campaign_id"] != _validated_manifest(campaign_root)["campaign_id"]
+        or decision["analysis_id"] != manifest["analysis_id"]
+        or decision["case_id"] != "s1-rectangle-anchor"
+        or decision["conclusion"] != "accepted"
+        or decision["claims_used"] != 4
+        or decision["main_enabled"] is not True
+    ):
+        raise ValueError("anchor analysis does not enable main")
+    refs = decision["gate_record_refs"]
+    if not isinstance(refs, list):
+        raise ValueError("anchor decision gate_record_refs must be a list")
+    for reference in refs:
+        validate_file_ref(campaign_root, reference)
+    return file_ref(campaign_root, manifest_path), file_ref(campaign_root, decision_path)
+
+
+def _analysis_seed(manifest: Mapping[str, object]) -> Mapping[str, object]:
+    seed = manifest.get("analysis_seed")
+    if not isinstance(seed, Mapping):
+        seed = manifest.get("seed")
+    if not isinstance(seed, Mapping):
+        raise ValueError("analysis manifest has no seed")
+    return seed
+
+
+def _analysis_source_inventory(campaign_root: Path, manifest: Mapping[str, object]) -> list[dict[str, object]]:
+    inventory = _analysis_seed(manifest).get("source_inventory")
+    if not isinstance(inventory, list):
+        raise ValueError("analysis seed has no source inventory")
+    frozen: list[dict[str, object]] = []
+    for reference in inventory:
+        validate_file_ref(campaign_root, reference)
+        frozen.append(dict(reference))
+    return frozen
+
+
+def _case_id_for_claim(plan: Mapping[str, object], claim: Mapping[str, object]) -> str:
+    for collection in (plan["mandatory"], plan["adaptive_templates"]):
+        for entry in collection:
+            if isinstance(entry, Mapping) and entry.get("planned_id") == claim.get("planned_id"):
+                return str(entry["case_id"])
+    raise ValueError("claim planned ID is absent from the frozen invocation plan")
+
+
+def _serialized_common_evidence(
+    campaign_root: Path,
+    value: object,
+    case_id: str,
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> list[CommonFailureEvidence]:
+    candidates: list[object] = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, Mapping):
+            if "common_failure_evidence" in node:
+                raw = node["common_failure_evidence"]
+                if not isinstance(raw, list):
+                    raise ValueError("common_failure_evidence must be a list")
+                candidates.extend(raw)
+            for key, nested in node.items():
+                if key != "common_failure_evidence":
+                    visit(nested)
+        elif isinstance(node, list):
+            for nested in node:
+                visit(nested)
+
+    visit(value)
+    valid_finish_refs: dict[bytes, tuple[str, dict[str, object]]] = {}
+    for slot in ledger:
+        if "finish" not in slot:
+            continue
+        reference = _event_ref(campaign_root, slot["finish"])
+        valid_finish_refs[canonical_json_bytes(reference)] = (
+            _case_id_for_claim(plan, slot["claim"]),
+            reference,
+        )
+    result: list[CommonFailureEvidence] = []
+    exact_keys = {"case_id", "common_failure_key", "triggering_reason_codes", "source_refs"}
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping) or set(candidate) != exact_keys:
+            raise ValueError("serialized common failure evidence has the wrong exact key set")
+        if candidate["case_id"] != case_id:
+            raise ValueError("common failure evidence case does not match its analysis scope")
+        reasons = candidate["triggering_reason_codes"]
+        refs = candidate["source_refs"]
+        if (
+            not isinstance(reasons, list)
+            or reasons != sorted(set(str(reason) for reason in reasons))
+            or not isinstance(refs, list)
+            or not refs
+        ):
+            raise ValueError("common failure evidence lists are not canonical")
+        frozen_refs: list[dict[str, object]] = []
+        for reference in refs:
+            validate_file_ref(campaign_root, reference)
+            identity = canonical_json_bytes(reference)
+            if identity not in valid_finish_refs or valid_finish_refs[identity][0] != case_id:
+                raise ValueError("common failure evidence does not bind a finish for its case")
+            frozen_refs.append(dict(reference))
+        normalized = common_failure_evidence(
+            case_id,
+            [{"reason_codes": list(reasons), "source_refs": frozen_refs}],
+        )
+        matching = [
+            record
+            for record in normalized
+            if record.common_failure_key == candidate["common_failure_key"]
+        ]
+        if len(matching) != 1:
+            raise ValueError("serialized common failure key is not produced by the frozen reducer mapping")
+        expected = matching[0]
+        if (
+            tuple(str(reason) for reason in reasons) != expected.triggering_reason_codes
+            or tuple(canonical_json_bytes(reference) for reference in frozen_refs)
+            != tuple(canonical_json_bytes(reference) for reference in expected.source_refs)
+        ):
+            raise ValueError("serialized common failure evidence is not canonical")
+        result.append(expected)
+    return result
+
+
+def _validate_case_analysis(
+    campaign_root: Path,
+    analysis_root: Path,
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+    *,
+    phases: frozenset[str] = frozenset({"main"}),
+) -> tuple[str, dict[str, object], list[CommonFailureEvidence]]:
+    manifest, manifest_path = _validate_analysis_manifest(campaign_root, analysis_root, "case")
+    scope = _analysis_seed(manifest).get("scope")
+    case_id = scope.get("case_id") if isinstance(scope, Mapping) else None
+    if not isinstance(case_id, str) or case_id == "s1-rectangle-anchor" or case_id not in CASE_IDS:
+        raise ValueError("case analysis has an invalid case scope")
+    source_inventory = _analysis_source_inventory(campaign_root, manifest)
+    source_identities = {canonical_json_bytes(reference) for reference in source_inventory}
+    expected_finish_refs = [
+        _event_ref(campaign_root, slot["finish"])
+        for slot in ledger
+        if "finish" in slot
+        and slot["claim"].get("phase") in phases
+        and _case_id_for_claim(plan, slot["claim"]) == case_id
+    ]
+    if any(canonical_json_bytes(reference) not in source_identities for reference in expected_finish_refs):
+        raise ValueError(f"case analysis for {case_id} is stale at the current ledger tail")
+    qualification_path = Path(analysis_root).resolve(strict=True) / "qualification-evidence.json"
+    records: list[CommonFailureEvidence] = []
+    if qualification_path.is_file():
+        qualification_ref = file_ref(campaign_root, qualification_path)
+        output_inventory = manifest.get("output_inventory", manifest.get("artifact_inventory", []))
+        if qualification_ref not in output_inventory:
+            raise ValueError("case qualification evidence is not bound by its analysis manifest")
+        qualification = _strict_json_object(qualification_path, "case qualification evidence")
+        records = _serialized_common_evidence(campaign_root, qualification, case_id, ledger, plan)
+    return case_id, file_ref(campaign_root, manifest_path), records
+
+
+def _required_main_case_ids(
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> list[str]:
+    required = {
+        _case_id_for_claim(plan, slot["claim"])
+        for slot in ledger
+        if "finish" in slot
+        and slot["claim"].get("phase") == "main"
+        and str(slot["claim"].get("planned_id", "")).endswith("--d6-fine")
+    }
+    return sorted(required)
+
+
+def _phase_common_blocker(
+    campaign_root: Path,
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+    rooted_records: Sequence[CommonFailureEvidence],
+    rooted_case_ids: frozenset[str],
+    *,
+    partial_phase: str,
+) -> str | None:
+    evidence = list(rooted_records)
+    for slot in ledger:
+        if "finish" not in slot or slot["claim"].get("phase") != partial_phase:
+            continue
+        case_id = _case_id_for_claim(plan, slot["claim"])
+        if case_id in rooted_case_ids:
+            continue
+        finish = slot["finish"]
+        evidence.extend(
+            common_failure_evidence(
+                case_id,
+                [
+                    {
+                        "reason_code": finish.get("reason_code"),
+                        "source_refs": [_event_ref(campaign_root, finish)],
+                    }
+                ],
+            )
+        )
+    return reduce_common_blocker(evidence)
+
+
+def _main_phase_parents(
+    campaign_root: Path,
+    authorization_path: Path,
+    authorization: Mapping[str, object],
+    anchor_analysis_root: Path | None,
+    case_analysis_roots: Sequence[Path],
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> dict[str, object]:
+    if anchor_analysis_root is None:
+        raise ValueError("main phase requires the exact anchor analysis root")
+    manifest_ref, decision_ref = _validate_anchor_analysis(campaign_root, anchor_analysis_root)
+    if (
+        manifest_ref != authorization["anchor_analysis_manifest"]
+        or decision_ref != authorization["anchor_decision"]
+    ):
+        raise ValueError("main phase supplied an alternate anchor analysis")
+    if any(slot["claim"].get("phase") == "adaptive" for slot in ledger):
+        raise ValueError("main claims are forbidden after the first adaptive claim")
+    validated: list[tuple[str, dict[str, object], list[CommonFailureEvidence]]] = []
+    for root in case_analysis_roots:
+        validated.append(_validate_case_analysis(campaign_root, Path(root), ledger, plan))
+    case_ids = [item[0] for item in validated]
+    if case_ids != sorted(case_ids) or len(case_ids) != len(set(case_ids)):
+        raise ValueError("case analysis roots must be unique and sorted by case ID")
+    required = _required_main_case_ids(ledger, plan)
+    if case_ids != required:
+        raise ValueError("main phase case analysis roots are missing, extra, or stale")
+    common_records = [record for _, _, records in validated for record in records]
+    blocker = _phase_common_blocker(
+        campaign_root,
+        ledger,
+        plan,
+        common_records,
+        frozenset(case_ids),
+        partial_phase="main",
+    )
+    if blocker is not None:
+        raise ValueError(blocker)
+    parents = {
+        "preflight_report": deepcopy(authorization["preflight_report"]),
+        "authorization": file_ref(campaign_root, Path(authorization_path).resolve(strict=True)),
+        "anchor_analysis_manifest": manifest_ref,
+        "anchor_decision": decision_ref,
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [item[1] for item in validated],
+    }
+    _require_exact_keys(parents, PHASE_PARENT_KEYS, "phase parent refs")
+    return parents
+
+
+def _validate_adaptive_selection(
+    campaign_root: Path,
+    selection_path: Path,
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> tuple[dict[str, object], dict[str, object], list[Mapping[str, object]]]:
+    lexical = Path(selection_path).absolute()
+    if lexical.name != "adaptive-selection.json" or lexical.is_symlink():
+        raise ValueError("adaptive selection must be the exact explicit selection file")
+    selection = _strict_json_object(lexical.resolve(strict=True), "adaptive selection")
+    _require_exact_keys(selection, ADAPTIVE_SELECTION_KEYS, "adaptive selection")
+    _require_content_id(selection, "selection_id", "s1sel-", "adaptive selection")
+    fixed_manifest, fixed_path = _validate_analysis_manifest(campaign_root, lexical.parent, "fixed")
+    fixed_ref = file_ref(campaign_root, fixed_path)
+    if (
+        selection["schema_version"] != 1
+        or selection["kind"] != "progressive-s1-adaptive-selection"
+        or selection["campaign_id"] != _validated_manifest(campaign_root)["campaign_id"]
+        or selection["source_analysis_id"] != fixed_manifest["analysis_id"]
+        or selection["source_analysis_manifest"] != fixed_ref
+    ):
+        raise ValueError("adaptive selection does not bind its fixed analysis")
+    candidate_scores = selection["candidate_scores"]
+    if not isinstance(candidate_scores, list):
+        raise ValueError("adaptive candidate scores must be a list")
+    seen_candidate_cases: set[str] = set()
+    normalized_candidates: list[dict[str, object]] = []
+    for index, record in enumerate(candidate_scores, start=1):
+        candidate = _require_exact_keys(record, CANDIDATE_SCORE_KEYS, "adaptive candidate score")
+        case_id = candidate["case_id"]
+        values = (candidate["mesh_score"], candidate["domain_score"], candidate["score"])
+        if (
+            not isinstance(case_id, str)
+            or case_id == "s1-rectangle-anchor"
+            or case_id not in CASE_IDS
+            or case_id in seen_candidate_cases
+            or isinstance(candidate["rank"], bool)
+            or candidate["rank"] != index
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or float(value) < 0.0
+                or float(value) > 1e12
+                for value in values
+            )
+        ):
+            raise ValueError("adaptive candidate score identity/rank/value is invalid")
+        mesh_score = float(candidate["mesh_score"])
+        domain_score = float(candidate["domain_score"])
+        dominant_kind = (
+            "mesh"
+            if mesh_score > domain_score or abs(mesh_score - domain_score) <= 1e-12
+            else "domain"
+        )
+        if (
+            candidate["kind"] != dominant_kind
+            or float(candidate["score"]) != max(mesh_score, domain_score)
+        ):
+            raise ValueError("adaptive candidate dominant kind/score is invalid")
+        seen_candidate_cases.add(case_id)
+        normalized_candidates.append(dict(candidate))
+    expected_candidate_order = sorted(
+        normalized_candidates,
+        key=lambda record: (-float(record["score"]), str(record["case_id"])),
+    )
+    if [record["case_id"] for record in normalized_candidates] != [
+        record["case_id"] for record in expected_candidate_order
+    ]:
+        raise ValueError("adaptive candidate score ranking is not canonical")
+    selected = selection["selected"]
+    if not isinstance(selected, list) or len(selected) > ADAPTIVE_LIMIT:
+        raise ValueError("adaptive selection exceeds the fixed limit")
+    if len(selected) != min(ADAPTIVE_LIMIT, len(normalized_candidates)):
+        raise ValueError("adaptive selection does not contain the top ranked candidates")
+    templates = {
+        str(entry["planned_id"]): entry
+        for entry in plan["adaptive_templates"]
+        if isinstance(entry, Mapping)
+    }
+    seen_cases: set[str] = set()
+    for index, record in enumerate(selected, start=1):
+        _require_exact_keys(record, SELECTED_SPEC_KEYS, "selected adaptive spec")
+        planned_id = str(record["planned_id"])
+        entry = templates.get(planned_id)
+        if entry is None:
+            raise ValueError("adaptive selection contains an unregistered planned ID")
+        spec = _entry_spec(entry)
+        if (
+            record["rank"] != index
+            or record["rank"] != normalized_candidates[index - 1]["rank"]
+            or record["case_id"] != normalized_candidates[index - 1]["case_id"]
+            or record["kind"] != normalized_candidates[index - 1]["kind"]
+            or record["case_id"] != entry["case_id"]
+            or record["level_id"] != entry["level_id"]
+            or record["input_sha256"] != entry["input"]["sha256"]
+            or record["case_fingerprint"] != entry["case_fingerprint"]
+            or record["kind"] not in {"mesh", "domain"}
+            or ((record["kind"] == "mesh") != (spec.level.level_id == "m1-ultrafine"))
+            or str(record["case_id"]) in seen_cases
+        ):
+            raise ValueError("selected adaptive spec does not match its frozen template/rank")
+        seen_cases.add(str(record["case_id"]))
+    return selection, fixed_ref, selected
+
+
+def _adaptive_phase_parents(
+    campaign_root: Path,
+    authorization_path: Path,
+    authorization: Mapping[str, object],
+    anchor_analysis_root: Path | None,
+    case_analysis_roots: Sequence[Path],
+    selection_path: Path | None,
+    ledger: Sequence[Mapping[str, object]],
+    plan: Mapping[str, object],
+) -> tuple[dict[str, object], list[Mapping[str, object]]]:
+    if case_analysis_roots:
+        raise ValueError("adaptive phase forbids case analysis root arguments")
+    if anchor_analysis_root is None or selection_path is None:
+        raise ValueError("adaptive phase requires anchor analysis and fixed selection")
+    anchor_manifest, anchor_decision = _validate_anchor_analysis(campaign_root, anchor_analysis_root)
+    if (
+        anchor_manifest != authorization["anchor_analysis_manifest"]
+        or anchor_decision != authorization["anchor_decision"]
+    ):
+        raise ValueError("adaptive phase supplied an alternate anchor analysis")
+    selection, fixed_manifest, selected = _validate_adaptive_selection(
+        campaign_root, selection_path, ledger, plan
+    )
+    # Reuse the same reducer over immutable adaptive finish evidence.  Fixed case
+    # roots are revalidated by the fixed-analysis source inventory when present.
+    fixed_record = _strict_json_object(
+        validate_file_ref(campaign_root, fixed_manifest), "fixed analysis manifest"
+    )
+    fixed_sources = _analysis_source_inventory(campaign_root, fixed_record)
+    fixed_source_identities = {canonical_json_bytes(reference) for reference in fixed_sources}
+    main_first = _first_attempt_slots(ledger, "main")
+    expected_main_ids = [
+        str(entry["planned_id"])
+        for entry in plan["mandatory"]
+        if isinstance(entry, Mapping) and entry.get("phase") == "main"
+    ]
+    if set(main_first) != set(expected_main_ids) or any(
+        "finish" not in main_first[planned_id] for planned_id in expected_main_ids
+    ):
+        raise ValueError("adaptive-before-fixed-selection: mandatory main first pass is incomplete")
+    for slot in ledger:
+        if slot["claim"].get("phase") == "adaptive":
+            continue
+        for event in slot.values():
+            if canonical_json_bytes(_event_ref(campaign_root, event)) not in fixed_source_identities:
+                raise ValueError("main claim exists after the fixed selection ledger tail")
+    events = [event for slot in ledger for event in slot.values()]
+    if _eligible_retry_ids(plan, ledger, "main") and count_retry_claims(events) < RETRY_LIMIT:
+        raise ValueError("adaptive-before-fixed-selection: deterministic main retry sweep is incomplete")
+    case_manifest_refs = [
+        reference
+        for reference in fixed_sources
+        if str(reference.get("relative_path", "")).endswith("/analysis-manifest.json")
+    ]
+    rooted: list[CommonFailureEvidence] = []
+    rooted_cases: set[str] = set()
+    for reference in case_manifest_refs:
+        path = validate_file_ref(campaign_root, reference)
+        candidate_manifest = _strict_json_object(path, "fixed analysis source manifest")
+        candidate_scope = _analysis_seed(candidate_manifest).get("scope")
+        if not isinstance(candidate_scope, Mapping) or candidate_scope.get("kind") != "case":
+            continue
+        case_id, _, records = _validate_case_analysis(
+            campaign_root,
+            path.parent,
+            ledger,
+            plan,
+            phases=frozenset({"main"}),
+        )
+        if case_id in rooted_cases:
+            raise ValueError("fixed analysis binds duplicate case roots")
+        rooted_cases.add(case_id)
+        rooted.extend(records)
+    if rooted_cases != set(_required_main_case_ids(ledger, plan)):
+        raise ValueError("fixed analysis does not bind the exact final case roots")
+    blocker = _phase_common_blocker(
+        campaign_root,
+        ledger,
+        plan,
+        rooted,
+        frozenset(),
+        partial_phase="adaptive",
+    )
+    if blocker is not None:
+        raise ValueError(blocker)
+    parents = {
+        "preflight_report": deepcopy(authorization["preflight_report"]),
+        "authorization": file_ref(campaign_root, Path(authorization_path).resolve(strict=True)),
+        "anchor_analysis_manifest": anchor_manifest,
+        "anchor_decision": anchor_decision,
+        "fixed_analysis_manifest": fixed_manifest,
+        "adaptive_selection": file_ref(campaign_root, Path(selection_path).resolve(strict=True)),
+        "case_analysis_manifests": [],
+    }
+    return parents, list(selected)
+
+
+def _fixed_authorization_path(campaign_root: Path, stage: str) -> Path:
+    return campaign_root / f"frozen-inputs/authorization-{stage}.json"
+
+
+def _event_payload_id(record: Mapping[str, object]) -> str:
+    payload = {key: deepcopy(value) for key, value in record.items() if key != "event_id"}
+    return f"s1e-{record['ordinal']}-{record['kind']}-{_sha256(canonical_json_bytes(payload))}"
+
+
+def _event_ref(campaign_root: Path, event: Mapping[str, object]) -> dict[str, object]:
+    return file_ref(campaign_root, campaign_root / f"ledger/events/{event['event_id']}.json")
+
+
+def _append_event(campaign_root: Path, payload: Mapping[str, object]) -> Path:
+    """Atomically append a hash-addressed ledger event while the caller holds run.lock."""
+    event = dict(payload)
+    if "event_id" in event:
+        raise ValueError("event payload must exclude event_id")
+    if event.get("kind") not in EVENT_KINDS:
+        raise ValueError("event kind is invalid")
+    event["event_id"] = _event_payload_id(event)
+    events_root = campaign_root / "ledger/events"
+    events_root.mkdir(parents=True, exist_ok=True)
+    target = events_root / f"{event['event_id']}.json"
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f"immutable ledger event already exists: {target}")
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".s1-event-", dir=events_root)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(canonical_json_bytes(event))
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"immutable ledger event already exists: {target}")
+        os.replace(temporary, target)
+        _fsync_directory(events_root)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return target
+
+
+def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]:
+    events_root = campaign_root / "ledger/events"
+    if not events_root.exists():
+        return []
+    if events_root.is_symlink() or not events_root.is_dir():
+        raise ValueError("ledger events path is invalid")
+    campaign_manifest = _validated_manifest(campaign_root)
+    campaign_id = campaign_manifest["campaign_id"]
+    plan = _invocation_plan(campaign_root, campaign_manifest)
+    entries = {
+        str(entry["planned_id"]): entry
+        for collection in (plan["mandatory"], plan["adaptive_templates"])
+        for entry in collection
+        if isinstance(entry, Mapping)
+    }
+    grouped: dict[int, dict[str, dict[str, object]]] = {}
+    for path in sorted(events_root.iterdir(), key=lambda item: item.name.encode("utf-8")):
+        if path.is_symlink() or not path.is_file() or path.suffix != ".json":
+            raise ValueError("ledger contains a non-event entry")
+        event = _strict_json_object(path, "ledger event")
+        kind = event.get("kind")
+        keys = {"claim": CLAIM_EVENT_KEYS, "spawn": SPAWN_EVENT_KEYS, "finish": FINISH_EVENT_KEYS}.get(str(kind))
+        if keys is None:
+            raise ValueError("ledger event kind is invalid")
+        _require_exact_keys(event, keys, f"{kind} event")
+        if event["schema_version"] != 1 or event["campaign_id"] != campaign_id:
+            raise ValueError("ledger event campaign/schema mismatch")
+        ordinal = event["ordinal"]
+        if isinstance(ordinal, bool) or not isinstance(ordinal, int) or ordinal < 1:
+            raise ValueError("ledger ordinal is invalid")
+        if event["event_id"] != _event_payload_id(event) or path.name != f"{event['event_id']}.json":
+            raise ValueError("ledger event ID/path mismatch")
+        slot = grouped.setdefault(ordinal, {})
+        if kind in slot:
+            raise ValueError("ledger has duplicate event kind for an ordinal")
+        slot[str(kind)] = event
+    if sorted(grouped) != list(range(1, len(grouped) + 1)):
+        raise ValueError("ledger ordinals are not continuous")
+    ledger: list[dict[str, dict[str, object]]] = []
+    by_planned: dict[str, list[dict[str, dict[str, object]]]] = {}
+    for ordinal in range(1, len(grouped) + 1):
+        slot = grouped[ordinal]
+        if "claim" not in slot:
+            raise ValueError("ledger contains an orphan spawn/finish event")
+        claim = slot["claim"]
+        planned_id = claim["planned_id"]
+        if not isinstance(planned_id, str) or planned_id not in entries:
+            raise ValueError("claim planned ID is not frozen")
+        entry = entries[planned_id]
+        phase = claim["phase"]
+        if phase not in {"anchor", "main", "adaptive"} or phase != entry["phase"]:
+            raise ValueError("claim phase does not match its frozen planned entry")
+        attempt_number = claim["attempt_number"]
+        if isinstance(attempt_number, bool) or attempt_number not in {1, 2}:
+            raise ValueError("claim attempt number is invalid")
+        expected_attempt_id = f"s1t-{ordinal:04d}-{attempt_number:02d}-{planned_id}"
+        if claim["attempt_id"] != expected_attempt_id:
+            raise ValueError("claim attempt ID is invalid")
+        if any(
+            not isinstance(claim[key], str) or not claim[key]
+            for key in (
+                "authorization_id",
+                "authorization_sha256",
+                "input_sha256",
+                "case_fingerprint",
+                "solver_source_sha256",
+                "campaign_code_commit",
+                "claimed_at_utc",
+            )
+        ):
+            raise ValueError("claim string fields are invalid")
+        expected_command = [
+            "bin/notes7-modes",
+            "solve",
+            str(validate_file_ref(campaign_root, entry["input"])),
+            "--output",
+            str(_attempt_root(campaign_root, expected_attempt_id) / "producer"),
+        ]
+        if (
+            claim["input_sha256"] != entry["input"]["sha256"]
+            or claim["case_fingerprint"] != entry["case_fingerprint"]
+            or claim["command"] != expected_command
+            or claim["solver_source_sha256"] != campaign_manifest["campaign_seed"]["solver_source_sha256"]
+            or claim["campaign_code_commit"] != campaign_manifest["campaign_seed"]["campaign_code_commit"]
+        ):
+            raise ValueError("claim frozen input/source/command contract mismatch")
+        if ordinal > 1 and "finish" not in ledger[-1]:
+            raise ValueError("claim follows an unfinished claim")
+        expected_tail = None if ordinal == 1 else _event_ref(campaign_root, ledger[-1]["finish"])
+        if claim["ledger_tail"] != expected_tail:
+            raise ValueError("claim does not bind the exact current finish ledger tail")
+        if expected_tail is not None:
+            validate_file_ref(campaign_root, claim["ledger_tail"])
+        parents = _require_exact_keys(claim["phase_parent_refs"], PHASE_PARENT_KEYS, "phase parent refs")
+        for key in (
+            "preflight_report",
+            "authorization",
+            "anchor_analysis_manifest",
+            "anchor_decision",
+            "fixed_analysis_manifest",
+            "adaptive_selection",
+        ):
+            reference = parents[key]
+            if reference is not None:
+                validate_file_ref(campaign_root, reference)
+        case_refs = parents["case_analysis_manifests"]
+        if not isinstance(case_refs, list):
+            raise ValueError("case analysis manifest refs must be a list")
+        case_parent_ids: list[str] = []
+        for reference in case_refs:
+            path = validate_file_ref(campaign_root, reference)
+            case_manifest = _strict_json_object(path, "claim case analysis manifest")
+            case_scope = _analysis_seed(case_manifest).get("scope")
+            if not isinstance(case_scope, Mapping) or case_scope.get("kind") != "case":
+                raise ValueError("claim case analysis parent is not case scope")
+            case_parent_ids.append(str(case_scope.get("case_id")))
+        if case_parent_ids != sorted(case_parent_ids) or len(case_parent_ids) != len(
+            set(case_parent_ids)
+        ):
+            raise ValueError("claim case analysis parents are not unique/sorted by case ID")
+        if phase == "anchor":
+            if any(parents[key] is not None for key in (
+                "anchor_analysis_manifest", "anchor_decision", "fixed_analysis_manifest", "adaptive_selection"
+            )) or case_refs:
+                raise ValueError("anchor claim has invalid phase parent combination")
+        elif phase == "main":
+            if (
+                parents["anchor_analysis_manifest"] is None
+                or parents["anchor_decision"] is None
+                or parents["fixed_analysis_manifest"] is not None
+                or parents["adaptive_selection"] is not None
+            ):
+                raise ValueError("main claim has invalid phase parent combination")
+        elif (
+            any(parents[key] is None for key in (
+                "preflight_report", "authorization", "anchor_analysis_manifest", "anchor_decision",
+                "fixed_analysis_manifest", "adaptive_selection"
+            ))
+            or case_refs
+        ):
+            raise ValueError("adaptive claim has invalid phase parent combination")
+        if parents["preflight_report"] is None or parents["authorization"] is None:
+            raise ValueError("claim lacks preflight/authorization parents")
+        authorization_path = validate_file_ref(campaign_root, parents["authorization"])
+        authorization = _strict_json_object(authorization_path, "claim authorization")
+        _require_exact_keys(authorization, AUTHORIZATION_KEYS, "claim authorization")
+        _require_content_id(authorization, "authorization_id", "s1auth-", "claim authorization")
+        expected_authorization_stage = "anchor" if phase == "anchor" else "main"
+        expected_authorization_path = _fixed_authorization_path(
+            campaign_root, expected_authorization_stage
+        ).resolve(strict=True)
+        action = ("run-next" if attempt_number == 1 else "retry") + f":{phase}"
+        if (
+            authorization_path != expected_authorization_path
+            or authorization["schema_version"] != 1
+            or authorization["kind"] != "progressive-s1-authorization"
+            or authorization["campaign_id"] != campaign_id
+            or authorization["campaign_root"] != str(campaign_root)
+            or authorization["stage"] != expected_authorization_stage
+            or not isinstance(authorization["allowed_actions"], list)
+            or action not in authorization["allowed_actions"]
+            or authorization["authorization_id"] != claim["authorization_id"]
+            or _sha256(authorization_path.read_bytes()) != claim["authorization_sha256"]
+            or authorization["preflight_report"] != parents["preflight_report"]
+            or ordinal <= int(authorization["claim_count_before"])
+            or ordinal > int(authorization["campaign_claim_ceiling"])
+            or ordinal - int(authorization["claim_count_before"]) > int(authorization["max_new_claims"])
+        ):
+            raise ValueError("claim authorization identity/hash/parent mismatch")
+        if phase != "anchor" and (
+            authorization["anchor_analysis_manifest"] != parents["anchor_analysis_manifest"]
+            or authorization["anchor_decision"] != parents["anchor_decision"]
+        ):
+            raise ValueError("claim does not use the anchor parents bound by main authorization")
+        prior_slots = by_planned.get(planned_id, [])
+        if attempt_number == 1:
+            if claim["retry_parent"] is not None or prior_slots:
+                raise ValueError("first attempt has a retry parent or duplicate claim")
+        else:
+            retry_parent = _require_exact_keys(claim["retry_parent"], RETRY_PARENT_KEYS, "retry parent refs")
+            if len(prior_slots) != 1 or "finish" not in prior_slots[0]:
+                raise ValueError("retry does not have exactly one finished prior attempt")
+            expected_retry_parent = {
+                "attempt_id": prior_slots[0]["claim"]["attempt_id"],
+                "claim_event": _event_ref(campaign_root, prior_slots[0]["claim"]),
+                "finish_event": _event_ref(campaign_root, prior_slots[0]["finish"]),
+            }
+            if retry_parent != expected_retry_parent:
+                raise ValueError("retry parent refs do not bind the exact prior claim/finish")
+            validate_file_ref(campaign_root, retry_parent["claim_event"])
+            validate_file_ref(campaign_root, retry_parent["finish_event"])
+        claim_ref = _event_ref(campaign_root, claim)
+        spawn = slot.get("spawn")
+        if spawn is not None:
+            if (
+                spawn["attempt_id"] != claim["attempt_id"]
+                or spawn["claim_event_id"] != claim["event_id"]
+                or spawn["claim_event_ref"] != claim_ref
+            ):
+                raise ValueError("spawn event does not bind its exact claim")
+            validate_file_ref(campaign_root, spawn["claim_event_ref"])
+            if isinstance(spawn["pid"], bool) or not isinstance(spawn["pid"], int) or spawn["pid"] <= 0:
+                raise ValueError("spawn event PID is invalid")
+            if not isinstance(spawn["spawned_at_utc"], str) or not spawn["spawned_at_utc"]:
+                raise ValueError("spawn timestamp is invalid")
+        finish = slot.get("finish")
+        if finish is not None:
+            expected_spawn = None if spawn is None else _event_ref(campaign_root, spawn)
+            if (
+                finish["attempt_id"] != claim["attempt_id"]
+                or finish["claim_event_id"] != claim["event_id"]
+                or finish["claim_event_ref"] != claim_ref
+                or finish["spawn_event_ref"] != expected_spawn
+            ):
+                raise ValueError("finish event does not bind its exact claim/spawn")
+            validate_file_ref(campaign_root, finish["claim_event_ref"])
+            if expected_spawn is not None:
+                validate_file_ref(campaign_root, finish["spawn_event_ref"])
+            stdout_path = validate_file_ref(campaign_root, finish["stdout"])
+            stderr_path = validate_file_ref(campaign_root, finish["stderr"])
+            expected_attempt_root = _attempt_root(campaign_root, expected_attempt_id)
+            if stdout_path != expected_attempt_root / "stdout.txt" or stderr_path != expected_attempt_root / "stderr.txt":
+                raise ValueError("finish stdout/stderr are not the fixed files outside producer staging")
+            if (
+                finish["outcome"] not in {"completed", "recovered-complete", "failed", "interrupted"}
+                or (
+                    finish["process_started"] is not None
+                    and type(finish["process_started"]) is not bool
+                )
+                or (
+                    finish["exit_code"] is not None
+                    and (isinstance(finish["exit_code"], bool) or not isinstance(finish["exit_code"], int))
+                )
+                or isinstance(finish["duration_s"], bool)
+                or not isinstance(finish["duration_s"], (int, float))
+                or not math.isfinite(float(finish["duration_s"]))
+                or float(finish["duration_s"]) < 0
+                or finish["producer_status"] not in {"accepted", "rejected", None}
+                or finish["bundle_status"] not in BUNDLE_STATUSES | {None}
+                or not isinstance(finish["finished_at_utc"], str)
+                or not finish["finished_at_utc"]
+                or (
+                    finish["reason_code"] is not None
+                    and not isinstance(finish["reason_code"], str)
+                )
+            ):
+                raise ValueError("finish event status/type contract is invalid")
+            if spawn is not None and finish["process_started"] is not True:
+                raise ValueError("finish event denies its hash-bound spawn")
+            if finish["process_started"] in {False, None} and finish["exit_code"] is not None:
+                raise ValueError("finish has an exit code without a confirmed process")
+            published = finish["published_bundle"]
+            quarantine = finish["quarantine_path"]
+            if published is not None:
+                _require_exact_keys(published, PUBLISHED_BUNDLE_KEYS, "published bundle ref")
+                directory = _require_exact_keys(published["directory"], DIRECTORY_REF_KEYS, "published directory ref")
+                directory_path = campaign_root / str(directory["relative_path"])
+                if _directory_ref(campaign_root, directory_path) != directory:
+                    raise ValueError("published directory ref is invalid")
+                manifest_path = validate_file_ref(campaign_root, published["manifest"])
+                if manifest_path != directory_path / "manifest.json":
+                    raise ValueError("published manifest is outside its directory")
+            if quarantine is not None:
+                directory = _require_exact_keys(quarantine, DIRECTORY_REF_KEYS, "quarantine directory ref")
+                if _directory_ref(campaign_root, campaign_root / str(directory["relative_path"])) != directory:
+                    raise ValueError("quarantine directory ref is invalid")
+            if published is not None and quarantine is not None:
+                raise ValueError("finish publishes and quarantines simultaneously")
+            if spawn is None and finish["process_started"] is True and published is None:
+                raise ValueError("finish claims a recovered process without spawn or bundle proof")
+            if finish["outcome"] in {"completed", "recovered-complete"} and published is None:
+                raise ValueError("complete finish lacks a published bundle")
+        ledger.append(slot)
+        by_planned.setdefault(planned_id, []).append(slot)
+    return ledger
+
+
+def _ensure_finished(ledger: Sequence[Mapping[str, object]]) -> None:
+    if ledger and "finish" not in ledger[-1]:
+        raise ValueError("recovery-required: ledger has an unfinished claim")
+
+
+def _invocation_plan(campaign_root: Path, manifest: Mapping[str, object]) -> dict[str, object]:
+    plan_path = validate_file_ref(campaign_root, manifest["invocation_plan"])
+    plan = _strict_json_object(plan_path, "invocation plan")
+    if (
+        plan.get("schema_version") != 1
+        or plan.get("kind") != "progressive-s1-invocation-plan"
+        or not isinstance(plan.get("mandatory"), list)
+        or not isinstance(plan.get("adaptive_templates"), list)
+    ):
+        raise ValueError("invocation plan schema is invalid")
+    return plan
+
+
+def _entry_spec(entry: Mapping[str, object]) -> object:
+    planned_id = str(entry["planned_id"])
+    for spec in mandatory_plan(PROJECT_ROOT):
+        if spec.planned_id == planned_id:
+            return spec
+    for case_id in CASE_IDS:
+        for kind in ("mesh", "domain"):
+            spec = adaptive_spec(case_id, kind)
+            if spec.planned_id == planned_id:
+                return spec
+    raise ValueError(f"planned ID is not preregistered: {planned_id}")
+
+
+def _first_unclaimed_entry(
+    plan: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+    phase: str,
+    selected: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    first_claimed = {
+        str(slot["claim"]["planned_id"])
+        for slot in ledger
+        if slot["claim"].get("attempt_number") == 1
+    }
+    if phase in {"anchor", "main"}:
+        candidates = [
+            entry
+            for entry in plan["mandatory"]
+            if isinstance(entry, Mapping) and entry.get("phase") == phase
+        ]
+    else:
+        by_id = {
+            str(entry["planned_id"]): entry
+            for entry in plan["adaptive_templates"]
+            if isinstance(entry, Mapping)
+        }
+        candidates = []
+        for selection in selected:
+            planned_id = str(selection.get("planned_id"))
+            if planned_id not in by_id:
+                raise ValueError("adaptive selection contains an unregistered planned ID")
+            candidates.append(by_id[planned_id])
+    for entry in candidates:
+        if str(entry["planned_id"]) not in first_claimed:
+            return dict(entry)
+    raise ValueError(f"no unclaimed {phase} planned attempt remains")
+
+
+def _anchor_has_terminal_failure(ledger: Sequence[Mapping[str, object]]) -> bool:
+    for slot in ledger:
+        claim = slot["claim"]
+        finish = slot.get("finish")
+        if claim.get("phase") != "anchor" or finish is None:
+            continue
+        reason = finish.get("reason_code")
+        if finish.get("bundle_status") != "accepted" or finish.get("producer_status") != "accepted":
+            return True
+        if isinstance(reason, str) and reason.startswith(ANCHOR_TERMINAL_REASONS):
+            return True
+    return False
+
+
+def _anchor_phase_parents(
+    campaign_root: Path,
+    authorization_path: Path,
+    authorization: Mapping[str, object],
+) -> dict[str, object]:
+    parents = {
+        "preflight_report": deepcopy(authorization["preflight_report"]),
+        "authorization": file_ref(campaign_root, Path(authorization_path).resolve(strict=True)),
+        "anchor_analysis_manifest": None,
+        "anchor_decision": None,
+        "fixed_analysis_manifest": None,
+        "adaptive_selection": None,
+        "case_analysis_manifests": [],
+    }
+    _require_exact_keys(parents, PHASE_PARENT_KEYS, "phase parent refs")
+    return parents
+
+
+def _attempt_root(campaign_root: Path, attempt_id: str) -> Path:
+    return campaign_root / f"attempts/{attempt_id}"
+
+
+def _attempt_output_ref(campaign_root: Path, attempt_id: str, name: str, data: str) -> dict[str, object]:
+    path = _attempt_root(campaign_root, attempt_id) / name
+    raw = data.encode("utf-8")
+    if not path.exists():
+        _write_bytes(path, raw)
+    elif path.read_bytes() != raw:
+        raise ValueError(f"attempt {name} is already bound to different bytes")
+    return file_ref(campaign_root, path)
+
+
+def _directory_ref(campaign_root: Path, path: Path) -> dict[str, object]:
+    lexical_root = campaign_root.absolute()
+    lexical = Path(path).absolute()
+    try:
+        relative = lexical.relative_to(lexical_root)
+    except ValueError as error:
+        raise ValueError("directory reference escapes the campaign") from error
+    if relative == Path(".") or any(part in {"", ".", ".."} for part in relative.parts):
+        raise ValueError("directory reference is not a safe relative path")
+    if any(part.is_symlink() for part in (lexical_root, *[lexical_root.joinpath(*relative.parts[:index]) for index in range(1, len(relative.parts) + 1)])):
+        raise ValueError("directory reference contains a symlink")
+    if not lexical.is_dir():
+        raise ValueError("directory reference target is not an existing directory")
+    return {"relative_path": relative.as_posix()}
+
+
+def _write_bound_json(path: Path, value: object) -> None:
+    data = canonical_json_bytes(value)
+    if path.exists():
+        if path.read_bytes() != data:
+            raise ValueError(f"immutable evidence already has different bytes: {path}")
+    else:
+        _write_bytes(path, data)
+
+
+def _parse_producer_stdout(stdout: str) -> dict[str, object]:
+    def reject_constant(value: str) -> object:
+        raise ValueError(f"producer stdout contains non-finite JSON constant {value}")
+
+    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"producer stdout contains duplicate key {key!r}")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(
+            stdout,
+            parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicates,
+        )
+    except (TypeError, json.JSONDecodeError, ValueError) as error:
+        raise ValueError("producer stdout is not one JSON object") from error
+    if not isinstance(value, dict) or set(value) != {
+        "status",
+        "case_id",
+        "artifact_directory",
+        "reference",
+        "capability_limitations",
+    }:
+        raise ValueError("producer stdout must be one JSON object")
+    if value.get("status") not in {"accepted", "rejected"}:
+        raise ValueError("producer stdout status is invalid")
+    if not isinstance(value.get("case_id"), str) or not isinstance(value.get("artifact_directory"), str):
+        raise ValueError("producer stdout identity fields are invalid")
+    return value
+
+
+def _complete_bundle_shape(path: Path) -> bool:
+    expected = {
+        "input.json",
+        "environment.json",
+        "mesh.msh",
+        "fields.npz",
+        "result.json",
+        "solver.log",
+        "manifest.json",
+    }
+    if not path.is_dir() or path.is_symlink():
+        return False
+    entries = list(path.iterdir())
+    return {entry.name for entry in entries} == expected and all(
+        entry.is_file() and not entry.is_symlink() for entry in entries
+    )
+
+
+def _artifact_contract_reason(error: Exception) -> str:
+    message = str(error).lower()
+    if "file set" in message or "seven regular" in message or "unlisted" in message:
+        return "artifact-file-set-contract"
+    if "fingerprint" in message:
+        return "artifact-fingerprint-contract"
+    if "environment" in message:
+        return "artifact-environment-contract"
+    if "input" in message or "planned" in message:
+        return "artifact-input-contract"
+    if "mode" in message and ("index" in message or "eight" in message or "count" in message):
+        return "artifact-mode-index-contract"
+    if "axis" in message or "x_um" in message or "y_um" in message:
+        return "measurement-field-axis-contract"
+    if "field" in message or "npz" in message or "array" in message:
+        return "artifact-field-array-contract"
+    return "artifact-manifest-contract"
+
+
+def _measurement_reason(bundle: object, poynting: Mapping[int, object]) -> str | None:
+    for record in poynting.values():
+        if isinstance(record, Mapping) and record.get("gates_applied") is True and record.get("passed") is False:
+            return "bundle-measurement-invalid"
+    modes = list(getattr(bundle, "modes"))
+    conclusion = [mode for mode in modes if bool(mode.bound)]
+    if not conclusion:
+        conclusion = [max(modes, key=lambda mode: (mode.n_eff.real, -mode.raw_mode_index))]
+    if any(abs(mode.n_eff.imag) > 1e-8 for mode in conclusion):
+        return "imaginary-neff-quality"
+    if any(mode.eigenpair_residual > 1e-8 for mode in conclusion):
+        return "eigen-residual-quality"
+    if any(abs(mode.power_error) > 1e-6 for mode in conclusion):
+        return "power-normalization-quality"
+    return None
+
+
+def _anchor_audit_binding(
+    campaign_root: Path,
+    claim: Mapping[str, object],
+    bundle: object,
+) -> tuple[dict[str, object], str]:
+    audit = audit_anchor_seed_contract(bundle, phi=0.731)
+    path = _attempt_root(campaign_root, str(claim["attempt_id"])) / "anchor-seed-audit.json"
+    _write_bound_json(path, audit)
+    reference = file_ref(campaign_root, path)
+    binding = (
+        f"anchor-seed-contract-{'passed' if audit.get('passed') is True else 'invalid'}:"
+        f"{reference['relative_path']}:{reference['sha256']}"
+    )
+    return audit, binding
+
+
+def _evaluate_staging(
+    campaign_root: Path,
+    claim: Mapping[str, object],
+    producer_root: Path,
+    *,
+    exit_code: int | None,
+    stdout: str,
+    recovering: bool,
+) -> dict[str, object]:
+    planned_id = str(claim["planned_id"])
+    spec = _entry_spec({"planned_id": planned_id})
+    fingerprint = str(claim["case_fingerprint"])
+    staging_bundle = producer_root / fingerprint
+    final_bundle = campaign_root / "bundles" / fingerprint
+    if staging_bundle.exists() and final_bundle.exists():
+        raise ValueError("both staging and published bundle exist for one fingerprint")
+    candidate = final_bundle if final_bundle.exists() else staging_bundle
+    complete = _complete_bundle_shape(candidate)
+    quarantine_root = candidate if candidate.is_dir() else producer_root
+    quarantine = _directory_ref(campaign_root, quarantine_root) if quarantine_root.is_dir() else None
+    protocol: dict[str, object] | None = None
+    protocol_error: Exception | None = None
+    if not recovering:
+        try:
+            protocol = _parse_producer_stdout(stdout)
+        except ValueError as error:
+            protocol_error = error
+    if not complete:
+        return {
+            "outcome": "interrupted" if recovering else "failed",
+            "process_started": None if recovering else True,
+            "producer_status": None,
+            "bundle_status": "failed",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": "producer-bundle-incomplete",
+        }
+    try:
+        manifest = _validated_manifest(campaign_root)
+        evidence = validate_bundle(candidate, spec, manifest["lineage_expected"]["producer_environment"])
+    except Exception as error:
+        return {
+            "outcome": "interrupted" if recovering else "failed",
+            "process_started": True,
+            "producer_status": None,
+            "bundle_status": "measurement-invalid",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": _artifact_contract_reason(error),
+        }
+    try:
+        poynting = sampled_poynting_evidence(evidence)
+    except Exception:
+        return {
+            "outcome": "interrupted" if recovering else "failed",
+            "process_started": True,
+            "producer_status": evidence.producer_status,
+            "bundle_status": "measurement-invalid",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": "measurement-poynting-definition-contract",
+        }
+    audit_binding: str | None = None
+    if planned_id == "s1-rectangle-anchor--m1-coarse":
+        try:
+            audit, audit_binding = _anchor_audit_binding(campaign_root, claim, evidence)
+        except Exception:
+            return {
+                "outcome": "interrupted" if recovering else "failed",
+                "process_started": True,
+                "producer_status": evidence.producer_status,
+                "bundle_status": "measurement-invalid",
+                "published_bundle": None,
+                "quarantine_path": quarantine,
+                "reason_code": "measurement-overlap-definition-contract",
+            }
+        if audit.get("passed") is not True:
+            return {
+                "outcome": "interrupted" if recovering else "failed",
+                "process_started": True,
+                "producer_status": evidence.producer_status,
+                "bundle_status": "measurement-invalid",
+                "published_bundle": None,
+                "quarantine_path": quarantine,
+                "reason_code": audit_binding,
+            }
+    reason = _measurement_reason(evidence, poynting)
+    if reason is not None:
+        return {
+            "outcome": "interrupted" if recovering else "failed",
+            "process_started": True,
+            "producer_status": evidence.producer_status,
+            "bundle_status": "measurement-invalid",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": reason if audit_binding is None else f"{reason}:{audit_binding}",
+        }
+    if protocol_error is not None:
+        reason = "producer-output-invalid"
+        return {
+            "outcome": "failed",
+            "process_started": True,
+            "producer_status": evidence.producer_status,
+            "bundle_status": "measurement-invalid",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": reason if audit_binding is None else f"{reason}:{audit_binding}",
+        }
+    if protocol is not None:
+        expected_artifact = str(staging_bundle)
+        if (
+            protocol["case_id"] != evidence.case_id
+            or protocol["status"] != evidence.producer_status
+            or protocol["artifact_directory"] != expected_artifact
+            or (exit_code == 0) != (evidence.producer_status == "accepted")
+            or exit_code not in {0, 1}
+        ):
+            reason = "producer-output-invalid"
+            return {
+                "outcome": "failed",
+                "process_started": True,
+                "producer_status": evidence.producer_status,
+                "bundle_status": "measurement-invalid",
+                "published_bundle": None,
+                "quarantine_path": quarantine,
+                "reason_code": reason if audit_binding is None else f"{reason}:{audit_binding}",
+            }
+    if claim.get("phase") == "anchor" and evidence.producer_status != "accepted":
+        reason = "producer-rejected"
+        return {
+            "outcome": "failed",
+            "process_started": True,
+            "producer_status": evidence.producer_status,
+            "bundle_status": "accepted",
+            "published_bundle": None,
+            "quarantine_path": quarantine,
+            "reason_code": reason if audit_binding is None else f"{reason}:{audit_binding}",
+        }
+    if candidate == staging_bundle:
+        final_bundle.parent.mkdir(parents=True, exist_ok=True)
+        if final_bundle.exists() or final_bundle.is_symlink():
+            raise FileExistsError("completed fingerprint is already published")
+        _rename_directory_noreplace(staging_bundle, final_bundle)
+        _fsync_directory(final_bundle.parent)
+    published = {
+        "directory": _directory_ref(campaign_root, final_bundle),
+        "manifest": file_ref(campaign_root, final_bundle / "manifest.json"),
+    }
+    return {
+        "outcome": "recovered-complete" if recovering else "completed",
+        "process_started": True,
+        "producer_status": evidence.producer_status,
+        "bundle_status": "accepted",
+        "published_bundle": published,
+        "quarantine_path": None,
+        "reason_code": audit_binding,
+    }
+
+
+def _finish_payload(
+    campaign_root: Path,
+    claim: Mapping[str, object],
+    spawn: Mapping[str, object] | None,
+    *,
+    started_at: float,
+    outcome: str,
+    process_started: bool | None,
+    exit_code: int | None,
+    stdout: str,
+    stderr: str,
+    producer_status: str | None,
+    bundle_status: str | None,
+    published_bundle: Mapping[str, object] | None,
+    quarantine_path: Mapping[str, object] | None,
+    reason_code: str | None,
+) -> dict[str, object]:
+    if bundle_status is not None and bundle_status not in BUNDLE_STATUSES:
+        raise ValueError("finish bundle status is outside the closed seven-value schema")
+    if published_bundle is not None and quarantine_path is not None:
+        raise ValueError("finish cannot publish and quarantine the same bundle")
+    attempt_id = str(claim["attempt_id"])
+    return {
+        "schema_version": 1,
+        "kind": "finish",
+        "campaign_id": claim["campaign_id"],
+        "ordinal": claim["ordinal"],
+        "attempt_id": attempt_id,
+        "claim_event_id": claim["event_id"],
+        "claim_event_ref": _event_ref(campaign_root, claim),
+        "spawn_event_ref": None if spawn is None else _event_ref(campaign_root, spawn),
+        "finished_at_utc": _utc_now(),
+        "duration_s": max(0.0, float(time.monotonic() - started_at)),
+        "outcome": outcome,
+        "process_started": process_started,
+        "exit_code": exit_code,
+        "stdout": _attempt_output_ref(campaign_root, attempt_id, "stdout.txt", stdout),
+        "stderr": _attempt_output_ref(campaign_root, attempt_id, "stderr.txt", stderr),
+        "producer_status": producer_status,
+        "bundle_status": bundle_status,
+        "published_bundle": None if published_bundle is None else dict(published_bundle),
+        "quarantine_path": None if quarantine_path is None else dict(quarantine_path),
+        "reason_code": reason_code,
+    }
+
+
+@contextmanager
+def _forward_child_signals(process: object):
+    previous: dict[int, object] = {}
+    forwarded: list[int] = []
+
+    def forward(signum: int, _: object) -> None:
+        forwarded.append(signum)
+        try:
+            os.killpg(int(getattr(process, "pid")), signum)
+        except ProcessLookupError:
+            pass
+
+    if signal.getsignal(signal.SIGINT) is not None:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            try:
+                previous[signum] = signal.getsignal(signum)
+                signal.signal(signum, forward)
+            except ValueError:
+                previous.clear()
+                break
+    try:
+        yield forwarded
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _reserve_claim(
+    campaign_root: Path,
+    manifest: Mapping[str, object],
+    authorization: Mapping[str, object],
+    authorization_path: Path,
+    phase: str,
+    entry: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+    phase_parents: Mapping[str, object],
+    retry_parent: Mapping[str, object] | None = None,
+) -> tuple[dict[str, object], Path]:
+    ordinal = len(ledger) + 1
+    attempt_number = 1 if retry_parent is None else 2
+    planned_id = str(entry["planned_id"])
+    attempt_id = f"s1t-{ordinal:04d}-{attempt_number:02d}-{planned_id}"
+    producer_root = _attempt_root(campaign_root, attempt_id) / "producer"
+    input_path = validate_file_ref(campaign_root, entry["input"])
+    command = ["bin/notes7-modes", "solve", str(input_path), "--output", str(producer_root)]
+    tail = None if not ledger else _event_ref(campaign_root, ledger[-1]["finish"])
+    payload = {
+        "schema_version": 1,
+        "kind": "claim",
+        "campaign_id": manifest["campaign_id"],
+        "ordinal": ordinal,
+        "ledger_tail": tail,
+        "attempt_id": attempt_id,
+        "planned_id": planned_id,
+        "attempt_number": attempt_number,
+        "retry_parent": None if retry_parent is None else dict(retry_parent),
+        "phase": phase,
+        "authorization_id": authorization["authorization_id"],
+        "authorization_sha256": _sha256(Path(authorization_path).resolve(strict=True).read_bytes()),
+        "phase_parent_refs": deepcopy(dict(phase_parents)),
+        "input_sha256": entry["input"]["sha256"],
+        "case_fingerprint": entry["case_fingerprint"],
+        "command": command,
+        "solver_source_sha256": manifest["campaign_seed"]["solver_source_sha256"],
+        "campaign_code_commit": manifest["campaign_seed"]["campaign_code_commit"],
+        "claimed_at_utc": _utc_now(),
+    }
+    claim_path = _append_event(campaign_root, payload)
+    return _strict_json_object(claim_path, "claim event"), producer_root
+
+
+def _execute_claim(
+    campaign_root: Path,
+    claim: Mapping[str, object],
+    producer_root: Path,
+    lock_fd: int,
+) -> Path:
+    started_at = time.monotonic()
+    _attempt_root(campaign_root, str(claim["attempt_id"])).mkdir(parents=True, exist_ok=True)
+    popen = _POPEN or subprocess.Popen
+    try:
+        process = popen(
+            list(claim["command"]),
+            cwd=PROJECT_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            pass_fds=(lock_fd,),
+            start_new_session=True,
+        )
+    except Exception as error:
+        finish = _finish_payload(
+            campaign_root,
+            claim,
+            None,
+            started_at=started_at,
+            outcome="failed",
+            process_started=False,
+            exit_code=None,
+            stdout="",
+            stderr=f"{type(error).__name__}: {error}",
+            producer_status=None,
+            bundle_status="failed",
+            published_bundle=None,
+            quarantine_path=None,
+            reason_code="spawn-failed",
+        )
+        return _append_event(campaign_root, finish)
+    spawn_path = _append_event(
+        campaign_root,
+        {
+            "schema_version": 1,
+            "kind": "spawn",
+            "campaign_id": claim["campaign_id"],
+            "ordinal": claim["ordinal"],
+            "attempt_id": claim["attempt_id"],
+            "claim_event_id": claim["event_id"],
+            "claim_event_ref": _event_ref(campaign_root, claim),
+            "pid": int(getattr(process, "pid")),
+            "spawned_at_utc": _utc_now(),
+        },
+    )
+    spawn = _strict_json_object(spawn_path, "spawn event")
+    with _forward_child_signals(process) as forwarded_signals:
+        stdout, stderr = getattr(process, "communicate")()
+    exit_code = int(getattr(process, "returncode"))
+    evaluated = _evaluate_staging(
+        campaign_root,
+        claim,
+        producer_root,
+        exit_code=exit_code,
+        stdout=str(stdout),
+        recovering=False,
+    )
+    if forwarded_signals and evaluated["outcome"] != "completed":
+        evaluated["outcome"] = "interrupted"
+        evaluated["reason_code"] = f"forwarded-signal-{forwarded_signals[0]}"
+    finish = _finish_payload(
+        campaign_root,
+        claim,
+        spawn,
+        started_at=started_at,
+        outcome=str(evaluated["outcome"]),
+        process_started=evaluated["process_started"],
+        exit_code=exit_code,
+        stdout=str(stdout),
+        stderr=str(stderr),
+        producer_status=evaluated["producer_status"],
+        bundle_status=evaluated["bundle_status"],
+        published_bundle=evaluated["published_bundle"],
+        quarantine_path=evaluated["quarantine_path"],
+        reason_code=evaluated["reason_code"],
+    )
+    return _append_event(campaign_root, finish)
+
+
+def authorize_campaign(
+    campaign_root: Path,
+    preflight_root: Path,
+    stage: str,
+    message_file: Path,
+    max_new_claims: int,
+    anchor_analysis_root: Path | None = None,
+) -> Path:
+    """Publish the exact one-shot anchor or main execution authorization."""
+    root = Path(campaign_root).resolve(strict=True)
+    with _exclusive_lock(root / "ledger/run.lock"):
+        _require_nonterminal(root)
+        _require_not_terminated(root)
+        manifest, preflight, _ = _validate_preflight(root, preflight_root)
+        ledger = _validated_ledger(root)
+        _ensure_finished(ledger)
+        claims = len(ledger)
+        if stage == "anchor":
+            if max_new_claims != 4:
+                raise ValueError("anchor max_new_claims must equal 4")
+            if anchor_analysis_root is not None:
+                raise ValueError("anchor authorization forbids an anchor analysis parent")
+            if claims != 0:
+                raise ValueError("anchor authorization requires claim_count_before=0")
+            anchor_manifest_ref = None
+            anchor_decision_ref = None
+            allowed_actions = ["run-next:anchor"]
+            ceiling = 4
+        elif stage == "main":
+            if max_new_claims != 30:
+                raise ValueError("main max_new_claims must equal 30")
+            if anchor_analysis_root is None:
+                raise ValueError("main authorization requires an anchor analysis root")
+            if claims != 4:
+                raise ValueError("main authorization requires claim_count_before=4")
+            if any(
+                slot["claim"].get("phase") != "anchor"
+                or "finish" not in slot
+                or slot["finish"].get("outcome") not in {"completed", "recovered-complete"}
+                or slot["finish"].get("producer_status") != "accepted"
+                or slot["finish"].get("bundle_status") != "accepted"
+                or slot["finish"].get("published_bundle") is None
+                for slot in ledger
+            ):
+                raise ValueError("main authorization requires four accepted published anchor bundles")
+            anchor_manifest_ref, anchor_decision_ref = _validate_anchor_analysis(root, anchor_analysis_root)
+            allowed_actions = [
+                "run-next:main",
+                "run-next:adaptive",
+                "retry:main",
+                "retry:adaptive",
+            ]
+            ceiling = 34
+        else:
+            raise ValueError("authorization stage must be anchor or main")
+        message, message_sha256 = _read_message_file(message_file, "authorization message")
+        target = _fixed_authorization_path(root, stage)
+        created = _utc_now()
+        payload = {
+            "schema_version": 1,
+            "kind": "progressive-s1-authorization",
+            "campaign_id": manifest["campaign_id"],
+            "campaign_root": str(root),
+            "stage": stage,
+            "allowed_actions": allowed_actions,
+            "preflight_id": preflight["preflight_id"],
+            "preflight_report": file_ref(root, Path(preflight_root).resolve(strict=True) / "preflight-report.json"),
+            "anchor_analysis_manifest": anchor_manifest_ref,
+            "anchor_decision": anchor_decision_ref,
+            "claim_count_before": claims,
+            "max_new_claims": max_new_claims,
+            "campaign_claim_ceiling": ceiling,
+            "authorization_message_utf8": message,
+            "authorization_message_sha256": message_sha256,
+            "authorized_at_utc": created,
+        }
+        record = {**payload, "authorization_id": f"s1auth-{_sha256(canonical_json_bytes(payload))}"}
+        _publish_new_file(target, canonical_json_bytes(record))
+    return target
+
+
+def terminate_campaign(campaign_root: Path, preflight_root: Path, message_file: Path) -> Path:
+    """Freeze an explicit user stop message without manufacturing a final decision."""
+    root = Path(campaign_root).resolve(strict=True)
+    with _exclusive_lock(root / "ledger/run.lock"):
+        _require_nonterminal(root)
+        manifest, _, _ = _validate_preflight(root, preflight_root)
+        ledger = _validated_ledger(root)
+        _ensure_finished(ledger)
+        message, message_sha256 = _read_message_file(message_file, "termination message")
+        target = _termination_path(root)
+        claims = len(ledger)
+        tail = None if not ledger else _event_ref(root, ledger[-1]["finish"])
+        if any(slot["claim"].get("phase") == "adaptive" for slot in ledger):
+            phase = "adaptive"
+        elif any(slot["claim"].get("phase") == "main" for slot in ledger):
+            phase = "main"
+        else:
+            phase = "anchor"
+        created = _utc_now()
+        payload = {
+            "schema_version": 1,
+            "kind": "progressive-s1-termination-request",
+            "campaign_id": manifest["campaign_id"],
+            "preflight_report": file_ref(root, Path(preflight_root).resolve(strict=True) / "preflight-report.json"),
+            "ledger_tail": tail,
+            "phase_at_request": phase,
+            "claims_at_request": claims,
+            "termination_message_utf8": message,
+            "termination_message_sha256": message_sha256,
+            "requested_at_utc": created,
+        }
+        record = {**payload, "termination_id": f"s1term-{_sha256(canonical_json_bytes(payload))}"}
+        _publish_new_file(target, canonical_json_bytes(record))
+    return target
+
+
+def _validate_authorization(
+    campaign_root: Path,
+    authorization_path: Path,
+    phase: str,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    expected_stage = "anchor" if phase == "anchor" else "main"
+    fixed = _fixed_authorization_path(campaign_root, expected_stage)
+    try:
+        candidate = Path(authorization_path).resolve(strict=True)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"authorization is missing: {authorization_path}") from error
+    if candidate != fixed.resolve(strict=True):
+        raise ValueError("authorization path is not the fixed stage authority")
+    record = _strict_json_object(candidate, "authorization")
+    _require_exact_keys(record, AUTHORIZATION_KEYS, "authorization")
+    _require_content_id(record, "authorization_id", "s1auth-", "authorization")
+    manifest, preflight, _ = _validate_preflight(campaign_root)
+    expected_actions = (
+        ["run-next:anchor"]
+        if expected_stage == "anchor"
+        else ["run-next:main", "run-next:adaptive", "retry:main", "retry:adaptive"]
+    )
+    expected_limits = (0, 4, 4) if expected_stage == "anchor" else (4, 30, 34)
+    limit_values = (
+        record["claim_count_before"],
+        record["max_new_claims"],
+        record["campaign_claim_ceiling"],
+    )
+    if (
+        record["schema_version"] != 1
+        or record["kind"] != "progressive-s1-authorization"
+        or record["campaign_id"] != manifest["campaign_id"]
+        or record["campaign_root"] != str(campaign_root)
+        or record["stage"] != expected_stage
+        or record["allowed_actions"] != expected_actions
+        or record["preflight_id"] != preflight["preflight_id"]
+        or record["preflight_report"] != file_ref(campaign_root, campaign_root / "preflight/authoritative/preflight-report.json")
+        or any(type(value) is not int for value in limit_values)
+        or limit_values != expected_limits
+        or not isinstance(record["authorization_message_utf8"], str)
+        or not isinstance(record["authorization_message_sha256"], str)
+        or len(record["authorization_message_sha256"]) != 64
+        or not isinstance(record["authorized_at_utc"], str)
+        or not record["authorized_at_utc"]
+    ):
+        raise ValueError("authorization does not match its fixed campaign/stage contract")
+    if expected_stage == "anchor":
+        if record["anchor_analysis_manifest"] is not None or record["anchor_decision"] is not None:
+            raise ValueError("anchor authorization contains forbidden analysis parents")
+    else:
+        if record["anchor_analysis_manifest"] is None or record["anchor_decision"] is None:
+            raise ValueError("main authorization lacks its anchor parents")
+        validate_file_ref(campaign_root, record["anchor_analysis_manifest"])
+        validate_file_ref(campaign_root, record["anchor_decision"])
+    if _sha256(str(record["authorization_message_utf8"]).encode("utf-8")) != record["authorization_message_sha256"]:
+        raise ValueError("authorization message digest mismatch")
+    return record, manifest, preflight
+
+
+def run_next(
+    campaign_root: Path,
+    phase: str,
+    authorization_path: Path,
+    anchor_analysis_root: Path | None = None,
+    case_analysis_roots: Sequence[Path] = (),
+    selection_path: Path | None = None,
+) -> Path:
+    """Reserve and execute the next planned attempt for one explicitly authorized phase."""
+    root = Path(campaign_root).resolve(strict=True)
+    if phase not in {"anchor", "main", "adaptive"}:
+        raise ValueError("phase must be anchor, main, or adaptive")
+    with _exclusive_lock(root / "ledger/run.lock") as lock_fd:
+        _require_nonterminal(root)
+        _require_not_terminated(root)
+        authorization, manifest, _ = _validate_authorization(root, authorization_path, phase)
+        ledger = _validated_ledger(root)
+        _ensure_finished(ledger)
+        plan = _invocation_plan(root, manifest)
+        if phase == "anchor":
+            if anchor_analysis_root is not None or case_analysis_roots or selection_path is not None:
+                raise ValueError("anchor phase forbids analysis/selection parents")
+            if _anchor_has_terminal_failure(ledger):
+                raise ValueError("anchor has an immutable early terminal reason")
+            entry = _first_unclaimed_entry(plan, ledger, phase)
+            phase_parents = _anchor_phase_parents(root, authorization_path, authorization)
+        elif phase == "main":
+            if selection_path is not None:
+                raise ValueError("main phase forbids an adaptive selection")
+            anchor_slots = [slot for slot in ledger if slot["claim"].get("phase") == "anchor"]
+            if (
+                len(anchor_slots) != 4
+                or any("finish" not in slot for slot in anchor_slots)
+                or any(slot["finish"].get("bundle_status") != "accepted" for slot in anchor_slots)
+            ):
+                raise ValueError("main-before-anchor: four accepted anchor finishes are required")
+            phase_parents = _main_phase_parents(
+                root,
+                authorization_path,
+                authorization,
+                anchor_analysis_root,
+                case_analysis_roots,
+                ledger,
+                plan,
+            )
+            entry = _first_unclaimed_entry(plan, ledger, phase)
+        else:
+            phase_parents, selected = _adaptive_phase_parents(
+                root,
+                authorization_path,
+                authorization,
+                anchor_analysis_root,
+                case_analysis_roots,
+                selection_path,
+                ledger,
+                plan,
+            )
+            entry = _first_unclaimed_entry(plan, ledger, phase, selected)
+        if len(ledger) >= HARD_LIMIT:
+            raise ValueError("campaign hard claim cap is exhausted")
+        authorized_claims = len(ledger) - int(authorization["claim_count_before"])
+        if authorized_claims >= int(authorization["max_new_claims"]):
+            raise ValueError("authorization claim limit is exhausted")
+        if len(ledger) >= int(authorization["campaign_claim_ceiling"]):
+            raise ValueError("authorization campaign claim ceiling is exhausted")
+        if (root / "bundles" / str(entry["case_fingerprint"])).exists():
+            raise ValueError("completed fingerprint is already published")
+        claim, producer_root = _reserve_claim(
+            root,
+            manifest,
+            authorization,
+            authorization_path,
+            phase,
+            entry,
+            ledger,
+            phase_parents,
+        )
+        return _execute_claim(root, claim, producer_root, lock_fd)
+
+
+def recover_attempt(campaign_root: Path, attempt_id: str) -> Path:
+    """Close exactly one unfinished claim from immutable staging evidence without rerunning it."""
+    root = Path(campaign_root).resolve(strict=True)
+    with _exclusive_lock(root / "ledger/run.lock"):
+        _require_nonterminal(root)
+        ledger = _validated_ledger(root)
+        if not ledger or "finish" in ledger[-1]:
+            raise ValueError("recover requires the sole unfinished claim")
+        claim = ledger[-1]["claim"]
+        if claim["attempt_id"] != attempt_id:
+            raise ValueError("recover attempt_id is not the unfinished claim")
+        spawn = ledger[-1].get("spawn")
+        producer_root = _attempt_root(root, attempt_id) / "producer"
+        started_at = time.monotonic()
+        stdout_path = _attempt_root(root, attempt_id) / "stdout.txt"
+        stderr_path = _attempt_root(root, attempt_id) / "stderr.txt"
+        stdout = stdout_path.read_text(encoding="utf-8") if stdout_path.is_file() else ""
+        stderr = stderr_path.read_text(encoding="utf-8") if stderr_path.is_file() else ""
+        evaluated = _evaluate_staging(
+            root,
+            claim,
+            producer_root,
+            exit_code=None,
+            stdout=stdout,
+            recovering=True,
+        )
+        finish = _finish_payload(
+            root,
+            claim,
+            spawn,
+            started_at=started_at,
+            outcome=str(evaluated["outcome"]),
+            process_started=(
+                True
+                if evaluated["published_bundle"] is not None
+                else (True if spawn is not None else None)
+            ),
+            exit_code=None,
+            stdout=stdout,
+            stderr=stderr,
+            producer_status=evaluated["producer_status"],
+            bundle_status=evaluated["bundle_status"],
+            published_bundle=evaluated["published_bundle"],
+            quarantine_path=evaluated["quarantine_path"],
+            reason_code=evaluated["reason_code"],
+        )
+        return _append_event(root, finish)
+
+
+def _retry_eligible(finish: Mapping[str, object]) -> bool:
+    reason = finish.get("reason_code")
+    return bool(
+        finish.get("bundle_status") == "failed"
+        and finish.get("published_bundle") is None
+        and isinstance(reason, str)
+        and (
+            reason == "spawn-failed"
+            or "bundle-incomplete" in reason
+            or reason == "producer-process-failed"
+        )
+    )
+
+
+def _first_attempt_slots(
+    ledger: Sequence[Mapping[str, object]], phase: str
+) -> dict[str, Mapping[str, object]]:
+    return {
+        str(slot["claim"]["planned_id"]): slot
+        for slot in ledger
+        if slot["claim"].get("phase") == phase and slot["claim"].get("attempt_number") == 1
+    }
+
+
+def _eligible_retry_ids(
+    plan: Mapping[str, object],
+    ledger: Sequence[Mapping[str, object]],
+    phase: str,
+    selected: Sequence[Mapping[str, object]] = (),
+) -> list[str]:
+    first = _first_attempt_slots(ledger, phase)
+    retried = {
+        str(slot["claim"]["planned_id"])
+        for slot in ledger
+        if slot["claim"].get("attempt_number") == 2
+    }
+    if phase == "main":
+        order = [
+            str(entry["planned_id"])
+            for entry in plan["mandatory"]
+            if isinstance(entry, Mapping) and entry.get("phase") == "main"
+        ]
+    else:
+        order = [str(record["planned_id"]) for record in selected]
+    return [
+        planned_id
+        for planned_id in order
+        if planned_id in first
+        and "finish" in first[planned_id]
+        and planned_id not in retried
+        and _retry_eligible(first[planned_id]["finish"])
+    ]
+
+
+def retry_attempt(
+    campaign_root: Path,
+    planned_id: str,
+    authorization_path: Path,
+    anchor_analysis_root: Path | None = None,
+    case_analysis_roots: Sequence[Path] = (),
+    selection_path: Path | None = None,
+) -> Path:
+    """Execute only the deterministic first eligible bounded retry."""
+    root = Path(campaign_root).resolve(strict=True)
+    with _exclusive_lock(root / "ledger/run.lock") as lock_fd:
+        _require_nonterminal(root)
+        _require_not_terminated(root)
+        manifest = _validated_manifest(root)
+        plan = _invocation_plan(root, manifest)
+        entries = {
+            str(entry["planned_id"]): dict(entry)
+            for collection in (plan["mandatory"], plan["adaptive_templates"])
+            for entry in collection
+            if isinstance(entry, Mapping)
+        }
+        entry = entries.get(str(planned_id))
+        if entry is None:
+            raise ValueError("retry planned ID is not preregistered")
+        phase = str(entry["phase"])
+        if phase == "anchor":
+            raise ValueError("anchor retry is forbidden")
+        authorization, authorized_manifest, _ = _validate_authorization(
+            root, authorization_path, phase
+        )
+        if authorized_manifest != manifest:
+            raise ValueError("authorization manifest changed during retry validation")
+        ledger = _validated_ledger(root)
+        _ensure_finished(ledger)
+        events = [event for slot in ledger for event in slot.values()]
+        selected: list[Mapping[str, object]] = []
+        if phase == "main":
+            if selection_path is not None:
+                raise ValueError("main retry forbids adaptive selection")
+            phase_parents = _main_phase_parents(
+                root,
+                authorization_path,
+                authorization,
+                anchor_analysis_root,
+                case_analysis_roots,
+                ledger,
+                plan,
+            )
+            expected_ids = [
+                str(item["planned_id"])
+                for item in plan["mandatory"]
+                if isinstance(item, Mapping) and item.get("phase") == "main"
+            ]
+        else:
+            phase_parents, selected = _adaptive_phase_parents(
+                root,
+                authorization_path,
+                authorization,
+                anchor_analysis_root,
+                case_analysis_roots,
+                selection_path,
+                ledger,
+                plan,
+            )
+            expected_ids = [str(item["planned_id"]) for item in selected]
+        if len(ledger) >= HARD_LIMIT or len(ledger) >= int(authorization["campaign_claim_ceiling"]):
+            raise ValueError("campaign hard/authorization claim cap is exhausted")
+        if len(ledger) - int(authorization["claim_count_before"]) >= int(
+            authorization["max_new_claims"]
+        ):
+            raise ValueError("authorization claim limit is exhausted")
+        if count_retry_claims(events) >= RETRY_LIMIT:
+            raise ValueError("campaign retry cap is exhausted")
+        first = _first_attempt_slots(ledger, phase)
+        if set(first) != set(expected_ids) or any("finish" not in first[item] for item in expected_ids):
+            raise ValueError(f"{phase} retry requires every selected first-pass terminal event")
+        eligible = _eligible_retry_ids(plan, ledger, phase, selected)
+        if not eligible:
+            raise ValueError(f"no eligible {phase} retry remains")
+        if str(planned_id) != eligible[0]:
+            raise ValueError(f"retry planned ID is not the first eligible {phase} failure")
+        prior = first[str(planned_id)]
+        retry_parent = {
+            "attempt_id": prior["claim"]["attempt_id"],
+            "claim_event": _event_ref(root, prior["claim"]),
+            "finish_event": _event_ref(root, prior["finish"]),
+        }
+        _require_exact_keys(retry_parent, RETRY_PARENT_KEYS, "retry parent refs")
+        if (root / "bundles" / str(entry["case_fingerprint"])).exists():
+            raise ValueError("completed fingerprint is not retry eligible")
+        claim, producer_root = _reserve_claim(
+            root,
+            manifest,
+            authorization,
+            authorization_path,
+            phase,
+            entry,
+            ledger,
+            phase_parents,
+            retry_parent,
+        )
+        return _execute_claim(root, claim, producer_root, lock_fd)
+
+
+def execution_counts(campaign_root: Path) -> dict[str, int]:
+    """Return conservative claim/start counts without guessing indeterminate processes."""
+    root = Path(campaign_root).resolve(strict=True)
+    with _exclusive_lock(root / "ledger/run.lock"):
+        ledger = _validated_ledger(root)
+        events = [event for slot in ledger for event in slot.values()]
+        confirmed = sum(
+            1
+            for slot in ledger
+            if "spawn" in slot
+            or (
+                "finish" in slot
+                and slot["finish"].get("process_started") is True
+                and slot["finish"].get("published_bundle") is not None
+            )
+        )
+        indeterminate = sum(
+            1
+            for slot in ledger
+            if "spawn" not in slot
+            and (
+                "finish" not in slot or slot["finish"].get("process_started") is None
+            )
+        )
+        return {
+            "claims": count_claim_events(events),
+            "confirmed_process_starts": confirmed,
+            "indeterminate_process_starts": indeterminate,
+            "retries": count_retry_claims(events),
+        }
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Immutable progressive S1 zero-solve campaign operations")
+    parser = argparse.ArgumentParser(description="Immutable progressive S1 campaign operations")
     commands = parser.add_subparsers(dest="command", required=True)
     materialize = commands.add_parser("materialize")
     materialize.add_argument("--output-root", type=Path, required=True)
@@ -1761,6 +4080,34 @@ def _parser() -> argparse.ArgumentParser:
     materialize.add_argument("--plan-path", "--plan", dest="plan_path", type=Path, required=True)
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--campaign-root", type=Path, required=True)
+    authorize = commands.add_parser("authorize")
+    authorize.add_argument("--campaign-root", type=Path, required=True)
+    authorize.add_argument("--preflight-root", type=Path, required=True)
+    authorize.add_argument("--stage", choices=("anchor", "main"), required=True)
+    authorize.add_argument("--message-file", type=Path, required=True)
+    authorize.add_argument("--max-new-claims", type=int, required=True)
+    authorize.add_argument("--anchor-analysis-root", type=Path)
+    terminate = commands.add_parser("terminate")
+    terminate.add_argument("--campaign-root", type=Path, required=True)
+    terminate.add_argument("--preflight-root", type=Path, required=True)
+    terminate.add_argument("--message-file", type=Path, required=True)
+    run = commands.add_parser("run-next")
+    run.add_argument("--campaign-root", type=Path, required=True)
+    run.add_argument("--phase", choices=("anchor", "main", "adaptive"), required=True)
+    run.add_argument("--authorization", type=Path, required=True)
+    run.add_argument("--anchor-analysis-root", type=Path)
+    run.add_argument("--case-analysis-root", type=Path, action="append", default=[])
+    run.add_argument("--selection-path", type=Path)
+    retry = commands.add_parser("retry")
+    retry.add_argument("--campaign-root", type=Path, required=True)
+    retry.add_argument("--planned-id", required=True)
+    retry.add_argument("--authorization", type=Path, required=True)
+    retry.add_argument("--anchor-analysis-root", type=Path)
+    retry.add_argument("--case-analysis-root", type=Path, action="append", default=[])
+    retry.add_argument("--selection-path", type=Path)
+    recover = commands.add_parser("recover")
+    recover.add_argument("--campaign-root", type=Path, required=True)
+    recover.add_argument("--attempt-id", required=True)
     return parser
 
 
@@ -1768,8 +4115,39 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "materialize":
         result = materialize_campaign(args.output_root, args.spec_path, args.plan_path)
-    else:
+    elif args.command == "preflight":
         result = run_preflight(args.campaign_root)
+    elif args.command == "authorize":
+        result = authorize_campaign(
+            args.campaign_root,
+            args.preflight_root,
+            args.stage,
+            args.message_file,
+            args.max_new_claims,
+            args.anchor_analysis_root,
+        )
+    elif args.command == "terminate":
+        result = terminate_campaign(args.campaign_root, args.preflight_root, args.message_file)
+    elif args.command == "run-next":
+        result = run_next(
+            args.campaign_root,
+            args.phase,
+            args.authorization,
+            args.anchor_analysis_root,
+            args.case_analysis_root,
+            args.selection_path,
+        )
+    elif args.command == "retry":
+        result = retry_attempt(
+            args.campaign_root,
+            args.planned_id,
+            args.authorization,
+            args.anchor_analysis_root,
+            args.case_analysis_root,
+            args.selection_path,
+        )
+    else:
+        result = recover_attempt(args.campaign_root, args.attempt_id)
     print(result)
     return 0
 
