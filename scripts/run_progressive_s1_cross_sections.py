@@ -38,6 +38,7 @@ from experiments.maxwell_modes.geometry import build_regions
 from experiments.maxwell_modes.schema import load_case, validate_case
 from scripts.progressive_s1_analysis import (
     CommonFailureEvidence,
+    FILE_REF_KEYS,
     audit_anchor_seed_contract,
     canonical_json_bytes,
     common_failure_evidence,
@@ -249,6 +250,30 @@ PREFLIGHT_REPORT_KEYS = frozenset(
         "preflight_id",
     }
 )
+ANALYSIS_MANIFEST_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "analysis_id",
+        "analysis_seed",
+        "output_inventory",
+    }
+)
+ANALYSIS_SEED_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "campaign_id",
+        "created_at_utc",
+        "scope",
+        "parent_analysis_manifest",
+        "termination_request",
+        "analysis_code_inventory",
+        "source_inventory",
+    }
+)
+ANALYSIS_SCOPE_KEYS = frozenset({"kind", "case_id"})
 ANCHOR_DECISION_KEYS = frozenset(
     {
         "schema_version",
@@ -263,6 +288,17 @@ ANCHOR_DECISION_KEYS = frozenset(
         "claims_used",
         "main_enabled",
         "decision_id",
+    }
+)
+OLD_1C_COMPARISON_KEYS = frozenset(
+    {
+        "reference_principal_real",
+        "fine_principal_real",
+        "absolute_difference",
+        "operator",
+        "threshold",
+        "passed",
+        "reason_code",
     }
 )
 ADAPTIVE_SELECTION_KEYS = frozenset(
@@ -389,6 +425,31 @@ ANCHOR_TERMINAL_REASONS = (
     "producer-output-invalid",
     "spawn-failed",
     "anchor-seed-contract-invalid",
+)
+ANCHOR_AUDIT_MARKER = "|anchor-audit-file-ref="
+ANCHOR_AUDIT_KEYS = frozenset(
+    {
+        "schema_version",
+        "kind",
+        "case_id",
+        "level_id",
+        "manifest_sha256",
+        "phi_rad",
+        "common_window_um",
+        "common_grid_points",
+        "modes",
+        "passed",
+        "status",
+        "reason_codes",
+    }
+)
+ANCHOR_POST_AUDIT_REASON_PREFIXES = (
+    "producer-output-invalid",
+    "producer-rejected",
+    "bundle-measurement-invalid",
+    "imaginary-neff-quality",
+    "eigen-residual-quality",
+    "power-normalization-quality",
 )
 
 
@@ -2146,6 +2207,32 @@ def _validate_preflight(
     return manifest, report, authority
 
 
+def _producer_environment_from_claim_preflight(
+    campaign_root: Path,
+    claim: Mapping[str, object],
+) -> dict[str, object]:
+    """Recover Task 5's environment only from the claim-bound accepted authority."""
+    parents = _require_exact_keys(
+        claim.get("phase_parent_refs"), PHASE_PARENT_KEYS, "claim phase parent refs"
+    )
+    reference = parents["preflight_report"]
+    if not isinstance(reference, Mapping):
+        raise ValueError("claim has no preflight report FileRef")
+    report_path = validate_file_ref(campaign_root, reference)
+    _, report, authority = _validate_preflight(campaign_root, report_path.parent)
+    exact_reference = file_ref(campaign_root, report_path)
+    if reference != exact_reference or authority["preflight_report"] != exact_reference:
+        raise ValueError("claim preflight report does not match the accepted authority")
+    lineage = report.get("lineage_audit")
+    expected = lineage.get("expected") if isinstance(lineage, Mapping) else None
+    producer_environment = (
+        expected.get("producer_environment") if isinstance(expected, Mapping) else None
+    )
+    if not _environment_expected_valid(producer_environment, analysis=False):
+        raise ValueError("accepted preflight has an invalid producer environment")
+    return deepcopy(dict(producer_environment))
+
+
 def _validate_analysis_manifest(campaign_root: Path, analysis_root: Path, scope: str) -> tuple[dict[str, object], Path]:
     lexical = Path(analysis_root).absolute()
     if any(part.is_symlink() for part in (lexical, *lexical.parents)):
@@ -2157,25 +2244,123 @@ def _validate_analysis_manifest(campaign_root: Path, analysis_root: Path, scope:
         raise ValueError("analysis root is outside the campaign analyses directory") from error
     path = resolved / "analysis-manifest.json"
     manifest = _strict_json_object(path, "analysis manifest")
-    campaign_id = _validated_manifest(campaign_root)["campaign_id"]
-    if manifest.get("campaign_id") != campaign_id:
-        raise ValueError("analysis manifest campaign mismatch")
-    analysis_id = manifest.get("analysis_id")
-    if not isinstance(analysis_id, str) or resolved.name != analysis_id:
-        raise ValueError("analysis manifest identity mismatch")
-    seed = manifest.get("analysis_seed")
-    if not isinstance(seed, Mapping):
-        seed = manifest.get("seed")
-    scope_record = seed.get("scope") if isinstance(seed, Mapping) else manifest.get("scope")
-    if not isinstance(scope_record, Mapping) or scope_record.get("kind") != scope:
-        raise ValueError(f"analysis manifest is not {scope} scope")
-    inventory = manifest.get("output_inventory")
-    if inventory is None:
-        inventory = manifest.get("artifact_inventory")
+    _require_exact_keys(manifest, ANALYSIS_MANIFEST_KEYS, "analysis manifest")
+    campaign_manifest = _validated_manifest(campaign_root)
+    campaign_id = campaign_manifest["campaign_id"]
+    seed = _require_exact_keys(manifest["analysis_seed"], ANALYSIS_SEED_KEYS, "analysis seed")
+    scope_record = _require_exact_keys(seed["scope"], ANALYSIS_SCOPE_KEYS, "analysis scope")
+    created_at = seed["created_at_utc"]
+    try:
+        if not isinstance(created_at, str):
+            raise TypeError
+        parsed_created_at = datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%S.%fZ")
+        if parsed_created_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ") != created_at:
+            raise ValueError
+    except (TypeError, ValueError) as error:
+        raise ValueError("analysis seed created_at_utc is not canonical") from error
+    case_id = scope_record["case_id"]
+    if (
+        type(manifest["schema_version"]) is not int
+        or manifest["schema_version"] != 1
+        or manifest["kind"] != "progressive-s1-analysis-manifest"
+        or manifest["campaign_id"] != campaign_id
+        or type(seed["schema_version"]) is not int
+        or seed["schema_version"] != 1
+        or seed["kind"] != "progressive-s1-analysis-seed"
+        or seed["campaign_id"] != campaign_id
+        or scope_record["kind"] != scope
+        or scope not in {"anchor", "case", "fixed", "complete"}
+        or (scope == "case" and (not isinstance(case_id, str) or case_id not in CASE_IDS))
+        or (scope != "case" and case_id is not None)
+    ):
+        raise ValueError(f"analysis manifest is not an exact {scope} scope parent")
+
+    source_bases = campaign_manifest.get("source_bases")
+    if not isinstance(source_bases, Mapping):
+        raise ValueError("campaign source bases are invalid")
+    base_paths = {key: Path(str(value)) for key, value in source_bases.items()}
+    code_inventory = seed["analysis_code_inventory"]
+    if (
+        not isinstance(code_inventory, list)
+        or len(code_inventory) != len(RUNTIME_FILES)
+        or [record.get("path") for record in code_inventory if isinstance(record, Mapping)]
+        != list(RUNTIME_FILES)
+    ):
+        raise ValueError("analysis code inventory is not the fixed three-file inventory")
+    for reference in code_inventory:
+        validate_source_ref(reference, base_paths)
+        if (
+            reference["base_role"] != "implementation-worktree"
+            or reference["source_commit"] != _git_head(IMPLEMENTATION_ROOT)
+        ):
+            raise ValueError("analysis code inventory has the wrong source role/commit")
+
+    source_inventory = seed["source_inventory"]
+    if not isinstance(source_inventory, list) or not source_inventory:
+        raise ValueError("analysis seed has no source inventory")
+    source_identities: set[bytes] = set()
+    for reference in source_inventory:
+        validate_file_ref(campaign_root, reference)
+        identity = canonical_json_bytes(reference)
+        if identity in source_identities:
+            raise ValueError("analysis source inventory contains a duplicate FileRef")
+        source_identities.add(identity)
+    if [reference["relative_path"] for reference in source_inventory] != sorted(
+        reference["relative_path"] for reference in source_inventory
+    ):
+        raise ValueError("analysis source inventory is not canonically ordered")
+    campaign_manifest_ref = file_ref(campaign_root, campaign_root / "campaign-manifest.json")
+    if canonical_json_bytes(campaign_manifest_ref) not in source_identities:
+        raise ValueError("analysis source inventory does not bind the campaign manifest")
+
+    for label, reference in (
+        ("parent analysis manifest", seed["parent_analysis_manifest"]),
+        ("termination request", seed["termination_request"]),
+    ):
+        if reference is not None:
+            referenced_path = validate_file_ref(campaign_root, reference)
+            if canonical_json_bytes(reference) not in source_identities:
+                raise ValueError(f"analysis source inventory does not bind its {label}")
+            if label == "parent analysis manifest" and referenced_path.name != "analysis-manifest.json":
+                raise ValueError("analysis parent is not an analysis manifest")
+            if label == "termination request" and referenced_path != campaign_root / "frozen-inputs/termination-request.json":
+                raise ValueError("analysis termination request is not the fixed campaign path")
+
+    expected_id = f"s1a-{_compact_utc(created_at)}-{_sha256(canonical_json_bytes(seed))}"
+    if manifest["analysis_id"] != expected_id or resolved.name != expected_id:
+        raise ValueError("analysis manifest identity does not match its canonical seed")
+
+    inventory = manifest["output_inventory"]
     if not isinstance(inventory, list):
         raise ValueError("analysis manifest has no output inventory")
+    inventory_identities: set[bytes] = set()
+    inventory_paths: list[Path] = []
     for reference in inventory:
-        validate_file_ref(campaign_root, reference)
+        output_path = validate_file_ref(campaign_root, reference)
+        try:
+            output_path.relative_to(resolved)
+        except ValueError as error:
+            raise ValueError("analysis output inventory escapes its analysis root")
+        identity = canonical_json_bytes(reference)
+        if identity in inventory_identities:
+            raise ValueError("analysis output inventory contains a duplicate FileRef")
+        inventory_identities.add(identity)
+        inventory_paths.append(output_path)
+    if [item.relative_to(resolved).as_posix() for item in inventory_paths] != sorted(
+        item.relative_to(resolved).as_posix() for item in inventory_paths
+    ):
+        raise ValueError("analysis output inventory is not canonically ordered")
+    excluded = {path}
+    if scope == "fixed":
+        excluded.add(resolved / "adaptive-selection.json")
+    actual_outputs: list[Path] = []
+    for candidate in resolved.rglob("*"):
+        if candidate.is_symlink():
+            raise ValueError("analysis root contains a symlink")
+        if candidate.is_file() and candidate not in excluded:
+            actual_outputs.append(candidate)
+    if set(inventory_paths) != set(actual_outputs):
+        raise ValueError("analysis output inventory does not exactly bind the analysis outputs")
     return manifest, path
 
 
@@ -2188,33 +2373,74 @@ def _validate_anchor_analysis(campaign_root: Path, analysis_root: Path) -> tuple
         key: deepcopy(value) for key, value in decision.items() if key != "decision_id"
     }
     decision_digest = _sha256(canonical_json_bytes(decision_payload))
-    if not isinstance(decision["decision_id"], str) or not decision["decision_id"].endswith(
-        decision_digest
-    ):
+    if decision["decision_id"] != f"s1ad-{decision_digest}":
         raise ValueError("anchor decision ID does not match its payload")
+    output_inventory = manifest["output_inventory"]
+    decision_ref = file_ref(campaign_root, decision_path)
+    if decision_ref not in output_inventory:
+        raise ValueError("anchor decision is not bound by its analysis manifest")
+    comparison = _require_exact_keys(
+        decision["old_1c_comparison"], OLD_1C_COMPARISON_KEYS, "anchor old-1C comparison"
+    )
+    numeric_comparison = (
+        comparison["reference_principal_real"],
+        comparison["fine_principal_real"],
+        comparison["absolute_difference"],
+        comparison["threshold"],
+    )
+    numeric_comparison_valid = not any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        for value in numeric_comparison
+    )
+    comparison_semantics_valid = numeric_comparison_valid and (
+        float(comparison["reference_principal_real"]) == 1.5129597347474169
+        and float(comparison["absolute_difference"])
+        == abs(
+            float(comparison["fine_principal_real"])
+            - float(comparison["reference_principal_real"])
+        )
+        and comparison["operator"] == "<="
+        and float(comparison["threshold"]) == 0.003
+        and comparison["passed"]
+        is (
+            float(comparison["absolute_difference"])
+            <= float(comparison["threshold"])
+        )
+        and comparison["reason_code"] == "cross-producer-anchor-disagreement"
+    )
     if (
-        decision["schema_version"] != 1
+        type(decision["schema_version"]) is not int
+        or decision["schema_version"] != 1
         or decision["kind"] != "progressive-s1-anchor-decision"
         or decision["campaign_id"] != _validated_manifest(campaign_root)["campaign_id"]
         or decision["analysis_id"] != manifest["analysis_id"]
         or decision["case_id"] != "s1-rectangle-anchor"
         or decision["conclusion"] != "accepted"
+        or not isinstance(decision["reason_code"], str)
+        or not decision["reason_code"]
+        or isinstance(decision["claims_used"], bool)
         or decision["claims_used"] != 4
         or decision["main_enabled"] is not True
+        or not comparison_semantics_valid
     ):
         raise ValueError("anchor analysis does not enable main")
     refs = decision["gate_record_refs"]
     if not isinstance(refs, list):
         raise ValueError("anchor decision gate_record_refs must be a list")
+    seen_refs: set[bytes] = set()
     for reference in refs:
         validate_file_ref(campaign_root, reference)
-    return file_ref(campaign_root, manifest_path), file_ref(campaign_root, decision_path)
+        identity = canonical_json_bytes(reference)
+        if identity in seen_refs or reference not in output_inventory:
+            raise ValueError("anchor gate record refs are duplicate or outside the output inventory")
+        seen_refs.add(identity)
+    return file_ref(campaign_root, manifest_path), decision_ref
 
 
 def _analysis_seed(manifest: Mapping[str, object]) -> Mapping[str, object]:
     seed = manifest.get("analysis_seed")
-    if not isinstance(seed, Mapping):
-        seed = manifest.get("seed")
     if not isinstance(seed, Mapping):
         raise ValueError("analysis manifest has no seed")
     return seed
@@ -2736,6 +2962,10 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
         raise ValueError("ledger ordinals are not continuous")
     ledger: list[dict[str, dict[str, object]]] = []
     by_planned: dict[str, list[dict[str, dict[str, object]]]] = {}
+    validated_preflight_refs: set[bytes] = set()
+    validated_anchor_parents: set[bytes] = set()
+    validated_case_parent_refs: set[bytes] = set()
+    validated_selection_refs: set[bytes] = set()
     for ordinal in range(1, len(grouped) + 1):
         slot = grouped[ordinal]
         if "claim" not in slot:
@@ -2801,13 +3031,31 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
             reference = parents[key]
             if reference is not None:
                 validate_file_ref(campaign_root, reference)
+        preflight_identity = canonical_json_bytes(parents["preflight_report"])
+        if preflight_identity not in validated_preflight_refs:
+            preflight_path = validate_file_ref(campaign_root, parents["preflight_report"])
+            _, _, preflight_authority = _validate_preflight(
+                campaign_root, preflight_path.parent
+            )
+            if preflight_authority["preflight_report"] != parents["preflight_report"]:
+                raise ValueError("claim preflight parent is not the accepted authority")
+            validated_preflight_refs.add(preflight_identity)
         case_refs = parents["case_analysis_manifests"]
         if not isinstance(case_refs, list):
             raise ValueError("case analysis manifest refs must be a list")
         case_parent_ids: list[str] = []
         for reference in case_refs:
             path = validate_file_ref(campaign_root, reference)
-            case_manifest = _strict_json_object(path, "claim case analysis manifest")
+            identity = canonical_json_bytes(reference)
+            if identity not in validated_case_parent_refs:
+                case_manifest, exact_path = _validate_analysis_manifest(
+                    campaign_root, path.parent, "case"
+                )
+                if exact_path != path or file_ref(campaign_root, exact_path) != reference:
+                    raise ValueError("claim case analysis manifest FileRef is not exact")
+                validated_case_parent_refs.add(identity)
+            else:
+                case_manifest = _strict_json_object(path, "claim case analysis manifest")
             case_scope = _analysis_seed(case_manifest).get("scope")
             if not isinstance(case_scope, Mapping) or case_scope.get("kind") != "case":
                 raise ValueError("claim case analysis parent is not case scope")
@@ -2839,6 +3087,42 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
             raise ValueError("adaptive claim has invalid phase parent combination")
         if parents["preflight_report"] is None or parents["authorization"] is None:
             raise ValueError("claim lacks preflight/authorization parents")
+        if parents["anchor_analysis_manifest"] is not None:
+            anchor_identity = canonical_json_bytes(
+                {
+                    "manifest": parents["anchor_analysis_manifest"],
+                    "decision": parents["anchor_decision"],
+                }
+            )
+            if anchor_identity not in validated_anchor_parents:
+                anchor_path = validate_file_ref(
+                    campaign_root, parents["anchor_analysis_manifest"]
+                )
+                exact_manifest, exact_decision = _validate_anchor_analysis(
+                    campaign_root, anchor_path.parent
+                )
+                if (
+                    exact_manifest != parents["anchor_analysis_manifest"]
+                    or exact_decision != parents["anchor_decision"]
+                ):
+                    raise ValueError("claim anchor analysis parents are not exact")
+                validated_anchor_parents.add(anchor_identity)
+        if parents["adaptive_selection"] is not None:
+            selection_identity = canonical_json_bytes(parents["adaptive_selection"])
+            if selection_identity not in validated_selection_refs:
+                selection_path = validate_file_ref(
+                    campaign_root, parents["adaptive_selection"]
+                )
+                _, exact_fixed, _ = _validate_adaptive_selection(
+                    campaign_root, selection_path, ledger, plan
+                )
+                if (
+                    file_ref(campaign_root, selection_path)
+                    != parents["adaptive_selection"]
+                    or exact_fixed != parents["fixed_analysis_manifest"]
+                ):
+                    raise ValueError("claim fixed analysis/selection parents are not exact")
+                validated_selection_refs.add(selection_identity)
         authorization_path = validate_file_ref(campaign_root, parents["authorization"])
         authorization = _strict_json_object(authorization_path, "claim authorization")
         _require_exact_keys(authorization, AUTHORIZATION_KEYS, "claim authorization")
@@ -2968,6 +3252,31 @@ def _validated_ledger(campaign_root: Path) -> list[dict[str, dict[str, object]]]
                 raise ValueError("finish claims a recovered process without spawn or bundle proof")
             if finish["outcome"] in {"completed", "recovered-complete"} and published is None:
                 raise ValueError("complete finish lacks a published bundle")
+            reason_code = finish["reason_code"]
+            is_coarse_anchor = planned_id == "s1-rectangle-anchor--m1-coarse"
+            has_audit_binding = (
+                isinstance(reason_code, str) and ANCHOR_AUDIT_MARKER in reason_code
+            )
+            audit_required = is_coarse_anchor and (
+                published is not None
+                or finish["bundle_status"] == "accepted"
+                or (
+                    isinstance(reason_code, str)
+                    and reason_code.startswith(ANCHOR_POST_AUDIT_REASON_PREFIXES)
+                )
+                or (
+                    isinstance(reason_code, str)
+                    and "anchor-seed-contract-" in reason_code
+                )
+            )
+            if has_audit_binding:
+                if not is_coarse_anchor:
+                    raise ValueError("non-coarse finish contains anchor audit evidence")
+                _validate_anchor_audit_reason(
+                    campaign_root, expected_attempt_id, str(reason_code)
+                )
+            elif audit_required:
+                raise ValueError("coarse anchor finish lacks its authenticated anchor audit FileRef")
         ledger.append(slot)
         by_planned.setdefault(planned_id, []).append(slot)
     return ledger
@@ -3140,8 +3449,18 @@ def _parse_producer_stdout(stdout: str) -> dict[str, object]:
         raise ValueError("producer stdout must be one JSON object")
     if value.get("status") not in {"accepted", "rejected"}:
         raise ValueError("producer stdout status is invalid")
-    if not isinstance(value.get("case_id"), str) or not isinstance(value.get("artifact_directory"), str):
+    if (
+        not isinstance(value.get("case_id"), str)
+        or not value["case_id"]
+        or not isinstance(value.get("artifact_directory"), str)
+        or not value["artifact_directory"]
+    ):
         raise ValueError("producer stdout identity fields are invalid")
+    if value.get("reference") is not None:
+        raise ValueError("producer stdout reference must be null for S1")
+    limitations = value.get("capability_limitations")
+    if not isinstance(limitations, list) or any(not isinstance(item, str) for item in limitations):
+        raise ValueError("producer stdout capability_limitations must be a list of strings")
     return value
 
 
@@ -3199,6 +3518,79 @@ def _measurement_reason(bundle: object, poynting: Mapping[int, object]) -> str |
     return None
 
 
+def _encode_anchor_audit_reason(status: str, reference: Mapping[str, object]) -> str:
+    if status not in {"passed", "invalid"}:
+        raise ValueError("anchor audit status is invalid")
+    frozen = _require_exact_keys(reference, FILE_REF_KEYS, "anchor audit FileRef")
+    return (
+        f"anchor-seed-contract-{status}{ANCHOR_AUDIT_MARKER}"
+        + canonical_json_bytes(dict(frozen)).decode("utf-8")
+    )
+
+
+def _validate_anchor_audit_reason(
+    campaign_root: Path,
+    attempt_id: str,
+    reason_code: str,
+) -> tuple[str, dict[str, object]]:
+    if reason_code.count(ANCHOR_AUDIT_MARKER) != 1:
+        raise ValueError("anchor audit reason does not contain one complete FileRef")
+    prefix, encoded = reason_code.split(ANCHOR_AUDIT_MARKER, 1)
+    audit_token = prefix.rsplit(":", 1)[-1]
+    if audit_token == "anchor-seed-contract-passed":
+        status = "passed"
+    elif audit_token == "anchor-seed-contract-invalid":
+        status = "invalid"
+    else:
+        raise ValueError("anchor audit reason has an invalid status token")
+
+    def reject_constant(value: str) -> object:
+        raise ValueError(f"anchor audit FileRef contains non-finite JSON constant {value}")
+
+    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"anchor audit FileRef contains duplicate key {key!r}")
+            result[key] = value
+        return result
+
+    try:
+        reference = json.loads(
+            encoded,
+            parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicates,
+        )
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ValueError("anchor audit reason does not encode valid JSON") from error
+    frozen = _require_exact_keys(reference, FILE_REF_KEYS, "anchor audit FileRef")
+    if encoded != canonical_json_bytes(dict(frozen)).decode("utf-8"):
+        raise ValueError("anchor audit FileRef encoding is not canonical")
+    try:
+        path = validate_file_ref(campaign_root, frozen)
+    except (FileNotFoundError, ValueError) as error:
+        raise ValueError("anchor audit FileRef is missing or invalid") from error
+    expected_path = _attempt_root(campaign_root, attempt_id) / "anchor-seed-audit.json"
+    if path != expected_path:
+        raise ValueError("anchor audit FileRef does not use the fixed attempt path")
+    audit = _strict_json_object(path, "anchor audit evidence")
+    _require_exact_keys(audit, ANCHOR_AUDIT_KEYS, "anchor audit evidence")
+    modes = audit["modes"]
+    expected_passed = status == "passed"
+    if (
+        audit["schema_version"] != 1
+        or audit["kind"] != "progressive-s1-anchor-seed-contract"
+        or audit["case_id"] != "s1-rectangle-anchor"
+        or audit["phi_rad"] != 0.731
+        or not isinstance(modes, list)
+        or len(modes) != 8
+        or audit["passed"] is not expected_passed
+        or audit["status"] != ("accepted" if expected_passed else "measurement-invalid")
+    ):
+        raise ValueError("anchor audit evidence does not match its finish binding")
+    return status, dict(frozen)
+
+
 def _anchor_audit_binding(
     campaign_root: Path,
     claim: Mapping[str, object],
@@ -3208,9 +3600,8 @@ def _anchor_audit_binding(
     path = _attempt_root(campaign_root, str(claim["attempt_id"])) / "anchor-seed-audit.json"
     _write_bound_json(path, audit)
     reference = file_ref(campaign_root, path)
-    binding = (
-        f"anchor-seed-contract-{'passed' if audit.get('passed') is True else 'invalid'}:"
-        f"{reference['relative_path']}:{reference['sha256']}"
+    binding = _encode_anchor_audit_reason(
+        "passed" if audit.get("passed") is True else "invalid", reference
     )
     return audit, binding
 
@@ -3253,8 +3644,12 @@ def _evaluate_staging(
             "reason_code": "producer-bundle-incomplete",
         }
     try:
-        manifest = _validated_manifest(campaign_root)
-        evidence = validate_bundle(candidate, spec, manifest["lineage_expected"]["producer_environment"])
+        producer_environment = _producer_environment_from_claim_preflight(campaign_root, claim)
+        evidence = validate_bundle(candidate, spec, producer_environment)
+        result_record = _load_json(candidate / "result.json")
+        if not isinstance(result_record, dict):
+            raise ValueError("validated result is not an object")
+        result_limitations = result_record.get("capability_limitations")
     except Exception as error:
         return {
             "outcome": "interrupted" if recovering else "failed",
@@ -3329,6 +3724,8 @@ def _evaluate_staging(
             protocol["case_id"] != evidence.case_id
             or protocol["status"] != evidence.producer_status
             or protocol["artifact_directory"] != expected_artifact
+            or protocol["reference"] != evidence.input_record["reference"]
+            or protocol["capability_limitations"] != result_limitations
             or (exit_code == 0) != (evidence.producer_status == "accepted")
             or exit_code not in {0, 1}
         ):
