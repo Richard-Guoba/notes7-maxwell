@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +45,23 @@ def _bases(repository: Path) -> dict[str, Path]:
     }
 
 
+def _validate_source_ref_in_fork_without_git(
+    reference: dict[str, object], bases: dict[str, Path], connection: object
+) -> None:
+    from scripts import progressive_s1_analysis as provenance
+
+    def unexpected_git_lookup(_: Path, *__: str) -> bytes:
+        raise AssertionError("forked SourceRef validation started Git")
+
+    provenance._git_bytes = unexpected_git_lookup
+    try:
+        result = provenance.validate_source_ref(reference, bases)
+    except BaseException as error:
+        connection.send(("error", type(error).__name__, str(error)))
+    else:
+        connection.send(("ok", result))
+
+
 def test_repository_source_ref_authenticates_recorded_blob_after_checkout_advances(
     tmp_path: Path,
 ) -> None:
@@ -68,6 +86,29 @@ def test_repository_source_ref_creation_rejects_dirty_bytes_for_clean_commit(
 
     with pytest.raises(ValueError, match="working tree bytes|recorded commit"):
         source_ref("project-root", root, root / "runtime.py", commit_b)
+
+
+def test_repository_source_ref_reuses_authenticated_blob_in_forked_validation(
+    tmp_path: Path,
+) -> None:
+    """A child validates an already authenticated immutable blob without starting Git."""
+    from scripts.progressive_s1_analysis import source_ref
+
+    root, _, commit_b = _repository(tmp_path)
+    reference = source_ref("project-root", root, root / "runtime.py", commit_b)
+    context = multiprocessing.get_context("fork")
+    parent_connection, child_connection = context.Pipe()
+    process = context.Process(
+        target=_validate_source_ref_in_fork_without_git,
+        args=(reference, _bases(root), child_connection),
+    )
+    process.start()
+    try:
+        assert parent_connection.poll(5.0)
+        assert parent_connection.recv() == ("ok", None)
+    finally:
+        process.join(timeout=5.0)
+    assert process.exitcode == 0
 
 
 def test_repository_source_ref_rejects_wrong_digest_missing_commit_and_wrong_repository(

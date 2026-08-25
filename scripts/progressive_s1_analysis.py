@@ -43,6 +43,7 @@ _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _FINISH_EVENT_REF_RE = re.compile(
     r"ledger/events/s1e-(?P<ordinal>[0-9]+)-finish-[0-9a-f]{64}\.json\Z"
 )
+_REPOSITORY_BLOB_CACHE: dict[tuple[Path, str, PurePosixPath], bytes] = {}
 
 _BUNDLE_FILES = frozenset(
     {
@@ -337,6 +338,10 @@ def _repository_blob_at_commit(
     relative = _checked_relative_path(relative.as_posix())
     if _COMMIT_RE.fullmatch(commit) is None:
         raise ValueError("repository SourceRef requires a 40-hex commit")
+    cache_key = (base, commit, relative)
+    cached = _REPOSITORY_BLOB_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     top = Path(
         _git_bytes(base, "rev-parse", "--show-toplevel")
         .decode("utf-8", errors="strict")
@@ -359,7 +364,9 @@ def _repository_blob_at_commit(
         rb"[0-9a-f]{40}|[0-9a-f]{64}", object_id
     ):
         raise ValueError("repository SourceRef tree entry is not an ordinary blob")
-    return _git_bytes(base, "cat-file", "blob", object_id.decode("ascii"))
+    blob = _git_bytes(base, "cat-file", "blob", object_id.decode("ascii"))
+    _REPOSITORY_BLOB_CACHE[cache_key] = blob
+    return blob
 
 
 def source_ref(
