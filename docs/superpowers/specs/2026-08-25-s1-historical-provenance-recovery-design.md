@@ -1,7 +1,7 @@
 # S1 Historical Provenance Recovery Design
 
 **Date:** 2026-08-25
-**Status:** Proposed
+**Status:** Approved
 **Scope:** Progressive S1 cross-section campaign provenance and zero-solver recovery
 
 ## Context
