@@ -741,6 +741,36 @@ def _runtime_inventory(commit: str) -> list[dict[str, object]]:
     ]
 
 
+def _validate_recorded_runtime_inventory(
+    inventory: object,
+    bases: Mapping[str, Path],
+    label: str,
+    expected_commit: str | None = None,
+) -> str:
+    if (
+        not isinstance(inventory, list)
+        or len(inventory) != len(RUNTIME_FILES)
+        or [record.get("path") for record in inventory if isinstance(record, Mapping)]
+        != list(RUNTIME_FILES)
+    ):
+        raise ValueError(f"{label} code inventory is not the fixed three-file inventory")
+    commits: set[str] = set()
+    for reference in inventory:
+        validate_source_ref(reference, bases)
+        if not isinstance(reference, Mapping) or reference.get("base_role") != "implementation-worktree":
+            raise ValueError(f"{label} code inventory has the wrong source role")
+        commit = reference.get("source_commit")
+        if not isinstance(commit, str):
+            raise ValueError(f"{label} code inventory has no source commit")
+        commits.add(commit)
+    if len(commits) != 1:
+        raise ValueError(f"{label} code inventory does not use a single commit")
+    commit = next(iter(commits))
+    if expected_commit is not None and commit != expected_commit:
+        raise ValueError(f"{label} code inventory has the wrong source commit")
+    return commit
+
+
 def _require_live_runtime(
     expected_commit: str,
     expected_inventory: object,
@@ -1314,16 +1344,29 @@ def _manifest_identity_blockers(campaign_root: Path, manifest: Mapping[str, obje
         blockers.append("manifest-identity:campaign-code-inventory-membership")
     elif bases == expected_bases:
         base_paths = {key: Path(value) for key, value in expected_bases.items()}
-        for record in campaign_inventory:
-            try:
-                validate_source_ref(record, base_paths)
-                if (
-                    record["base_role"] != "implementation-worktree"
-                    or record["source_commit"] != seed.get("campaign_code_commit")
-                ):
-                    raise ValueError("wrong runtime role or commit")
-            except Exception:
-                blockers.append(f"manifest-identity:campaign-code:{record.get('path', 'invalid')}")
+        try:
+            _validate_recorded_runtime_inventory(
+                campaign_inventory,
+                base_paths,
+                "campaign",
+                expected_commit=seed.get("campaign_code_commit"),
+            )
+        except Exception:
+            for record in campaign_inventory:
+                try:
+                    validate_source_ref(record, base_paths)
+                    if (
+                        record["base_role"] != "implementation-worktree"
+                        or record["source_commit"] != seed.get("campaign_code_commit")
+                    ):
+                        raise ValueError("wrong runtime role or commit")
+                except Exception:
+                    blockers.append(f"manifest-identity:campaign-code:{record.get('path', 'invalid')}")
+            if not any(
+                blocker.startswith("manifest-identity:campaign-code:")
+                for blocker in blockers
+            ):
+                blockers.append("manifest-identity:campaign-code:inventory")
 
     lineage = manifest.get("lineage_expected")
     if not isinstance(lineage, dict) or set(lineage) != LINEAGE_EXPECTED_KEYS:
@@ -2660,21 +2703,9 @@ def _validate_analysis_manifest(campaign_root: Path, analysis_root: Path, scope:
     if not isinstance(source_bases, Mapping):
         raise ValueError("campaign source bases are invalid")
     base_paths = {key: Path(str(value)) for key, value in source_bases.items()}
-    code_inventory = seed["analysis_code_inventory"]
-    if (
-        not isinstance(code_inventory, list)
-        or len(code_inventory) != len(RUNTIME_FILES)
-        or [record.get("path") for record in code_inventory if isinstance(record, Mapping)]
-        != list(RUNTIME_FILES)
-    ):
-        raise ValueError("analysis code inventory is not the fixed three-file inventory")
-    for reference in code_inventory:
-        validate_source_ref(reference, base_paths)
-        if (
-            reference["base_role"] != "implementation-worktree"
-            or reference["source_commit"] != _git_head(IMPLEMENTATION_ROOT)
-        ):
-            raise ValueError("analysis code inventory has the wrong source role/commit")
+    analysis_commit = _validate_recorded_runtime_inventory(
+        seed["analysis_code_inventory"], base_paths, "analysis"
+    )
 
     source_inventory = seed["source_inventory"]
     if not isinstance(source_inventory, list) or not source_inventory:
@@ -8607,12 +8638,10 @@ def verify_campaign(campaign_root: Path, report_root: Path) -> Path:
         campaign_manifest = _validated_manifest(root)
         bases = {key: Path(str(value)) for key, value in campaign_manifest["source_bases"].items()}
         code_inventory = report_seed["report_code_inventory"]
-        if not isinstance(code_inventory, list) or len(code_inventory) != len(RUNTIME_FILES):
-            raise ValueError("report code inventory is not the exact three-file set")
-        for reference in code_inventory:
-            validate_source_ref(reference, bases)
-        if [reference["path"] for reference in code_inventory] != list(RUNTIME_FILES):
-            raise ValueError("report code inventory paths are not exact")
+        report_commit = _validate_recorded_runtime_inventory(
+            code_inventory, bases, "report"
+        )
+        _require_live_runtime(report_commit, code_inventory, "report")
 
         inventory = report_manifest["file_inventory"]
         if not isinstance(inventory, list):

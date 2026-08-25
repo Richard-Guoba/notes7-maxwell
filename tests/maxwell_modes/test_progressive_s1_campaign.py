@@ -547,6 +547,8 @@ def _seed_finished_claim(
     accepted: bool,
     failure_bundle_status: str = "failed",
     failure_reason: str = "producer-bundle-incomplete",
+    failure_outcome: str = "failed",
+    failure_exit_code: int | None = 2,
     principal_effective_area_um2: float = 0.2,
     ledger: list[dict[str, dict[str, object]]] | None = None,
 ) -> dict[str, dict[str, object]]:
@@ -659,9 +661,9 @@ def _seed_finished_claim(
         claim,
         spawn,
         started_at=campaign.time.monotonic(),
-        outcome="completed" if accepted else "failed",
+        outcome="completed" if accepted else failure_outcome,
         process_started=True,
-        exit_code=0 if accepted else 2,
+        exit_code=0 if accepted else failure_exit_code,
         stdout="{}" if accepted else "",
         stderr="",
         producer_status="accepted" if accepted else None,
@@ -3859,6 +3861,125 @@ def test_campaign_mutations_reject_runtime_newer_than_campaign_before_side_effec
     }
     assert after == before
     assert never.calls == []
+
+
+def test_old_campaign_reaches_early_terminal_report_under_new_derived_runtime_without_solver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    _seed_anchor_attempts(campaign_root, authorization, count=3, accepted=True)
+    ledger = campaign._validated_ledger(campaign_root)
+    plan = _load(campaign_root / "invocation-plan.json")
+    fourth = [item for item in plan["mandatory"] if item["phase"] == "anchor"][3]
+    parents = campaign._anchor_phase_parents(
+        campaign_root, authorization, _load(authorization)
+    )
+    _seed_finished_claim(
+        campaign_root,
+        authorization,
+        "anchor",
+        fourth,
+        parents,
+        accepted=False,
+        failure_bundle_status="failed",
+        failure_reason="forwarded-signal-15",
+        failure_outcome="interrupted",
+        failure_exit_code=-9,
+        ledger=ledger,
+    )
+    before_claims = len(list((campaign_root / "ledger/events").glob("*-claim-*.json")))
+    before_stable_files = {
+        path.relative_to(campaign_root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in campaign_root.rglob("*")
+        if path.is_file()
+        and path.relative_to(campaign_root).parts[0] not in {"analyses", "reports"}
+    }
+    _git_checkout(runtime_root, DERIVED_RUNTIME_COMMIT)
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+
+    anchor = campaign.analyse_campaign(campaign_root, preflight_root, "anchor")
+    anchor_decision = _load(anchor / "anchor-decision.json")
+    assert anchor_decision["claims_used"] == 4
+    assert anchor_decision["main_enabled"] is False
+    complete = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+        parent_analysis_root=anchor,
+    )
+    _git_checkout(runtime_root, REPORT_RUNTIME_COMMIT)
+    report = campaign.finalize_campaign(campaign_root, complete)
+    assert campaign.verify_campaign(campaign_root, report) == report
+    assert len(list((campaign_root / "ledger/events").glob("*-claim-*.json"))) == before_claims == 4
+    after_stable_files = {
+        path.relative_to(campaign_root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in campaign_root.rglob("*")
+        if path.is_file()
+        and not path.relative_to(campaign_root).parts[0] in {"analyses", "reports"}
+    }
+    assert after_stable_files == before_stable_files
+    assert never.calls == []
+
+    anchor_manifest = _load(anchor / "analysis-manifest.json")
+    assert {
+        item["source_commit"]
+        for item in anchor_manifest["analysis_seed"]["analysis_code_inventory"]
+    } == {DERIVED_RUNTIME_COMMIT}
+    report_manifest = _load(report / "report-manifest.json")
+    assert {
+        item["source_commit"]
+        for item in report_manifest["report_seed"]["report_code_inventory"]
+    } == {REPORT_RUNTIME_COMMIT}
+
+    _git_checkout(runtime_root, CAMPAIGN_RUNTIME_COMMIT)
+    assert campaign._validate_analysis_manifest(
+        campaign_root, anchor, "anchor"
+    )[0] == anchor_manifest
+    with pytest.raises(ValueError, match="report live campaign runtime"):
+        campaign.verify_campaign(campaign_root, report)
+    _git_checkout(runtime_root, REPORT_RUNTIME_COMMIT)
+    assert campaign.verify_campaign(campaign_root, report) == report
+
+    monkeypatch.setattr(campaign, "_RUN", _FakeRunner(dirty=True))
+    with pytest.raises(ValueError, match="report live campaign runtime is dirty"):
+        campaign.verify_campaign(campaign_root, report)
+    monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
+    assert campaign.verify_campaign(campaign_root, report) == report
+
+
+def test_recorded_runtime_inventory_requires_one_historical_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    manifest = _load(campaign_root / "campaign-manifest.json")
+    inventory = json.loads(
+        json.dumps(manifest["campaign_seed"]["campaign_code_inventory"])
+    )
+    _git_checkout(runtime_root, DERIVED_RUNTIME_COMMIT)
+    first_path = runtime_root / campaign.RUNTIME_FILES[0]
+    inventory[0] = campaign.source_ref(
+        "implementation-worktree",
+        runtime_root,
+        first_path,
+        DERIVED_RUNTIME_COMMIT,
+    )
+    bases = {
+        key: Path(value) for key, value in manifest["source_bases"].items()
+    }
+
+    with pytest.raises(ValueError, match="single commit"):
+        campaign._validate_recorded_runtime_inventory(
+            inventory, bases, "analysis"
+        )
 
 
 def test_preflight_records_blocked_lineage_under_newer_runtime(
