@@ -28,6 +28,41 @@ PLAN_PATH = (
     / "maxwell-solver"
     / "docs/superpowers/plans/2026-08-22-s1-cross-section-stability-implementation-plan.md"
 )
+CAMPAIGN_RUNTIME_COMMIT = "c30b8dc9e560776220dcae15aee65e5f9b783d6c"
+DERIVED_RUNTIME_COMMIT = "9f5fa1365756fdaef54b41d8e36ccd7adc5b7920"
+REPORT_RUNTIME_COMMIT = "11d173701e513faf5d1a58b8e5db1ac163c9ef0f"
+
+
+def _git_checkout(root: Path, commit: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(root), "checkout", "--detach", commit],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _isolated_runtime_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = tmp_path / "runtime-repository"
+    subprocess.run(
+        ["git", "clone", "--no-hardlinks", str(PROJECT_ROOT), str(runtime_root)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    _git_checkout(runtime_root, CAMPAIGN_RUNTIME_COMMIT)
+    monkeypatch.setattr(campaign, "IMPLEMENTATION_ROOT", runtime_root)
+    monkeypatch.setattr(campaign, "PROJECT_ROOT", runtime_root)
+    monkeypatch.setattr(
+        campaign.sys,
+        "executable",
+        str(runtime_root / ".environments/maxwell-2d/bin/python"),
+    )
+    return runtime_root
 
 GEOMETRY_KINDS = {
     "rectangular",
@@ -3772,6 +3807,112 @@ def test_fixed_terminal_authority_gate_precedes_authorize_terminate_and_claim(
         with pytest.raises(ValueError, match="terminal authority"):
             operation()
     assert never.calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["authorize", "terminate", "run-next", "retry", "recover"],
+)
+def test_campaign_mutations_reject_runtime_newer_than_campaign_before_side_effects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    authorization = _authorize_anchor(campaign_root, preflight_root, tmp_path)
+    message = tmp_path / "runtime-gate-message.txt"
+    message.write_text("This command must stop at the runtime gate.\n", encoding="utf-8")
+    before = {
+        path.relative_to(campaign_root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in campaign_root.rglob("*")
+        if path.is_file()
+    }
+    _git_checkout(runtime_root, DERIVED_RUNTIME_COMMIT)
+    never = _NeverPopen()
+    monkeypatch.setattr(campaign, "_POPEN", never)
+    operations = {
+        "authorize": lambda: campaign.authorize_campaign(
+            campaign_root, preflight_root, "anchor", message, 4
+        ),
+        "terminate": lambda: campaign.terminate_campaign(
+            campaign_root, preflight_root, message
+        ),
+        "run-next": lambda: campaign.run_next(
+            campaign_root, "anchor", authorization
+        ),
+        "retry": lambda: campaign.retry_attempt(
+            campaign_root, "s1-rectangle-anchor--m1-coarse", authorization
+        ),
+        "recover": lambda: campaign.recover_attempt(
+            campaign_root, "missing-attempt"
+        ),
+    }
+
+    with pytest.raises(ValueError, match="live campaign runtime"):
+        operations[command]()
+    after = {
+        path.relative_to(campaign_root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in campaign_root.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+    assert never.calls == []
+
+
+def test_preflight_records_blocked_lineage_under_newer_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    _git_checkout(runtime_root, DERIVED_RUNTIME_COMMIT)
+    report = _load(_preflight(campaign_root, monkeypatch) / "preflight-report.json")
+    assert report["status"] == "blocked"
+    head_gate = next(
+        gate
+        for gate in report["lineage_audit"]["gates"]
+        if gate["name"] == "campaign-head"
+    )
+    assert head_gate["passed"] is False
+
+
+@pytest.mark.parametrize(
+    "status_output",
+    [
+        " M scripts/progressive_s1_analysis.py\n",
+        "M  scripts/progressive_s1_analysis.py\n",
+        "?? scripts/progressive_s1_analysis.py\n",
+    ],
+)
+def test_live_campaign_runtime_rejects_dirty_runtime_inventory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status_output: str,
+) -> None:
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = _materialize(tmp_path, monkeypatch)
+    preflight_root = _preflight(campaign_root, monkeypatch)
+    message = tmp_path / "dirty-runtime-message.txt"
+    message.write_text("Dirty runtime must not authorize work.\n", encoding="utf-8")
+    clean_completed = campaign._completed
+
+    def dirty_status(argv: object) -> object:
+        arguments = [str(value) for value in argv]
+        if "status" in arguments and "--porcelain" in arguments:
+            return _Completed(arguments, 0, status_output)
+        return clean_completed(arguments)
+
+    monkeypatch.setattr(campaign, "_completed", dirty_status)
+
+    with pytest.raises(ValueError, match="live campaign runtime.*dirty"):
+        campaign.authorize_campaign(
+            campaign_root, preflight_root, "anchor", message, 4
+        )
+    assert not campaign._fixed_authorization_path(campaign_root, "anchor").exists()
 
 
 def test_analysis_primitives_round_trip_canonical_complex_and_hash_bound_arrays(tmp_path: Path) -> None:

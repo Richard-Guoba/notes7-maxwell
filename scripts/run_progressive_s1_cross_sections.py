@@ -741,6 +741,37 @@ def _runtime_inventory(commit: str) -> list[dict[str, object]]:
     ]
 
 
+def _require_live_runtime(
+    expected_commit: str,
+    expected_inventory: object,
+    label: str,
+) -> None:
+    current_commit = _git_head(IMPLEMENTATION_ROOT)
+    if current_commit != expected_commit:
+        raise ValueError(f"{label} live campaign runtime commit mismatch")
+    status = _completed(
+        (
+            "git", "-C", str(IMPLEMENTATION_ROOT), "status", "--porcelain", "--",
+            *RUNTIME_FILES,
+        )
+    )
+    if int(getattr(status, "returncode")) != 0 or str(getattr(status, "stdout", "")):
+        raise ValueError(f"{label} live campaign runtime is dirty")
+    observed = _runtime_inventory(current_commit)
+    if not isinstance(expected_inventory, list) or observed != expected_inventory:
+        raise ValueError(f"{label} live campaign runtime inventory mismatch")
+
+
+def _require_live_campaign_runtime(manifest: Mapping[str, object]) -> None:
+    seed = manifest.get("campaign_seed")
+    if not isinstance(seed, Mapping):
+        raise ValueError("campaign manifest has no runtime seed")
+    commit = seed.get("campaign_code_commit")
+    if not isinstance(commit, str):
+        raise ValueError("campaign manifest has no runtime commit")
+    _require_live_runtime(commit, seed.get("campaign_code_inventory"), "campaign")
+
+
 def _background_inventory() -> list[dict[str, object]]:
     project = [
         source_ref("project-root", PROJECT_ROOT, PROJECT_ROOT / path, SOLVER_BASELINE_COMMIT)
@@ -4888,6 +4919,7 @@ def authorize_campaign(
         _require_nonterminal(root)
         _require_not_terminated(root)
         manifest, preflight, _ = _validate_preflight(root, preflight_root)
+        _require_live_campaign_runtime(manifest)
         ledger = _validated_ledger(root)
         _ensure_finished(ledger)
         claims = len(ledger)
@@ -4963,6 +4995,7 @@ def terminate_campaign(campaign_root: Path, preflight_root: Path, message_file: 
     with _exclusive_lock(root / "ledger/run.lock"):
         _require_nonterminal(root)
         manifest, _, _ = _validate_preflight(root, preflight_root)
+        _require_live_campaign_runtime(manifest)
         ledger = _validated_ledger(root)
         _ensure_finished(ledger)
         message, message_sha256 = _read_message_file(message_file, "termination message")
@@ -5069,6 +5102,7 @@ def run_next(
         _require_nonterminal(root)
         _require_not_terminated(root)
         authorization, manifest, _ = _validate_authorization(root, authorization_path, phase)
+        _require_live_campaign_runtime(manifest)
         ledger = _validated_ledger(root)
         _ensure_finished(ledger)
         plan = _invocation_plan(root, manifest)
@@ -5138,6 +5172,8 @@ def recover_attempt(campaign_root: Path, attempt_id: str) -> Path:
     root = Path(campaign_root).resolve(strict=True)
     with _exclusive_lock(root / "ledger/run.lock"):
         _require_nonterminal(root)
+        manifest = _validated_manifest(root)
+        _require_live_campaign_runtime(manifest)
         ledger = _validated_ledger(root)
         if not ledger or "finish" in ledger[-1]:
             raise ValueError("recover requires the sole unfinished claim")
@@ -5250,6 +5286,7 @@ def retry_attempt(
         _require_nonterminal(root)
         _require_not_terminated(root)
         manifest = _validated_manifest(root)
+        _require_live_campaign_runtime(manifest)
         plan = _invocation_plan(root, manifest)
         entries = {
             str(entry["planned_id"]): dict(entry)
