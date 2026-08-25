@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 from types import MappingProxyType
 from typing import Mapping, Sequence
 import zipfile
@@ -317,6 +318,50 @@ def validate_file_ref(campaign_root: Path, record: object) -> Path:
     return resolved
 
 
+def _git_bytes(base: Path, *arguments: str) -> bytes:
+    completed = subprocess.run(
+        ["git", "-C", str(base), *arguments],
+        check=False,
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        message = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"repository SourceRef Git lookup failed: {message}")
+    return completed.stdout
+
+
+def _repository_blob_at_commit(
+    base: Path, commit: str, relative: PurePosixPath
+) -> bytes:
+    base = _checked_base(base)
+    relative = _checked_relative_path(relative.as_posix())
+    if _COMMIT_RE.fullmatch(commit) is None:
+        raise ValueError("repository SourceRef requires a 40-hex commit")
+    top = Path(
+        _git_bytes(base, "rev-parse", "--show-toplevel")
+        .decode("utf-8", errors="strict")
+        .strip()
+    ).resolve(strict=True)
+    if top != base:
+        raise ValueError("repository SourceRef base is not the Git worktree root")
+    if _git_bytes(base, "cat-file", "-t", commit) != b"commit\n":
+        raise ValueError("repository SourceRef object is not a commit")
+    listing = _git_bytes(base, "ls-tree", "-z", commit, "--", relative.as_posix())
+    records = [record for record in listing.split(b"\0") if record]
+    if len(records) != 1 or b"\t" not in records[0]:
+        raise ValueError("repository SourceRef path has no exact tree entry")
+    identity, raw_path = records[0].split(b"\t", 1)
+    fields = identity.split(b" ")
+    if len(fields) != 3 or raw_path != os.fsencode(relative.as_posix()):
+        raise ValueError("repository SourceRef path has no exact tree entry")
+    mode, kind, object_id = fields
+    if mode not in {b"100644", b"100755"} or kind != b"blob" or not re.fullmatch(
+        rb"[0-9a-f]{40}|[0-9a-f]{64}", object_id
+    ):
+        raise ValueError("repository SourceRef tree entry is not an ordinary blob")
+    return _git_bytes(base, "cat-file", "blob", object_id.decode("ascii"))
+
+
 def source_ref(
     base_role: str,
     base: Path,
@@ -354,6 +399,10 @@ def source_ref(
             raise ValueError("repository SourceRef source_commit must be 40 lowercase hex")
         stored_path = relative.as_posix()
     data = resolved.read_bytes()
+    if base_role != "results-root":
+        blob = _repository_blob_at_commit(root, source_commit, relative)
+        if data != blob:
+            raise ValueError("repository SourceRef working tree bytes differ from recorded commit")
     return {
         "base_role": base_role,
         "path": stored_path,
@@ -363,7 +412,7 @@ def source_ref(
     }
 
 
-def validate_source_ref(record: object, bases: Mapping[str, Path]) -> Path:
+def validate_source_ref(record: object, bases: Mapping[str, Path]) -> Path | None:
     """Authenticate a SourceRef against the three explicitly recorded bases."""
     if not isinstance(record, Mapping) or set(record) != SOURCE_REF_KEYS:
         raise ValueError("SourceRef has an unknown or missing key")
@@ -385,21 +434,22 @@ def validate_source_ref(record: object, bases: Mapping[str, Path]) -> Path:
         except ValueError as error:
             raise ValueError("results-root SourceRef is outside the fixed results root") from error
         relative = _checked_relative_path(lexical.as_posix())
-    else:
-        relative = _checked_relative_path(stored)
-        if not isinstance(commit, str) or _COMMIT_RE.fullmatch(commit) is None:
-            raise ValueError("repository SourceRef requires a 40-hex commit")
-        candidate = root.joinpath(*relative.parts)
-    checked = _reject_symlink_components(root, relative)
-    resolved = checked.resolve(strict=True)
-    try:
-        resolved.relative_to(root)
-    except ValueError as error:
-        raise ValueError("SourceRef resolves outside its recorded base") from error
-    if resolved != candidate.resolve(strict=True) or not resolved.is_file():
-        raise ValueError("SourceRef target must be one regular file")
-    _validate_size_hash(record, resolved.read_bytes())
-    return resolved
+        checked = _reject_symlink_components(root, relative)
+        resolved = checked.resolve(strict=True)
+        try:
+            resolved.relative_to(root)
+        except ValueError as error:
+            raise ValueError("SourceRef resolves outside its recorded base") from error
+        if resolved != candidate.resolve(strict=True) or not resolved.is_file():
+            raise ValueError("SourceRef target must be one regular file")
+        _validate_size_hash(record, resolved.read_bytes())
+        return resolved
+    relative = _checked_relative_path(stored)
+    if not isinstance(commit, str) or _COMMIT_RE.fullmatch(commit) is None:
+        raise ValueError("repository SourceRef requires a 40-hex commit")
+    blob = _repository_blob_at_commit(root, commit, relative)
+    _validate_size_hash(record, blob)
+    return None
 
 
 def file_ref_from_bytes(relative_path: str, data: bytes) -> dict[str, object]:

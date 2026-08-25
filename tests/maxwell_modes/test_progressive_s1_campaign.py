@@ -3831,15 +3831,34 @@ def test_reference_validation_enforces_exact_roles_and_campaign_boundaries(tmp_p
     results = tmp_path / "results"
     for base in (implementation, project, results):
         base.mkdir()
+    subprocess.run(["git", "-C", str(project), "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(project), "config", "user.name", "S1 reference test"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(project), "config", "user.email", "s1-ref@example.invalid"],
+        check=True,
+    )
     source = project / "source.txt"
     source.write_text("stable", encoding="utf-8")
-    ref = source_ref("project-root", project, source, "a" * 40)
+    subprocess.run(["git", "-C", str(project), "add", "source.txt"], check=True)
+    subprocess.run(
+        ["git", "-C", str(project), "commit", "-m", "stable source"], check=True
+    )
+    commit = subprocess.run(
+        ["git", "-C", str(project), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    ref = source_ref("project-root", project, source, commit)
     bases = {
         "implementation-worktree": implementation,
         "project-root": project,
         "results-root": results,
     }
-    assert validate_source_ref(ref, bases) == source
+    assert validate_source_ref(ref, bases) is None
     with pytest.raises(ValueError):
         validate_source_ref({**ref, "base_role": "results-root"}, bases)
 
