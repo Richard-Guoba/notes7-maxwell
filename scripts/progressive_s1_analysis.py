@@ -786,14 +786,7 @@ def _validate_fields(
     return axes[0], axes[1], fields
 
 
-def validate_bundle(
-    path: Path,
-    expected: InvocationSpec,
-    expected_producer_environment: Mapping[str, object],
-) -> BundleEvidence:
-    """Authenticate one complete producer bundle without modifying its bytes."""
-    if not isinstance(expected, InvocationSpec):
-        raise TypeError("expected must be an InvocationSpec")
+def _validate_bundle_directory(path: Path) -> Path:
     bundle = Path(path)
     lexical_bundle = bundle.absolute()
     if any(component.is_symlink() for component in (lexical_bundle, *lexical_bundle.parents)):
@@ -805,6 +798,29 @@ def validate_bundle(
         entry.is_symlink() or not entry.is_file() for entry in entries
     ):
         raise ValueError("bundle file set must be exactly seven regular non-symlink files")
+    return bundle
+
+
+def validate_bundle_file_inventory(path: Path) -> Mapping[str, Mapping[str, object]]:
+    """Authenticate immutable producer manifest members without loading field arrays."""
+    bundle = _validate_bundle_directory(path)
+    manifest = _load_json_object(bundle / "manifest.json", "manifest")
+    _validate_manifest(bundle, manifest)
+    files = _deep_freeze(manifest["files"])
+    if not isinstance(files, Mapping):
+        raise ValueError("manifest inventory is not an object")
+    return files
+
+
+def validate_bundle(
+    path: Path,
+    expected: InvocationSpec,
+    expected_producer_environment: Mapping[str, object],
+) -> BundleEvidence:
+    """Authenticate one complete producer bundle without modifying its bytes."""
+    if not isinstance(expected, InvocationSpec):
+        raise TypeError("expected must be an InvocationSpec")
+    bundle = _validate_bundle_directory(path)
 
     manifest_path = bundle / "manifest.json"
     manifest_bytes = manifest_path.read_bytes()

@@ -66,6 +66,7 @@ from scripts.progressive_s1_analysis import (
     select_adaptive_specs,
     source_ref,
     validate_bundle,
+    validate_bundle_file_inventory,
     validate_file_ref,
     validate_source_ref,
 )
@@ -8297,7 +8298,6 @@ def _campaign_file_inventories(
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     manifest = _validated_manifest(campaign_root)
     ledger = _validated_ledger(campaign_root)
-    expected_environment = manifest["lineage_expected"]["producer_environment"]
     files: list[Mapping[str, object]] = [
         file_ref(campaign_root, campaign_root / "campaign-manifest.json"),
         *manifest["campaign_seed"]["frozen_input_inventory"],
@@ -8314,11 +8314,13 @@ def _campaign_file_inventories(
         published = finish.get("published_bundle") if isinstance(finish, Mapping) else None
         bundle_ref = published.get("manifest") if isinstance(published, Mapping) else None
         if isinstance(bundle_ref, Mapping):
-            bundle = _validated_bundle_from_slot(campaign_root, slot, expected_environment)
-            if bundle is None:
-                raise ValueError("published bundle failed authenticated validation")
-            for name in sorted(bundle.manifest_files, key=lambda item: item.encode("utf-8")):
-                files.append(file_ref(campaign_root, bundle.bundle_path / name))
+            directory = published.get("directory")
+            if not isinstance(directory, Mapping):
+                raise ValueError("published bundle has no directory reference")
+            bundle_root = campaign_root / str(directory["relative_path"])
+            members = validate_bundle_file_inventory(bundle_root)
+            for name in sorted(members, key=lambda item: item.encode("utf-8")):
+                files.append(file_ref(campaign_root, bundle_root / name))
         reason = finish.get("reason_code") if isinstance(finish, Mapping) else None
         if isinstance(reason, str) and ANCHOR_AUDIT_MARKER in reason:
             _, encoded = reason.split(ANCHOR_AUDIT_MARKER, 1)

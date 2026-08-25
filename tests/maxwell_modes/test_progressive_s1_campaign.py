@@ -5560,6 +5560,34 @@ def test_pretty_producer_manifest_supports_analysis_metrics_and_terminal_invento
     } <= inventory_paths
 
 
+def test_campaign_file_inventory_rechecks_member_hashes_without_reloading_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Terminal inventory hashes producer members without a second full bundle validation."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _run_real_synthetic_anchor_analysis(tmp_path, monkeypatch)
+    ledger = campaign._validated_ledger(campaign_root)
+    analysis_manifest_ref = campaign.file_ref(campaign_root, analysis_root / "analysis-manifest.json")
+    monkeypatch.setattr(campaign, "_validated_ledger", lambda _: ledger)
+
+    def fail_full_bundle_validation(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("campaign file inventory must not reload producer field arrays")
+
+    monkeypatch.setattr(campaign, "validate_bundle", fail_full_bundle_validation)
+    files, _ = campaign._campaign_file_inventories(
+        campaign_root, analysis_manifest_ref, (), ()
+    )
+    inventory_paths = {entry["relative_path"] for entry in files}
+    fields_path = next(campaign_root.glob("bundles/*/fields.npz"))
+    assert fields_path.relative_to(campaign_root).as_posix() in inventory_paths
+
+    original = fields_path.read_bytes()
+    fields_path.write_bytes(original + b"tamper")
+    with pytest.raises(ValueError, match="sha256|bytes"):
+        campaign._campaign_file_inventories(campaign_root, analysis_manifest_ref, (), ())
+
+
 def test_verify_independently_rejects_payload_external_and_symlink_tamper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
