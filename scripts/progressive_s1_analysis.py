@@ -6,7 +6,7 @@ three-file runtime identity shared by campaign, analysis, and reporting stages.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 import hashlib
 from itertools import permutations
@@ -165,6 +165,9 @@ class BundleEvidence:
     fields: Mapping[tuple[int, str], np.ndarray]
     bundle_status: str
     reason_codes: Sequence[str]
+    manifest_files: Mapping[str, Mapping[str, object]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 @dataclass(frozen=True)
@@ -843,6 +846,7 @@ def validate_bundle(
         fields=MappingProxyType(fields),
         bundle_status="accepted",
         reason_codes=(),
+        manifest_files=_deep_freeze(manifest["files"]),
     )
 
 

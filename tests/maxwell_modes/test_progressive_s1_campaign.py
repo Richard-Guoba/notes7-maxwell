@@ -404,7 +404,10 @@ def _write_producer_bundle(
         "fingerprint": fingerprint,
         "files": files,
     }
-    (bundle / "manifest.json").write_bytes(campaign.canonical_json_bytes(producer_manifest))
+    (bundle / "manifest.json").write_bytes(
+        json.dumps(producer_manifest, indent=2, sort_keys=True, allow_nan=False).encode("utf-8")
+        + b"\n"
+    )
     return bundle
 
 
@@ -5528,6 +5531,33 @@ def test_finalize_report_dag_is_acyclic_complete_and_terminal_authoritative(
     assert b"terminal-authority" not in (report_root / "report-manifest.json").read_bytes()
     assert b"report-manifest" not in (report_root / "next-stage-decision.json").read_bytes()
     assert campaign.verify_campaign(campaign_root, report_root) == report_root
+
+
+def test_pretty_producer_manifest_supports_analysis_metrics_and_terminal_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stable producer JSON remains authenticated through analysis and finalization."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root, analysis_root = _real_complete_analysis(tmp_path, monkeypatch)
+    qualification = _load(analysis_root / "qualification-evidence.json")
+    bundle_manifests = sorted(campaign_root.glob("bundles/*/manifest.json"))
+    assert bundle_manifests
+    assert all(manifest.read_bytes().startswith(b"{\n  ") for manifest in bundle_manifests)
+    expected_fields_sha256 = {
+        _load(manifest)["files"]["fields.npz"]["sha256"] for manifest in bundle_manifests
+    }
+    assert {row["fields_sha256"] for row in qualification["mode_metrics"]} == expected_fields_sha256
+
+    report_root = campaign.finalize_campaign(campaign_root, analysis_root)
+    inventory_paths = {
+        entry["relative_path"]
+        for entry in _load(report_root / "campaign-file-manifest.json")["file_inventory"]
+    }
+    assert {
+        manifest.parent.relative_to(campaign_root).as_posix() + "/fields.npz"
+        for manifest in bundle_manifests
+    } <= inventory_paths
 
 
 def test_verify_independently_rejects_payload_external_and_symlink_tamper(

@@ -41,6 +41,7 @@ from experiments.maxwell_modes.artifacts import case_fingerprint
 from experiments.maxwell_modes.geometry import build_regions
 from experiments.maxwell_modes.schema import load_case, validate_case
 from scripts.progressive_s1_analysis import (
+    BundleEvidence,
     CommonFailureEvidence,
     FILE_REF_KEYS,
     GateRecord,
@@ -5994,7 +5995,7 @@ def _validated_bundle_from_slot(
     campaign_root: Path,
     slot: Mapping[str, object],
     expected_environment: Mapping[str, object],
-) -> object | None:
+) -> BundleEvidence | None:
     finish = slot["finish"]
     published = finish.get("published_bundle")
     if not isinstance(published, Mapping):
@@ -6721,9 +6722,7 @@ def _engine_case_evidence(
     serialized["common_failure_evidence"] = serialized_common
     mode_rows: list[dict[str, object]] = []
     for level_id, bundle in sorted(bundles.items()):
-        fields_sha256 = _strict_json_object(
-            bundle.bundle_path / "manifest.json", "validated bundle manifest"
-        )["files"]["fields.npz"]["sha256"]
+        fields_sha256 = bundle.manifest_files["fields.npz"]["sha256"]
         for mode in bundle.modes:
             track_id, cluster_id, cluster_size = member_map[(level_id, mode.raw_mode_index)]
             mode_rows.append(
@@ -8298,6 +8297,7 @@ def _campaign_file_inventories(
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     manifest = _validated_manifest(campaign_root)
     ledger = _validated_ledger(campaign_root)
+    expected_environment = manifest["lineage_expected"]["producer_environment"]
     files: list[Mapping[str, object]] = [
         file_ref(campaign_root, campaign_root / "campaign-manifest.json"),
         *manifest["campaign_seed"]["frozen_input_inventory"],
@@ -8314,15 +8314,11 @@ def _campaign_file_inventories(
         published = finish.get("published_bundle") if isinstance(finish, Mapping) else None
         bundle_ref = published.get("manifest") if isinstance(published, Mapping) else None
         if isinstance(bundle_ref, Mapping):
-            bundle_manifest_path = validate_file_ref(campaign_root, bundle_ref)
-            bundle_manifest = _strict_json_object(bundle_manifest_path, "campaign bundle manifest")
-            members = bundle_manifest.get("files")
-            if isinstance(members, Mapping):
-                for name in sorted(members, key=lambda item: str(item).encode("utf-8")):
-                    if Path(str(name)).name != name:
-                        raise ValueError("bundle manifest contains an unsafe member path")
-                    member = bundle_manifest_path.parent / str(name)
-                    files.append(file_ref(campaign_root, member))
+            bundle = _validated_bundle_from_slot(campaign_root, slot, expected_environment)
+            if bundle is None:
+                raise ValueError("published bundle failed authenticated validation")
+            for name in sorted(bundle.manifest_files, key=lambda item: item.encode("utf-8")):
+                files.append(file_ref(campaign_root, bundle.bundle_path / name))
         reason = finish.get("reason_code") if isinstance(finish, Mapping) else None
         if isinstance(reason, str) and ANCHOR_AUDIT_MARKER in reason:
             _, encoded = reason.split(ANCHOR_AUDIT_MARKER, 1)
