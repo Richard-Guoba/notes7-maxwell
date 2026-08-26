@@ -1,0 +1,21 @@
+channels:
+  - conda-forge
+dependencies:
+  # Keep the finite-device FDTD stack isolated from the FEMWELL and DOLFINx
+  # environments. The MPI-enabled PyMeep build includes mpi4py and MPICH.
+  - python=3.11
+  - pymeep=*=mpi_mpich_*
+  - numpy
+  - scipy
+  - h5py
+  - pandas
+  - matplotlib
+  - pillow
+  - shapely
+  - gdstk
+  - pyyaml
+  - pydantic
+  - pytest
+  - pip
+  - setuptools
+  - wheel

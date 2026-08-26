@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "case_id": "elliptical_example",
+  "geometry": {
+    "kind": "elliptical",
+    "radius_x": {"value": 0.50, "unit": "um"},
+    "radius_y": {"value": 0.30, "unit": "um"}
+  },
+  "materials": {"core_refractive_index": 2.0, "cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "outputs": {"fields": true, "mesh": true}
+}

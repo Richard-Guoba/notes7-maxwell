@@ -1,0 +1,14 @@
+{
+  "schema_version": 2, "case_id": "catalogue-cubic-spline-path", "analysis_type": "waveguide_device_2d", "research_experiment": false, "dimensional_model": "2d_scalar_ez",
+  "geometry": {"kind": "path_layout", "sampling_density": 9, "geometric_tolerance_um": 1e-6, "paths": [
+    {"kind": "straight", "name": "input_lead", "start": [-8, 0], "end": [-2, 0], "width_um": 1, "samples": 9},
+    {"kind": "spline", "name": "spline", "control_points": [[-2, 0], [0, 0], [2, 2], [4, 2]], "width_um": 1, "samples": 17},
+    {"kind": "straight", "name": "output_lead", "start": [4, 2], "end": [8, 2], "width_um": 1, "samples": 9}
+  ], "polygons": []},
+  "ports": [
+    {"name": "in", "kind": "input", "position_um": [-6.5, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
+    {"name": "out", "kind": "output", "position_um": [7, 2], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
+  ],
+  "materials": {"core_epsilon": 4, "cladding_epsilon": 2.0736}, "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1}, "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2}, "boundaries": {"pml_um": 1, "padding_um": 1.5}, "solver": {"backend": "meep", "profile": "qualification", "resolution": 5, "convergence_resolutions": [5, 6], "decay_check_time": 4, "decay_by": 0.001}, "outputs": {"fields": true, "plots": true}, "acceptance": {"max_resolution_transmission_drift": 0.5, "power_tolerance": 0.5, "minimum_mode_purity": 0},
+  "limitations": ["Demonstration-only low-resolution 2D scalar Ez cubic-spline path; not research-qualified.", "Natural spline endpoint continuity is not a fabrication rule.", "Ideal isotropic, lossless, nondispersive materials."]
+}

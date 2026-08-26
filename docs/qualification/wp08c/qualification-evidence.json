@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "classification": "rejected_preflight",
+  "qualified": false,
+  "requested_source_commit": "a6522c54b7879cecaf20f456395b296fdcfca598",
+  "diagnostic_source_commit": "1d5d52d0e8a63505167d618a12f6d5830b14051b",
+  "diagnostic_source_digest": "f3fa01329baf524e63af8bafd3f7c69fa551d20d527d86a3db3945d0888c6b9c",
+  "selected_diagnostic_summary": "/home/guoba/projects/summer-research/maxwell-results/wp08c-y-qualification/diagnostics/wp08c-symmetric-y/04b7e07fb8a8af015141/summary.json",
+  "assembled_evidence": "/home/guoba/projects/summer-research/maxwell-results/wp08c-y-qualification/assembled/qualification-evidence.json",
+  "official_convergence": "not_run_preflight_rejected",
+  "sensitivity": "not_run_parent_rejected",
+  "verified_bundle_files": 56,
+  "verified_campaign_files": 1,
+  "wp09_recommendation": "No beamsplitter is qualified. Further Y optimization or any alternative topology requires a separately authorized study."
+}

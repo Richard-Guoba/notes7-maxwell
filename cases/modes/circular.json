@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "case_id": "circular_example",
+  "geometry": {"kind": "circular", "radius": {"value": 0.45, "unit": "um"}},
+  "materials": {"core_refractive_index": 2.0, "cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "outputs": {"fields": true, "mesh": true}
+}

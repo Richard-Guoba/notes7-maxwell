@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "case_id": "ridge_example",
+  "geometry": {
+    "kind": "ridge",
+    "base_width": {"value": 1.20, "unit": "um"},
+    "base_height": {"value": 0.15, "unit": "um"},
+    "ridge_width": {"value": 0.55, "unit": "um"},
+    "ridge_height": {"value": 0.25, "unit": "um"}
+  },
+  "materials": {"core_refractive_index": 2.0, "cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "outputs": {"fields": true, "mesh": true}
+}

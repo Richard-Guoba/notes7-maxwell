@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "case_id": "1c_rectangular_modes",
+  "geometry": {
+    "kind": "rectangular",
+    "width": {"value": 0.66, "unit": "um"},
+    "height": {"value": 0.30, "unit": "um"}
+  },
+  "materials": {
+    "core_refractive_index": 2.0,
+    "cladding_refractive_index": 1.44
+  },
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "solver": {
+    "backend": "femwell",
+    "profile": "production",
+    "mode_count": 4,
+    "mesh_order": 1,
+    "mesh_size": {"value": 0.08, "unit": "um"},
+    "cladding_mesh_size": {"value": 0.25, "unit": "um"},
+    "domain_width": {"value": 4.0, "unit": "um"},
+    "domain_height": {"value": 4.0, "unit": "um"},
+    "effective_index_guess": 1.7,
+    "field_grid_points": 81,
+    "convergence": {
+      "mesh_sizes": [
+        {"value": 0.12, "unit": "um"},
+        {"value": 0.10, "unit": "um"},
+        {"value": 0.08, "unit": "um"}
+      ],
+      "max_effective_index_drift": 0.001
+    }
+  },
+  "outputs": {"fields": true, "mesh": true},
+  "reference": {
+    "source_case": "Notes7 1C accepted rectangular result",
+    "metric": "effective_index",
+    "expected": 1.5129597347474169,
+    "absolute_tolerance": 0.003
+  }
+}

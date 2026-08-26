@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "generated_on": "2026-08-20",
+  "policy": {
+    "directly_reported": "Printed in source text, table, code output, or machine-readable example.",
+    "inferred": "Converted from an explicitly stated qualitative relation; never treated as extra source precision.",
+    "digitized": "Read from a plot. No digitized value is a minimum target in this file."
+  },
+  "benchmarks": [
+    {
+      "id": "XS-01",
+      "family": "rectangular_cross_section",
+      "priority": "P0",
+      "source_keys": ["flexcompute2025modes"],
+      "source_kind": "official_solver_example",
+      "reproduction_status": "complete",
+      "dimensionality": "2d_cross_section_full_vector",
+      "geometry": {
+        "core_width": {"value": 0.45, "unit": "um"},
+        "core_height": {"value": 0.22, "unit": "um"},
+        "mode_plane_span": [{"value": 3.0, "unit": "um"}, {"value": 2.0, "unit": "um"}],
+        "substrate": "semi-infinite in the source model",
+        "top_cladding": "air"
+      },
+      "materials": [
+        {"region": "core", "model": "lossless_constant_index", "n": 3.48},
+        {"region": "substrate", "model": "lossless_constant_index", "n": 1.45},
+        {"region": "top_cladding", "model": "lossless_constant_index", "n": 1.0}
+      ],
+      "wavelength": {"value": 1.55, "unit": "um"},
+      "polarization": "mode 0 TE-like; mode 1 TM-like",
+      "reference_observations": [
+        {"metric": "effective_index_mode_0", "value": 2.3305624, "evidence": "directly_reported"},
+        {"metric": "effective_index_mode_1", "value": 1.5458229, "evidence": "directly_reported"},
+        {"metric": "effective_index_mode_2_negative_control", "value": 1.3637079, "evidence": "directly_reported", "qualification": "source warns field does not decay at mode-plane boundary"}
+      ],
+      "ambiguities": [
+        "Last digits depend on the source grid generator and mode-plane boundary treatment.",
+        "Modes must be matched by field overlap rather than ordinal alone."
+      ]
+    },
+    {
+      "id": "DC-01",
+      "family": "directional_coupler",
+      "priority": "P0",
+      "source_keys": ["meep2026coupler", "meep2026couplercode"],
+      "source_kind": "official_open_source_solver_example",
+      "reproduction_status": "complete_with_cited_gds_asset",
+      "dimensionality": "2d_minimum_with_documented_3d_variant",
+      "geometry": {
+        "canonical_asset": "NanoComp/meep v1.34.0 python/examples/coupler.gds",
+        "separation_sweep": {"start": 0.02, "stop": 0.30, "step": 0.02, "unit": "um"},
+        "additional_single_point": {"value": 0.13, "unit": "um", "reason": "documented equal-split case is off the shell-loop grid"},
+        "silicon_thickness_3d": {"value": 0.22, "unit": "um"},
+        "oxide_thickness_3d": {"value": 1.0, "unit": "um"},
+        "air_thickness_3d": {"value": 0.78, "unit": "um"}
+      },
+      "materials": [
+        {"region": "waveguides", "model": "lossless_constant_permittivity", "epsilon_r": 12.0},
+        {"region": "oxide_3d", "model": "lossless_constant_permittivity", "epsilon_r": 2.25}
+      ],
+      "wavelength": {"value": 1.55, "unit": "um"},
+      "polarization": "2d EVEN_Y + ODD_Z parity, band 1",
+      "reference_observations": [
+        {"metric": "cross_port_state", "condition": {"gap": {"value": 0.06, "unit": "um"}}, "value": "almost_complete_transfer_to_port_4", "evidence": "directly_reported"},
+        {"metric": "absolute_output_power_imbalance", "condition": {"gap": {"value": 0.13, "unit": "um"}}, "value": 0.0, "comparison": "approximately_equal_to", "evidence": "inferred_from_reported_even_split"},
+        {"metric": "through_port_state", "condition": {"gap": {"value": 0.30, "unit": "um"}}, "value": "almost_complete_transfer_to_port_3", "evidence": "directly_reported"},
+        {"metric": "converged_abs_S11_squared", "value": 1e-6, "comparison": "approximately_equal_to", "evidence": "directly_reported"},
+        {"metric": "converged_abs_S21_squared", "value": 1e-8, "comparison": "approximately_equal_to", "evidence": "directly_reported"}
+      ],
+      "ambiguities": [
+        "Widths and taper/coupling lengths are canonical only in the GDS; archive its hash.",
+        "Even splitting does not imply 0.5 power at each output because the source reports taper radiation.",
+        "The smallest reflections require a resolution sweep and preferably a separate normalization run."
+      ]
+    },
+    {
+      "id": "BEND-01",
+      "family": "partial_euler_bend",
+      "priority": "P1",
+      "source_keys": ["vogelbacher2019partial"],
+      "source_kind": "primary_peer_reviewed_paper",
+      "reproduction_status": "numerical_geometry_materials_complete_solver_discretization_and_fabricated_contour_incomplete",
+      "dimensionality": "numerical_eme_fdtd_and_fabricated_cascade_comparison",
+      "geometry": {
+        "bend_angle": {"value": 90.0, "unit": "deg"},
+        "numerical_case": {
+          "effective_radius": {"value": 40.0, "unit": "um"},
+          "core_width": {"value": 0.700, "unit": "um"},
+          "core_height": {"value": 0.160, "unit": "um"},
+          "polarization": "TM_like"
+        },
+        "fabricated_case": {
+          "effective_radius": {"value": 50.0, "unit": "um"},
+          "measured_core_width": {"value": 0.680, "unit": "um"},
+          "nominal_core_height": {"value": 0.160, "unit": "um"},
+          "cascade_bend_count_te": 240,
+          "straight_between_bends": {"value": 10.0, "unit": "um"}
+        },
+        "curve_definition": "paper partial-Euler equations; p=0 circular and p=1 pure Euler"
+      },
+      "materials": [
+        {"case": "numerical", "region": "core", "material": "SiN", "model": "literature_constant_index", "n": 2.02},
+        {"case": "numerical", "region": "cladding", "material": "SiO2", "model": "literature_constant_index", "n": 1.46},
+        {"case": "fabricated", "region": "core", "material": "SiN", "model": "ellipsometric_index_at_benchmark_wavelength", "n": 1.92},
+        {"case": "fabricated", "region": "cladding", "material": "SiO2", "model": "ellipsometric_index_at_benchmark_wavelength", "n": 1.46}
+      ],
+      "wavelength": {"value": 0.850, "unit": "um"},
+      "polarization": "fabricated target is fundamental_TE_like; numerical cross-check is TM_like",
+      "reference_observations": [
+        {"metric": "loss_per_90_degree_bend", "case": "fabricated", "condition": {"partial_euler_p": 0.0}, "value": 0.028, "unit": "dB", "evidence": "directly_reported"},
+        {"metric": "loss_per_90_degree_bend", "case": "fabricated", "condition": {"partial_euler_p": 0.2}, "value": 0.007, "unit": "dB", "evidence": "directly_reported"},
+        {"metric": "eme_fdtd_agreement", "case": "numerical", "condition": {"effective_radius": {"value": 40.0, "unit": "um"}, "core_width": {"value": 0.700, "unit": "um"}, "core_height": {"value": 0.160, "unit": "um"}, "core_index": 2.02, "cladding_index": 1.46, "polarization": "TM_like"}, "absolute": {"value": 0.01, "unit": "dB"}, "relative": {"value": 7.0, "unit": "percent"}, "comparison": "within", "evidence": "directly_reported"}
+      ],
+      "ambiguities": [
+        "The Lumerical mesh, domain, and boundary settings and the full EME modal-basis/convergence controls are not disclosed.",
+        "Sidewall angle, corner rounding, and die-level thickness are not fully specified.",
+        "The paper demonstrates strong TM sensitivity to a 2 nm thickness change.",
+        "The generic numerical core index is 2.02; the fabricated platform's measured core index is 1.92 and the two cases must not be conflated.",
+        "The low single-bend loss is extracted from a cascade and demands high numerical dynamic range."
+      ]
+    },
+    {
+      "id": "YJ-01",
+      "family": "y_junction",
+      "priority": "P1",
+      "source_keys": ["zhang2013yjunction"],
+      "source_kind": "primary_peer_reviewed_paper",
+      "reproduction_status": "incomplete_geometry_spline_ordinates_not_tabulated",
+      "dimensionality": "fabricated_3d_device_with_fdtd_design",
+      "geometry": {
+        "top_silicon_nominal_height": {"value": 0.220, "unit": "um"},
+        "optimized_taper_footprint_upper_bound": [{"value": 1.2, "unit": "um"}, {"value": 2.0, "unit": "um"}],
+        "minimum_feature": {"value": 0.200, "unit": "um"},
+        "process": "248 nm CMOS-compatible lithography",
+        "missing": "numeric values of spline ordinates w1 through w13"
+      },
+      "materials": [
+        {"region": "device", "material": "SOI", "model": "exact wavelength-dependent indices not machine-readable in source"}
+      ],
+      "wavelength_range": {"start": 1.500, "stop": 1.580, "unit": "um"},
+      "polarization": "fundamental_mode_as_used_by_source; exact port convention must be recorded from full text",
+      "reference_observations": [
+        {"metric": "cross_wafer_mean_insertion_loss_per_junction", "value": 0.28, "uncertainty": 0.02, "unit": "dB", "evidence": "directly_reported"},
+        {"metric": "example_cascade_fit_loss_per_junction", "value": 0.27, "uncertainty": 0.01, "unit": "dB", "evidence": "directly_reported"},
+        {"metric": "nominal_power_split", "value": [0.5, 0.5], "evidence": "inferred_from_reported_50_50_design"},
+        {"metric": "coupling_ratio_bandwidth", "value": 80.0, "unit": "nm", "evidence": "directly_reported"}
+      ],
+      "ambiguities": [
+        "The optimized spline ordinates are graphical rather than tabulated.",
+        "Exact post-fabrication contour and machine-readable dispersive material models are unavailable.",
+        "Use as a process-level target until the missing geometry is recovered with uncertainty."
+      ]
+    },
+    {
+      "id": "MMI-01",
+      "family": "mmi_splitter_1x4",
+      "priority": "P1",
+      "source_keys": ["flexcompute2025mmi", "malka2016mmi"],
+      "source_kind": "official_solver_example_adapted_from_primary_paper",
+      "reproduction_status": "complete",
+      "dimensionality": "3d",
+      "geometry": {
+        "canonical_geometry": "34-vertex polygon construction printed in official notebook",
+        "access_waveguide_width": {"value": 0.40, "unit": "um"},
+        "taper_width": {"value": 0.80, "unit": "um"},
+        "input_taper_length": {"value": 2.0, "unit": "um"},
+        "output_taper_length": {"value": 5.0, "unit": "um"},
+        "output_gap": {"value": 0.90, "unit": "um"},
+        "silicon_layer_thickness_each_side": {"value": 0.30, "unit": "um"},
+        "gan_slot_thickness": {"value": 0.10, "unit": "um"},
+        "selected_mmi_length": {"value": 11.15, "unit": "um"},
+        "selected_mmi_width": {"value": 4.90, "unit": "um"}
+      },
+      "materials": [
+        {"region": "silicon", "model": "lossless_constant_index", "n": 3.48},
+        {"region": "gan_slot", "model": "lossless_constant_index", "n": 2.305},
+        {"region": "silica_cladding", "model": "lossless_constant_index", "n": 1.444}
+      ],
+      "wavelength": {"value": 1.55, "unit": "um"},
+      "polarization": "lowest_order_mode_with_notebook_symmetry_1_0_minus1",
+      "reference_observations": [
+        {"metric": "initial_total_excess_loss", "condition": {"mmi_length": {"value": 11.20, "unit": "um"}, "mmi_width": {"value": 5.00, "unit": "um"}}, "value": 0.4, "unit": "dB", "comparison": "approximately_equal_to", "evidence": "directly_reported"},
+        {"metric": "initial_inner_outer_power_difference", "condition": {"mmi_length": {"value": 11.20, "unit": "um"}, "mmi_width": {"value": 5.00, "unit": "um"}}, "value": 2.0, "unit": "percent", "comparison": "approximately_equal_to", "evidence": "directly_reported"},
+        {"metric": "selected_total_excess_loss", "condition": {"mmi_length": {"value": 11.15, "unit": "um"}, "mmi_width": {"value": 4.90, "unit": "um"}}, "value": 0.2, "unit": "dB", "comparison": "less_than", "evidence": "directly_reported"},
+        {"metric": "selected_output_balance", "condition": {"mmi_length": {"value": 11.15, "unit": "um"}, "mmi_width": {"value": 4.90, "unit": "um"}}, "value": "approximately_equal_four_way_split", "evidence": "directly_reported"},
+        {"metric": "primary_paper_insertion_loss_c_band", "value": 0.07, "unit": "dB", "evidence": "directly_reported", "qualification": "belongs to the primary paper's optimized FV-BPM design, not the official notebook output"}
+      ],
+      "ambiguities": [
+        "Official result values are prose bounds rather than bundled numeric arrays.",
+        "Do not compare the primary paper's 0.07 dB directly with the notebook's selected design.",
+        "Record material stack and symmetry before attributing cross-solver differences."
+      ]
+    }
+  ]
+}

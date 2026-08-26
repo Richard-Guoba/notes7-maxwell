@@ -1,0 +1,71 @@
+{
+  "schema_version": 2,
+  "case_id": "straight_path_demo",
+  "analysis_type": "waveguide_device_2d",
+  "research_experiment": false,
+  "dimensional_model": "2d_scalar_ez",
+  "geometry": {
+    "kind": "path_layout",
+    "sampling_density": 9,
+    "geometric_tolerance_um": 1e-9,
+    "paths": [
+      {
+        "kind": "straight",
+        "name": "core",
+        "start": [-5.0, 0.0],
+        "end": [5.0, 0.0],
+        "width_um": 1.0,
+        "samples": 9
+      }
+    ],
+    "polygons": []
+  },
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "position_um": [-2.5, 0.0],
+      "tangent": [1.0, 0.0],
+      "width_um": 1.0,
+      "direction": "toward_device",
+      "mode_band": {"first": 1, "last": 1},
+      "path_name": "core",
+      "sample_index": 2
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "position_um": [2.5, 0.0],
+      "tangent": [1.0, 0.0],
+      "width_um": 1.0,
+      "direction": "away_from_device",
+      "mode_band": {"first": 1, "last": 1},
+      "path_name": "core",
+      "sample_index": 6
+    }
+  ],
+  "materials": {"core_epsilon": 4.0, "cladding_epsilon": 2.0736},
+  "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1},
+  "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2.0},
+  "boundaries": {"pml_um": 1.0, "padding_um": 1.5},
+  "solver": {
+    "backend": "meep",
+    "profile": "qualification",
+    "resolution": 8,
+    "convergence_resolutions": [8, 10],
+    "decay_check_time": 10.0,
+    "decay_by": 0.0001
+  },
+  "outputs": {"fields": true, "plots": true},
+  "acceptance": {
+    "max_resolution_transmission_drift": 0.1,
+    "power_tolerance": 0.1,
+    "minimum_mode_purity": 0.5
+  },
+  "limitations": [
+    "2D scalar Ez finite-device scattering field; not a full-vector quasi-TE mode",
+    "unmonitored power is not independently identified as radiation or absorption",
+    "ideal isotropic lossless nondispersive materials",
+    "demonstration only; not research-qualified"
+  ]
+}

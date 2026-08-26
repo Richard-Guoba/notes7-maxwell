@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "case_id": "s1-hybrid-disconnected-g0p10",
+  "geometry": {
+    "kind": "multi_region",
+    "regions": [
+      {
+        "name": "rectangle_core",
+        "refractive_index": 2.0,
+        "offset": [-0.154980976127541, 0.0],
+        "shape": {
+          "kind": "rectangular",
+          "width": {"value": 0.44, "unit": "um"},
+          "height": {"value": 0.30, "unit": "um"}
+        }
+      },
+      {
+        "name": "circle_core",
+        "refractive_index": 2.0,
+        "offset": [0.309961952255082, 0.0],
+        "shape": {
+          "kind": "circular",
+          "radius": {"value": 0.144942928382623, "unit": "um"}
+        }
+      }
+    ]
+  },
+  "materials": {"cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "solver": {
+    "backend": "femwell",
+    "profile": "production",
+    "mode_count": 8,
+    "mesh_order": 1,
+    "mesh_size": {"value": 0.10, "unit": "um"},
+    "cladding_mesh_size": {"value": 0.20, "unit": "um"},
+    "domain_width": {"value": 4.0, "unit": "um"},
+    "domain_height": {"value": 4.0, "unit": "um"},
+    "effective_index_guess": 1.7,
+    "field_grid_points": 161
+  },
+  "outputs": {"fields": true, "mesh": true},
+  "reference": null
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "case_id": "wp08-sine-original-geometry-rejected",
+  "analysis_type": "waveguide_device_2d",
+  "research_experiment": false,
+  "dimensional_model": "2d_scalar_ez",
+  "geometry": {"kind": "path_layout", "sampling_density": 9, "geometric_tolerance_um": 1e-6, "paths": [
+    {"kind": "straight", "name": "input_lead", "start": [-8, 0], "end": [-3, 0], "width_um": 1, "samples": 9},
+    {"kind": "sine", "name": "sine", "start": [-3, 0], "length_um": 6, "amplitude_um": 0.2, "cycles": 1, "angle_rad": 0, "width_um": 1, "samples": 17, "minimum_radius_um": 2},
+    {"kind": "straight", "name": "output_lead", "start": [3, 0], "end": [8, 0], "width_um": 1, "samples": 9}
+  ], "polygons": []},
+  "ports": [
+    {"name": "in", "kind": "input", "position_um": [-6.75, 0], "tangent": [1, 0], "width_um": 1, "direction": "toward_device", "role": "active_input", "mode_band": {"first": 1, "last": 1}, "path_name": "input_lead", "sample_index": 2},
+    {"name": "out", "kind": "output", "position_um": [6.75, 0], "tangent": [1, 0], "width_um": 1, "direction": "away_from_device", "role": "forward_output", "mode_band": {"first": 1, "last": 1}, "path_name": "output_lead", "sample_index": 6}
+  ],
+  "materials": {"core_epsilon": 4, "cladding_epsilon": 2.0736}, "wavelength": {"center_um": 1.55, "fractional_bandwidth": 0.1}, "source": {"polarization": "Ez", "mode_band": 1, "transverse_span_um": 2}, "boundaries": {"pml_um": 1, "padding_um": 1.5},
+  "solver": {"backend": "meep", "profile": "qualification", "resolution": 18, "convergence_resolutions": [10, 14, 18], "decay_check_time": 4, "decay_by": 0.001}, "outputs": {"fields": true, "plots": true}, "acceptance": {"max_resolution_transmission_drift": 0.02, "power_tolerance": 0.02, "minimum_mode_purity": 0.95},
+  "limitations": ["Original WP-07 sine path retained as rejected geometry evidence only; it is not simulated in WP-08.", "Its end tangents have slope 2*pi*0.2/6 and do not join the horizontal leads tangentially.", "No bend is qualified until straight normalization and independent physical comparison are resolved."]
+}

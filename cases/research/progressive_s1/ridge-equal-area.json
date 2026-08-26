@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "case_id": "s1-ridge-equal-area",
+  "geometry": {
+    "kind": "ridge",
+    "base_width": {"value": 0.90, "unit": "um"},
+    "base_height": {"value": 0.10, "unit": "um"},
+    "ridge_width": {"value": 0.54, "unit": "um"},
+    "ridge_height": {"value": 0.20, "unit": "um"}
+  },
+  "materials": {"core_refractive_index": 2.0, "cladding_refractive_index": 1.44},
+  "wavelength": {"value": 1.55, "unit": "um"},
+  "solver": {
+    "backend": "femwell",
+    "profile": "production",
+    "mode_count": 8,
+    "mesh_order": 1,
+    "mesh_size": {"value": 0.10, "unit": "um"},
+    "cladding_mesh_size": {"value": 0.20, "unit": "um"},
+    "domain_width": {"value": 4.0, "unit": "um"},
+    "domain_height": {"value": 4.0, "unit": "um"},
+    "effective_index_guess": 1.7,
+    "field_grid_points": 161
+  },
+  "outputs": {"fields": true, "mesh": true},
+  "reference": null
+}
