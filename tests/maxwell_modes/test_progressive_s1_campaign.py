@@ -4096,7 +4096,8 @@ def test_preflight_runtime_blockers_spawn_no_capability_or_check_subprocess(
     else:
         _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], runtime_state)
 
-    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    report = _load(preflight_root / "preflight-report.json")
 
     assert report["status"] == "blocked"
     assert report["capabilities"]["exit_code"] == -1
@@ -4106,6 +4107,10 @@ def test_preflight_runtime_blockers_spawn_no_capability_or_check_subprocess(
         args for args in runner.calls if args and args[0].endswith("bin/notes7-modes")
     ]
     assert launcher_calls == []
+    _, validated_report, _ = campaign._validate_preflight(
+        campaign_root, preflight_root, require_accepted=False
+    )
+    assert validated_report == report
 
 
 @pytest.mark.parametrize(
@@ -5088,7 +5093,7 @@ def test_git_audit_exception_publishes_canonical_blocked_partial_evidence(
             return super().__call__(argv, **kwargs)
 
     runner = _AuditExceptionRunner()
-    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=_FakeRunner())
     report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
     assert report["status"] == "blocked"
     assert report["solver_invocations"] == 0
