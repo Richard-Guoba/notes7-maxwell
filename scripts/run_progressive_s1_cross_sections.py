@@ -741,6 +741,41 @@ def _runtime_inventory(commit: str) -> list[dict[str, object]]:
     ]
 
 
+def _runtime_status() -> object:
+    return _completed(
+        (
+            "git",
+            "-C",
+            str(IMPLEMENTATION_ROOT),
+            "status",
+            "--porcelain",
+            "--",
+            *RUNTIME_FILES,
+        )
+    )
+
+
+def _clean_runtime_snapshot(
+    label: str,
+) -> tuple[str, list[dict[str, object]]]:
+    initial_commit = _git_head(IMPLEMENTATION_ROOT)
+    initial_status = _runtime_status()
+    if int(getattr(initial_status, "returncode")) != 0:
+        raise ValueError(f"{label} runtime status cannot be read")
+    if str(getattr(initial_status, "stdout", "")):
+        raise ValueError(f"{label} runtime is dirty")
+    inventory = _runtime_inventory(initial_commit)
+    final_commit = _git_head(IMPLEMENTATION_ROOT)
+    final_status = _runtime_status()
+    if int(getattr(final_status, "returncode")) != 0:
+        raise ValueError(f"{label} runtime status cannot be read")
+    if str(getattr(final_status, "stdout", "")):
+        raise ValueError(f"{label} runtime is dirty")
+    if final_commit != initial_commit:
+        raise ValueError(f"{label} runtime changed while taking its snapshot")
+    return initial_commit, inventory
+
+
 def _validate_recorded_runtime_inventory(
     inventory: object,
     bases: Mapping[str, Path],
@@ -776,18 +811,9 @@ def _require_live_runtime(
     expected_inventory: object,
     label: str,
 ) -> None:
-    current_commit = _git_head(IMPLEMENTATION_ROOT)
+    current_commit, observed = _clean_runtime_snapshot(f"{label} live campaign")
     if current_commit != expected_commit:
         raise ValueError(f"{label} live campaign runtime commit mismatch")
-    status = _completed(
-        (
-            "git", "-C", str(IMPLEMENTATION_ROOT), "status", "--porcelain", "--",
-            *RUNTIME_FILES,
-        )
-    )
-    if int(getattr(status, "returncode")) != 0 or str(getattr(status, "stdout", "")):
-        raise ValueError(f"{label} live campaign runtime is dirty")
-    observed = _runtime_inventory(current_commit)
     if not isinstance(expected_inventory, list) or observed != expected_inventory:
         raise ValueError(f"{label} live campaign runtime inventory mismatch")
 
@@ -829,6 +855,86 @@ def _solver_inventory() -> tuple[list[dict[str, object]], str]:
         for path in sorted(SOLVER_SOURCE_FILES, key=lambda value: value.encode("utf-8"))
     ]
     return entries, aggregate
+
+
+def _validate_frozen_solver_inventory(
+    record: object, bases: Mapping[str, Path]
+) -> None:
+    if (
+        not isinstance(record, Mapping)
+        or set(record)
+        != {"schema_version", "kind", "algorithm", "aggregate_sha256", "sources"}
+        or record.get("schema_version") != 1
+        or record.get("kind") != "progressive-s1-solver-source-inventory"
+        or record.get("algorithm") != "sha256-lines"
+    ):
+        raise ValueError("frozen solver inventory schema is invalid")
+    sources = record.get("sources")
+    expected_paths = sorted(SOLVER_SOURCE_FILES, key=lambda value: value.encode("utf-8"))
+    if (
+        not isinstance(sources, list)
+        or len(sources) != len(expected_paths)
+        or [source.get("path") for source in sources if isinstance(source, Mapping)]
+        != expected_paths
+    ):
+        raise ValueError("frozen solver inventory paths are invalid")
+    aggregate_rows: list[str] = []
+    for expected_path, source in zip(expected_paths, sources, strict=True):
+        validate_source_ref(source, bases)
+        if (
+            not isinstance(source, Mapping)
+            or source.get("base_role") != "project-root"
+            or source.get("path") != expected_path
+            or source.get("source_commit") != SOLVER_BASELINE_COMMIT
+        ):
+            raise ValueError("frozen solver inventory source identity is invalid")
+        aggregate_rows.append(f"{source['sha256']}  {expected_path}\n")
+    aggregate = _sha256("".join(aggregate_rows).encode("utf-8"))
+    if aggregate != SOLVER_SOURCE_DIGEST or record.get("aggregate_sha256") != aggregate:
+        raise ValueError("frozen solver inventory aggregate is invalid")
+
+
+def _validate_frozen_background_inventory(
+    record: object, bases: Mapping[str, Path]
+) -> None:
+    if (
+        not isinstance(record, Mapping)
+        or set(record) != {"schema_version", "kind", "sources"}
+        or record.get("schema_version") != 1
+        or record.get("kind") != "progressive-s1-background-source-inventory"
+    ):
+        raise ValueError("frozen background inventory schema is invalid")
+    expected: list[tuple[str, str, str | None, str]] = [
+        (
+            "project-root",
+            relative,
+            SOLVER_BASELINE_COMMIT,
+            EXPECTED_BACKGROUND_HASHES[relative],
+        )
+        for relative in BACKGROUND_PROJECT_FILES
+    ]
+    expected.extend(
+        (
+            "results-root",
+            str((bases["results-root"] / relative).resolve(strict=True)),
+            None,
+            EXPECTED_BACKGROUND_HASHES[relative],
+        )
+        for relative in BACKGROUND_RESULT_FILES
+    )
+    sources = record.get("sources")
+    if not isinstance(sources, list) or len(sources) != len(expected):
+        raise ValueError("frozen background inventory membership is invalid")
+    for source, (role, path, commit, digest) in zip(sources, expected, strict=True):
+        validate_source_ref(source, bases)
+        if (
+            not isinstance(source, Mapping)
+            or source.get("base_role") != role
+            or source.get("path") != path
+            or source.get("source_commit") != commit
+            or source.get("sha256") != digest
+        ):
+            raise ValueError("frozen background inventory source identity is invalid")
 
 
 def _case_records() -> dict[str, dict[str, object]]:
@@ -873,8 +979,9 @@ def materialize_campaign(output_root: Path, spec_path: Path, plan_path: Path) ->
     if _sha256(spec_source.read_bytes()) != SPEC_SHA256:
         raise ValueError("approved S1 research spec hash mismatch")
 
-    campaign_commit = _git_head(IMPLEMENTATION_ROOT)
-    campaign_code_inventory = _runtime_inventory(campaign_commit)
+    campaign_commit, campaign_code_inventory = _clean_runtime_snapshot(
+        "campaign materialization"
+    )
     producer_environment = _producer_environment()
     analysis_environment = _analysis_environment()
     lock_expected = source_ref(
@@ -1531,18 +1638,10 @@ def _manifest_identity_blockers(campaign_root: Path, manifest: Mapping[str, obje
     if solver_ref is not None:
         try:
             solver_record = _load_json(validate_file_ref(root, solver_ref))
-            expected_solver_sources, expected_solver_aggregate = _solver_inventory()
-            if (
-                not isinstance(solver_record, dict)
-                or set(solver_record) != {"schema_version", "kind", "algorithm", "aggregate_sha256", "sources"}
-                or solver_record.get("schema_version") != 1
-                or solver_record.get("kind") != "progressive-s1-solver-source-inventory"
-                or solver_record.get("algorithm") != "sha256-lines"
-                or solver_record.get("aggregate_sha256") != SOLVER_SOURCE_DIGEST
-                or expected_solver_aggregate != SOLVER_SOURCE_DIGEST
-                or solver_record.get("sources") != expected_solver_sources
-            ):
-                blockers.append("manifest-identity:solver-inventory")
+            _validate_frozen_solver_inventory(
+                solver_record,
+                {key: Path(value) for key, value in expected_bases.items()},
+            )
         except Exception:
             blockers.append("manifest-identity:solver-inventory-unreadable")
 
@@ -1550,13 +1649,12 @@ def _manifest_identity_blockers(campaign_root: Path, manifest: Mapping[str, obje
     if background_ref is not None and isinstance(lineage, dict):
         try:
             background_record = _load_json(validate_file_ref(root, background_ref))
-            expected_background = _background_inventory()
+            _validate_frozen_background_inventory(
+                background_record,
+                {key: Path(value) for key, value in expected_bases.items()},
+            )
             if (
-                not isinstance(background_record, dict)
-                or set(background_record) != {"schema_version", "kind", "sources"}
-                or background_record.get("schema_version") != 1
-                or background_record.get("kind") != "progressive-s1-background-source-inventory"
-                or background_record.get("sources") != expected_background
+                not isinstance(background_record, Mapping)
                 or background_record.get("sources") != lineage.get("background_refs")
             ):
                 blockers.append("manifest-identity:background-inventory")
@@ -1602,6 +1700,18 @@ def _command_evidence(argv: Sequence[str]) -> dict[str, object]:
         "stdout_utf8": stdout,
         "stderr_utf8": stderr,
         "parsed": parsed,
+    }
+
+
+def _unexecuted_command_evidence(
+    argv: Sequence[str], reason: str
+) -> dict[str, object]:
+    return {
+        "argv": [str(part) for part in argv],
+        "exit_code": -1,
+        "stdout_utf8": "",
+        "stderr_utf8": reason,
+        "parsed": None,
     }
 
 
@@ -2096,14 +2206,57 @@ def _preflight_payload(
     campaign_manifest_ref = file_ref(campaign_root, campaign_root / "campaign-manifest.json")
     local_blockers = list(manifest_blockers)
     try:
-        preflight_commit = _git_head(IMPLEMENTATION_ROOT)
-        preflight_code_inventory = _runtime_inventory(preflight_commit)
+        lineage = _lineage_audit(campaign_root, manifest)
     except Exception as error:
-        preflight_code_inventory = []
-        local_blockers.append(f"preflight-code-inventory-exception:{type(error).__name__}:{error}")
+        lineage = _failed_lineage_audit(campaign_root, manifest, error)
+    expected_lineage = manifest.get("lineage_expected")
+    expected_inventory = (
+        expected_lineage.get("campaign_code_inventory")
+        if isinstance(expected_lineage, Mapping)
+        else None
+    )
+    preflight_code_inventory = (
+        deepcopy(expected_inventory) if isinstance(expected_inventory, list) else []
+    )
+    live_gate_names = {
+        "campaign-head",
+        "campaign-code-clean",
+        "campaign-code-inventory",
+    }
+    live_gates = {
+        str(gate.get("name")): gate
+        for gate in lineage.get("gates", [])
+        if isinstance(gate, Mapping) and gate.get("name") in live_gate_names
+    }
+    live_runtime_passed = set(live_gates) == live_gate_names and all(
+        gate.get("passed") is True for gate in live_gates.values()
+    )
     launcher = IMPLEMENTATION_ROOT / "bin/notes7-modes"
-    capabilities = _command_evidence((str(launcher), "capabilities"))
-    checks = [_base_check_evidence(campaign_root, manifest, launcher, case_id) for case_id in CASE_IDS]
+    if live_runtime_passed:
+        capabilities = _command_evidence((str(launcher), "capabilities"))
+        checks = [
+            _base_check_evidence(campaign_root, manifest, launcher, case_id)
+            for case_id in CASE_IDS
+        ]
+    else:
+        reason = "live-runtime-gate-blocked-before-command-execution"
+        capabilities = _unexecuted_command_evidence(
+            (str(launcher), "capabilities"), reason
+        )
+        checks = [
+            _unexecuted_command_evidence(
+                (
+                    str(launcher),
+                    "check",
+                    str(
+                        campaign_root
+                        / f"frozen-inputs/base-cases/{BASE_CASE_FILES[case_id]}"
+                    ),
+                ),
+                reason,
+            )
+            for case_id in CASE_IDS
+        ]
     template_paths = [
         *(
             (f"frozen-inputs/mandatory/{item.planned_id}.json", item.case_id)
@@ -2151,10 +2304,6 @@ def _preflight_payload(
             )
             continue
         geometry_audit.append(_geometry_entry(campaign_root, input_ref))
-    try:
-        lineage = _lineage_audit(campaign_root, manifest)
-    except Exception as error:
-        lineage = _failed_lineage_audit(campaign_root, manifest, error)
     blockers = local_blockers
     blockers.extend(_capability_blockers(capabilities))
     blockers.extend(_check_blockers(checks))
@@ -8050,6 +8199,7 @@ def analyse_campaign(
             blocked_preflight=not accepted_preflight,
             selection=selection_ref,
         )
+        _, analysis_code_inventory = _clean_runtime_snapshot("analysis")
         seed = {
             "schema_version": 1,
             "kind": "progressive-s1-analysis-seed",
@@ -8058,7 +8208,7 @@ def analyse_campaign(
             "scope": {"kind": scope, "case_id": case_id},
             "parent_analysis_manifest": parent_ref,
             "termination_request": termination_ref,
-            "analysis_code_inventory": _runtime_inventory(_git_head(IMPLEMENTATION_ROOT)),
+            "analysis_code_inventory": analysis_code_inventory,
             "source_inventory": source_inventory,
         }
         analysis_id = f"s1a-{_compact_utc(created)}-{_sha256(canonical_json_bytes(seed))}"
@@ -8490,6 +8640,7 @@ def finalize_campaign(campaign_root: Path, analysis_root: Path) -> Path:
         )
         created = _utc_now()
         analysis_manifest_ref = file_ref(root, analysis_manifest_path)
+        _, report_code_inventory = _clean_runtime_snapshot("report finalization")
         report_seed = {
             "schema_version": 1,
             "kind": "progressive-s1-report-seed",
@@ -8497,7 +8648,7 @@ def finalize_campaign(campaign_root: Path, analysis_root: Path) -> Path:
             "created_at_utc": created,
             "analysis_id": manifest["analysis_id"],
             "analysis_manifest": analysis_manifest_ref,
-            "report_code_inventory": _runtime_inventory(_git_head(IMPLEMENTATION_ROOT)),
+            "report_code_inventory": report_code_inventory,
         }
         report_id = f"s1r-{_compact_utc(created)}-{_sha256(canonical_json_bytes(report_seed))}"
         target.parent.mkdir(parents=True, exist_ok=True)

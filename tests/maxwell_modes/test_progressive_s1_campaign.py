@@ -64,6 +64,88 @@ def _isolated_runtime_checkout(
     )
     return runtime_root
 
+
+def _commit_checkout_change(root: Path, relative_path: str) -> str:
+    path = root / relative_path
+    path.write_bytes(path.read_bytes() + b"\n# later checkout bytes\n")
+    subprocess.run(
+        ["git", "-C", str(root), "add", "--", relative_path],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=S1 provenance test",
+            "-c",
+            "user.email=s1-provenance@example.invalid",
+            "commit",
+            "-m",
+            "later checkout source change",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _set_runtime_dirty(root: Path, relative_path: str, state: str) -> None:
+    path = root / relative_path
+    if state == "staged-only":
+        path.write_bytes(path.read_bytes() + b"\n# staged-only bytes\n")
+        subprocess.run(
+            ["git", "-C", str(root), "add", "--", relative_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(root), "restore", "--source=HEAD", "--worktree", "--", relative_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    elif state == "unstaged":
+        path.write_bytes(path.read_bytes() + b"\n# unstaged bytes\n")
+    elif state == "untracked":
+        subprocess.run(
+            ["git", "-C", str(root), "rm", "--cached", "--", relative_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    elif state == "mode-change":
+        subprocess.run(
+            ["git", "-C", str(root), "config", "core.filemode", "true"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        path.chmod(path.stat().st_mode | 0o100)
+    else:
+        raise AssertionError(f"unknown dirty runtime state: {state}")
+
+
+def _blocked_campaign_for_derived_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path]:
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    runner = _FakeRunner(missing_geometry="multi_region", real_status=True)
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    preflight_root = _preflight(campaign_root, monkeypatch, runner)
+    assert _load(preflight_root / "preflight-report.json")["status"] == "blocked"
+    return runtime_root, campaign_root, preflight_root
+
 GEOMETRY_KINDS = {
     "rectangular",
     "circular",
@@ -104,11 +186,13 @@ class _FakeRunner:
         missing_output: str | None = None,
         forbidden_output: str | None = None,
         dirty: bool = False,
+        real_status: bool = False,
     ) -> None:
         self.missing_geometry = missing_geometry
         self.missing_output = missing_output
         self.forbidden_output = forbidden_output
         self.dirty = dirty
+        self.real_status = real_status
         self.calls: list[list[str]] = []
 
     def __call__(self, argv: list[str], **_: object) -> _Completed:
@@ -118,6 +202,9 @@ class _FakeRunner:
             result = subprocess.run(args, capture_output=True, text=True, check=False)
             return _Completed(args, result.returncode, result.stdout, result.stderr)
         if "status" in args and "--porcelain" in args:
+            if self.real_status:
+                result = subprocess.run(args, capture_output=True, text=True, check=False)
+                return _Completed(args, result.returncode, result.stdout, result.stderr)
             return _Completed(args, 0, " M scripts/progressive_s1_analysis.py\n" if self.dirty else "")
         if "diff" in args and "--quiet" in args:
             return _Completed(args, 0)
@@ -3951,6 +4038,186 @@ def test_old_campaign_reaches_early_terminal_report_under_new_derived_runtime_wi
         campaign.verify_campaign(campaign_root, report)
     monkeypatch.setattr(campaign, "_RUN", _FakeRunner())
     assert campaign.verify_campaign(campaign_root, report) == report
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "bin/notes7-modes",
+        "assets/experiments/wsl_validation/summary.json",
+    ],
+    ids=("solver-source", "background-source"),
+)
+def test_historical_campaign_analysis_ignores_later_solver_or_background_checkout_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative_path: str,
+) -> None:
+    """Frozen inventories authenticate commit A after clean checkout B changes source bytes."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root, campaign_root, preflight_root = _blocked_campaign_for_derived_artifacts(
+        tmp_path, monkeypatch
+    )
+    original_campaign_commit = _load(campaign_root / "campaign-manifest.json")[
+        "campaign_seed"
+    ]["campaign_code_commit"]
+    later_commit = _commit_checkout_change(runtime_root, relative_path)
+    assert later_commit != original_campaign_commit
+
+    analysis_root = campaign.analyse_campaign(
+        campaign_root,
+        preflight_root,
+        "complete",
+    )
+
+    assert (analysis_root / "analysis-manifest.json").is_file()
+    assert not list((campaign_root / "ledger/events").glob("*-spawn-*.json"))
+
+
+@pytest.mark.parametrize(
+    "runtime_state",
+    ("newer-head", "staged-only", "unstaged", "untracked", "mode-change"),
+)
+def test_preflight_runtime_blockers_spawn_no_capability_or_check_subprocess(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_state: str,
+) -> None:
+    """A failed live-runtime gate publishes unexecuted command evidence before producer spawn."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    runner = _FakeRunner(real_status=True)
+    campaign_root = _materialize(tmp_path, monkeypatch, runner=runner)
+    runner.calls.clear()
+    if runtime_state == "newer-head":
+        _git_checkout(runtime_root, DERIVED_RUNTIME_COMMIT)
+    else:
+        _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], runtime_state)
+
+    report = _load(_preflight(campaign_root, monkeypatch, runner) / "preflight-report.json")
+
+    assert report["status"] == "blocked"
+    assert report["capabilities"]["exit_code"] == -1
+    assert report["capabilities"]["parsed"] is None
+    assert all(evidence["exit_code"] == -1 for evidence in report["checks"])
+    launcher_calls = [
+        args for args in runner.calls if args and args[0].endswith("bin/notes7-modes")
+    ]
+    assert launcher_calls == []
+
+
+@pytest.mark.parametrize(
+    "runtime_state",
+    ("staged-only", "unstaged", "untracked", "mode-change"),
+)
+def test_clean_runtime_snapshot_rejects_each_relevant_git_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_state: str,
+) -> None:
+    """The shared snapshot rejects index, worktree, untracked, and mode-only runtime dirtiness."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], runtime_state)
+
+    with pytest.raises(ValueError, match="runtime.*dirty"):
+        campaign._clean_runtime_snapshot("test")
+
+
+def test_clean_runtime_snapshot_ignores_unrelated_dirty_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the fixed runtime pathspec participates in the clean snapshot gate."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    (runtime_root / "unrelated.txt").write_text("unrelated dirtiness\n", encoding="utf-8")
+
+    commit, inventory = campaign._clean_runtime_snapshot("test")
+
+    assert commit == CAMPAIGN_RUNTIME_COMMIT
+    assert [record["path"] for record in inventory] == list(campaign.RUNTIME_FILES)
+
+
+def test_materialize_rejects_index_only_runtime_dirtiness_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Materialization cannot publish a clean-commit identity from a dirty index."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root = _isolated_runtime_checkout(tmp_path, monkeypatch)
+    _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], "staged-only")
+
+    with pytest.raises(ValueError, match="runtime.*dirty"):
+        _materialize(tmp_path, monkeypatch, runner=_FakeRunner(real_status=True))
+    assert not list((tmp_path / "campaigns").glob("s1c-*"))
+
+
+def test_analyse_rejects_mode_only_runtime_dirtiness_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Analysis records no derived identity when a runtime mode differs from HEAD."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root, campaign_root, preflight_root = _blocked_campaign_for_derived_artifacts(
+        tmp_path, monkeypatch
+    )
+    _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], "mode-change")
+
+    with pytest.raises(ValueError, match="runtime.*dirty"):
+        campaign.analyse_campaign(campaign_root, preflight_root, "complete")
+    assert not (campaign_root / "analyses").exists()
+
+
+def test_finalize_rejects_mode_only_runtime_dirtiness_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finalization records no report identity when a runtime mode differs from HEAD."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    runtime_root, campaign_root, preflight_root = _blocked_campaign_for_derived_artifacts(
+        tmp_path, monkeypatch
+    )
+    analysis_root = campaign.analyse_campaign(
+        campaign_root, preflight_root, "complete"
+    )
+    _set_runtime_dirty(runtime_root, campaign.RUNTIME_FILES[0], "mode-change")
+
+    with pytest.raises(ValueError, match="runtime.*dirty"):
+        campaign.finalize_campaign(campaign_root, analysis_root)
+    assert not (campaign_root / "reports").exists()
+
+
+def test_active_c30_campaign_manifest_and_ledger_validate_read_only() -> None:
+    """The real immutable c30 campaign remains readable by the repair parser."""
+    from scripts import run_progressive_s1_cross_sections as campaign
+
+    campaign_root = Path(
+        "/home/guoba/projects/summer-research/maxwell-results/"
+        "progressive-s1-cross-sections/"
+        "s1c-70579acaf736d89dee0aa0b114a06e86fb35e9be0e889f5e36a3d7ce97652e1f"
+    )
+    if not campaign_root.is_dir():
+        pytest.skip("the immutable active c30 campaign is not available")
+    manifest_bytes = (campaign_root / "campaign-manifest.json").read_bytes()
+    ledger_bytes = {
+        path.name: path.read_bytes()
+        for path in sorted((campaign_root / "ledger/events").glob("*.json"))
+    }
+
+    manifest = campaign._validated_manifest(campaign_root)
+    ledger = campaign._validated_ledger(campaign_root)
+
+    assert manifest["campaign_seed"]["campaign_code_commit"] == CAMPAIGN_RUNTIME_COMMIT
+    assert len(ledger) == 4
+    assert (campaign_root / "campaign-manifest.json").read_bytes() == manifest_bytes
+    assert {
+        path.name: path.read_bytes()
+        for path in sorted((campaign_root / "ledger/events").glob("*.json"))
+    } == ledger_bytes
 
 
 def test_recorded_runtime_inventory_requires_one_historical_commit(

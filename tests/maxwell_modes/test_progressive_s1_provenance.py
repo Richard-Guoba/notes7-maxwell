@@ -174,3 +174,22 @@ def test_repository_source_ref_rejects_missing_and_traversal_paths(tmp_path: Pat
         validate_source_ref({**reference, "path": "missing.py"}, _bases(root))
     with pytest.raises(ValueError, match="relative|parent"):
         validate_source_ref({**reference, "path": "../runtime.py"}, _bases(root))
+
+
+def test_repository_source_ref_ignores_replace_objects(tmp_path: Path) -> None:
+    """A local replace ref cannot substitute different bytes for the recorded commit."""
+    from scripts.progressive_s1_analysis import validate_source_ref
+
+    root, commit_a, commit_b = _repository(tmp_path)
+    replacement_bytes = (root / "runtime.py").read_bytes()
+    _git(root, "replace", commit_a, commit_b)
+    reference = {
+        "base_role": "project-root",
+        "path": "runtime.py",
+        "bytes": len(replacement_bytes),
+        "sha256": hashlib.sha256(replacement_bytes).hexdigest(),
+        "source_commit": commit_a,
+    }
+
+    with pytest.raises(ValueError, match="sha256|bytes"):
+        validate_source_ref(reference, _bases(root))

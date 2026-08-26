@@ -321,7 +321,7 @@ def validate_file_ref(campaign_root: Path, record: object) -> Path:
 
 def _git_bytes(base: Path, *arguments: str) -> bytes:
     completed = subprocess.run(
-        ["git", "-C", str(base), *arguments],
+        ["git", "--no-replace-objects", "-C", str(base), *arguments],
         check=False,
         capture_output=True,
     )
