@@ -1320,3 +1320,65 @@ def test_gate_utilization_rows_use_observed_thresholds_and_limit_direction():
         {"label": "a_in: power residual", "utilization": 0.5, "direction": "upper"},
         {"label": "a_in: mode purity", "utilization": pytest.approx(0.95 / 0.99), "direction": "lower"},
     ]
+
+
+def test_recomputed_taper_decision_uses_same_internal_overlap_as_campaign(monkeypatch):
+    s5 = _module()
+    forward, reverse = _taper_pair()
+    monkeypatch.setattr(s5, "_stage_module", lambda _name: type("S2", (), {"_row_overlap": staticmethod(lambda _left, _right: 0.987)})())
+
+    decision = s5._taper_reverse_decision_with_overlap(forward, reverse)
+
+    assert decision["internal_field_overlap"] == pytest.approx(0.987)
+
+
+def test_completed_retry_supersedes_interrupted_claim_but_active_claim_blocks_publication(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    retry = task._replace(condition="retry-out-1")
+    s5.claim_invocation(tmp_path, manifest, retry, hard_limit=24)
+    row = s5._normalize_task_row(retry, {"status": "accepted"})
+    s5.complete_invocation_claim(tmp_path, retry, row)
+
+    assert [item["condition"] for item in s5.reconcile_claim_rows(tmp_path, [])] == ["retry-out-1"]
+
+    active = task._replace(condition="retry-out-2")
+    s5.claim_invocation(tmp_path, manifest, active, hard_limit=24)
+    with pytest.raises(RuntimeError, match="unresolved active durable claim"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_rejects_superseded_claim_without_completed_retry(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    claim_path = s5._invocation_claim_path(tmp_path, task)
+    forged = s5.read_json(claim_path)
+    forged.update({"state": "superseded", "superseded_by": "missing-retry.json"})
+    s5.write_json(claim_path, forged)
+
+    with pytest.raises(RuntimeError, match="superseded claim does not reference a completed retry"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_ofat_gate_rows_never_mark_failed_upstream_check_as_passed(monkeypatch):
+    s5 = _module()
+    rows = [{
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": condition, "active_input": "in", "resolution": 18,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "field_decay_ratio": 0.0001, "insertion_loss_db": 0.1,
+        "corrected_phase_rad": 0.0,
+    } for condition in ("R18", *s5.S2_OFAT_CONDITIONS)]
+    monkeypatch.setattr(s5, "_ofat_authoritative_checks", lambda *_args: {("s2-single-waveguide", "pml-low"): {"passed": False}})
+
+    gates = s5._gate_rows(rows, {}, {}, {})
+
+    failed = [gate for gate in gates if gate["condition_or_column"].startswith("pml-low")]
+    assert failed and all(gate["status"] != "passed" for gate in failed)

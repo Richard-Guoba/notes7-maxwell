@@ -806,7 +806,7 @@ def _validated_claim_identity(
         len(path.stem) != 64
         or any(character not in "0123456789abcdef" for character in path.stem)
         or claim.get("schema_version") != 1
-        or claim.get("state") not in {"started", "completed"}
+        or claim.get("state") not in {"started", "completed", "superseded"}
         or _finite_number(claim.get("claimed_unix")) is None
     ):
         raise RuntimeError(f"malformed invocation claim: {path}")
@@ -897,6 +897,22 @@ def complete_invocation_claim(
     normalized_row = json.loads(json.dumps(dict(row), sort_keys=True, allow_nan=False))
     claim.update({"state": "completed", "completed_unix": time.time(), "row": normalized_row})
     write_json(claim_path, claim)
+    logical_key = (
+        task.family_id, task.case_id, task.active_input, task.resolution,
+    )
+    claim_root = claim_path.parent
+    for path in sorted(claim_root.glob("*.json")):
+        if path == claim_path:
+            continue
+        prior = read_json(path)
+        if (
+            prior.get("state") == "started"
+            and (str(prior.get("family_id")), str(prior.get("case_id")),
+                 str(prior.get("active_input")), int(prior.get("resolution", -1)))
+            == logical_key
+        ):
+            prior.update({"state": "superseded", "superseded_by": claim_path.name})
+            write_json(path, prior)
 
 
 def _claim_row_key(row: Mapping[str, Any]) -> tuple[str, str, str, str, int]:
@@ -917,6 +933,9 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
         claim = read_json(path)
         key = _claim_row_key(claim)
         claim_keys.add(key)
+        if claim.get("state") == "superseded":
+            indexed.pop(key, None)
+            continue
         saved = claim.get("row")
         if claim.get("state") == "completed" and isinstance(saved, Mapping):
             if _claim_row_key(saved) != key:
@@ -944,6 +963,43 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
     if unclaimed:
         raise RuntimeError("cached S5 row lacks a durable invocation claim")
     return list(indexed.values())
+
+
+def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
+    """Return completed claim rows; only explicitly superseded starts may be absent."""
+    root = Path(output) / "invocation-claims"
+    if not root.is_dir():
+        raise RuntimeError("publication requires durable invocation claims")
+    claims: dict[str, tuple[Mapping[str, Any], tuple[str, str, str, str, int]]] = {}
+    unresolved: list[str] = []
+    for path in sorted(root.glob("*.json")):
+        claim = read_json(path)
+        if not isinstance(claim, Mapping):
+            raise RuntimeError(f"malformed invocation claim: {path}")
+        claims[path.name] = (claim, _validated_claim_identity(path, claim))
+        if claim.get("state") == "started":
+            unresolved.append(path.name)
+        elif claim.get("state") not in {"completed", "superseded"}:
+            unresolved.append(path.name)
+    if unresolved:
+        raise RuntimeError("publication has unresolved active durable claim: " + ", ".join(unresolved))
+    for name, (claim, identity) in claims.items():
+        if claim.get("state") != "superseded":
+            continue
+        retry_name = claim.get("superseded_by")
+        retry = claims.get(retry_name) if isinstance(retry_name, str) else None
+        if retry is None or retry[0].get("state") != "completed":
+            raise RuntimeError(
+                "superseded claim does not reference a completed retry: " + name
+            )
+        retry_identity = retry[1]
+        if (identity[0], identity[1], identity[3], identity[4]) != (
+            retry_identity[0], retry_identity[1], retry_identity[3], retry_identity[4]
+        ):
+            raise RuntimeError(
+                "superseded claim retry identity differs from the original claim: " + name
+            )
+    return reconcile_claim_rows(Path(output), _campaign_rows(Path(output)))
 
 
 def _retry_condition(active_input: str, attempt: int) -> str:
@@ -1418,6 +1474,35 @@ def _ofat_passed(summary: Mapping[str, Any], case_id: str) -> bool:
     )
 
 
+def _ofat_authoritative_checks(*_unused: object) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """Use the upstream final OFAT audit as the authority for pass/fail labels."""
+    result: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for family, case_id, summary_path in (
+        ("s2-single-waveguide", "s2-symmetric-taper", S2_SUMMARY),
+        ("s3-2x2", "s3-varying-gap-coupler", S3_SUMMARY),
+    ):
+        checks = read_json(summary_path).get("final_cases", {}).get(case_id, {}).get("checks", [])
+        if isinstance(checks, list):
+            for check in checks:
+                if isinstance(check, Mapping) and isinstance(check.get("condition"), str):
+                    result[(family, str(check["condition"]))] = check
+    return result
+
+
+def _taper_reverse_decision_with_overlap(
+    forward: Mapping[str, Any], reverse: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Apply the same non-gating field-overlap diagnostic in analysis and publication."""
+    reverse_row = dict(reverse)
+    if reverse_row.get("status") != "failed":
+        s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+        try:
+            reverse_row["internal_field_overlap"] = s2._row_overlap(forward, reverse_row)
+        except (OSError, TypeError, ValueError):
+            reverse_row["internal_field_overlap"] = None
+    return evaluate_reverse_taper(forward, reverse_row)
+
+
 def _analyze_campaign(
     output: Path,
     manifest_path: Path,
@@ -1516,15 +1601,7 @@ def _analyze_campaign(
         and row.get("active_input") == "out"
         and int(row.get("resolution", -1)) == 22
     )
-    if taper_reverse.get("status") != "failed":
-        s2 = _stage_module("run_progressive_s2_single_waveguide.py")
-        try:
-            taper_reverse["internal_field_overlap"] = s2._row_overlap(
-                taper_forward, taper_reverse
-            )
-        except (OSError, TypeError, ValueError):
-            taper_reverse["internal_field_overlap"] = None
-    reverse_decision = evaluate_reverse_taper(taper_forward, taper_reverse)
+    reverse_decision = _taper_reverse_decision_with_overlap(taper_forward, taper_reverse)
     third_grids_passed = all(
         decision.get("third_grid_decision", {}).get("status", "accepted")
         == "accepted"
@@ -1622,7 +1699,7 @@ def _recomputed_qualification_state(
         row for row in latest if row.get("family_id") == "s2-single-waveguide"
         and row.get("active_input") == "out" and int(row.get("resolution", -1)) == 22
     )
-    reverse_decision = evaluate_reverse_taper(taper_forward, taper_reverse)
+    reverse_decision = _taper_reverse_decision_with_overlap(taper_forward, taper_reverse)
     third_grids_passed = all(
         decision.get("third_grid_decision", {}).get("status", "accepted") == "accepted"
         for decision in column_decisions.values()
@@ -1655,11 +1732,7 @@ def _verified_publication_state(
     claim_root = Path(output) / "invocation-claims"
     if not claim_root.is_dir():
         raise RuntimeError("publication requires durable invocation claims")
-    for path in sorted(claim_root.glob("*.json")):
-        claim = read_json(path)
-        if claim.get("state") != "completed" or not isinstance(claim.get("row"), Mapping):
-            raise RuntimeError("publication requires every durable invocation claim to be completed")
-    campaign_rows = reconcile_claim_rows(Path(output), _campaign_rows(Path(output)))
+    campaign_rows = _publication_claim_rows(Path(output))
     reused = _upstream_qualification_rows(selection)
     expected = reused + campaign_rows
     supplied = [dict(row) for row in rows]
@@ -1863,7 +1936,11 @@ def _render_candidate_field_comparison(
 
 
 def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
-    metrics = ("total_transmission", "reflectance", "mode_purity", "power_balance_residual", "insertion_loss_db")
+    metrics = (
+        "total_transmission", "reflectance", "mode_purity", "power_balance_residual",
+        "field_decay_ratio", "insertion_loss_db", "corrected_phase_rad",
+        "normalized_imbalance",
+    )
     result: list[dict[str, Any]] = []
     for family, case_id, baseline_condition, resolution, conditions in (
         ("s2-single-waveguide", "s2-symmetric-taper", "R18", 18, S2_OFAT_CONDITIONS),
@@ -1894,12 +1971,23 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
                 baseline_value = _finite_number(baseline.get(metric))
                 observed = _finite_number(row.get(metric))
                 if baseline_value is None or observed is None:
-                    return [], f"{family} OFAT metric {metric} is missing or non-finite"
+                    continue
                 result.append({
                     "family": family, "condition": condition, "metric": metric,
                     "resolution": resolution, "baseline_resolution": resolution,
                     "change": observed - baseline_value,
                 })
+            left_splits, right_splits = baseline.get("split_fractions"), row.get("split_fractions")
+            if isinstance(left_splits, Mapping) and isinstance(right_splits, Mapping):
+                for channel in sorted(set(left_splits) & set(right_splits)):
+                    left, right = _finite_number(left_splits[channel]), _finite_number(right_splits[channel])
+                    if left is None or right is None:
+                        return [], f"{family} OFAT split fraction {channel} is missing or non-finite"
+                    result.append({
+                        "family": family, "condition": condition, "metric": f"split_fraction:{channel}",
+                        "resolution": resolution, "baseline_resolution": resolution,
+                        "change": right - left,
+                    })
     return result, None
 
 
@@ -1932,8 +2020,8 @@ def _write_qualification_plots(
             plt.close(figure)
             plots.append(_plot_entry(
                 output, path,
-                semantic_description="Per physical-port two-grid convergence-gate outcome",
-                units="dimensionless gate outcome (0=failed, 1=passed)", rows=rows,
+                semantic_description="Numeric threshold-utilization ratios for physical, convergence, OFAT, passivity, and reciprocity gates",
+                units="dimensionless utilization ratio (<=1 passes; lower limits inverted)", rows=rows,
             ))
     else:
         unavailable.append(_unavailable_plot(
@@ -2201,9 +2289,21 @@ def _gate_rows(
                 add("s2-single-waveguide", "reverse R22", field, reverse_from_rows[field], threshold, "dimensionless", "verified reverse rows")
     ofat_changes, _reason = _ofat_change_rows(rows)
     for change in ofat_changes:
-        threshold = GRID_LIMITS.get(change["metric"])
-        if threshold is not None:
-            add(change["family"], f"{change['condition']}:R{change['resolution']}", f"OFAT {change['metric']} change", abs(change["change"]), f"<= {threshold}", "native metric units", "verified OFAT normalized rows")
+        sampling = str(change["condition"]).startswith("sampling-")
+        metric = str(change["metric"])
+        if metric == "insertion_loss_db":
+            threshold, units = (0.01 if sampling else 0.02), "dB"
+        elif metric == "corrected_phase_rad":
+            threshold, units = 0.05, "rad"
+        elif metric in {"field_decay_ratio", "total_transmission", "reflectance", "mode_purity", "power_balance_residual", "normalized_imbalance"} or metric.startswith("split_fraction:"):
+            threshold, units = (0.01 if sampling else 0.02), "dimensionless"
+        else:
+            continue
+        add(change["family"], f"{change['condition']}:R{change['resolution']}", f"OFAT {metric} change", abs(change["change"]), f"<= {threshold}", units, "verified OFAT normalized rows")
+    for (family, condition), check in _ofat_authoritative_checks().items():
+        overlap = _finite_number(check.get("field_overlap")) if isinstance(check, Mapping) else None
+        if overlap is not None:
+            add(family, condition, "sampling field overlap", overlap, ">= 0.99", "dimensionless", "upstream OFAT audit")
     reverse = candidate_decisions.get("s2-single-waveguide", {}).get("reverse_decision", {})
     if isinstance(reverse, Mapping):
         for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
@@ -2225,6 +2325,13 @@ def _gate_rows(
             if value is None:
                 continue
             add("s3-2x2", f"R{resolution}", field, value, f"<= {threshold}", "dimensionless", f"recomputed S matrix R{resolution}")
+    authoritative_checks = _ofat_authoritative_checks()
+    for gate in gates:
+        condition = str(gate["condition_or_column"]).split(":", 1)[0]
+        check = authoritative_checks.get((str(gate["candidate"]), condition))
+        if isinstance(check, Mapping) and check.get("passed") is not True:
+            gate["status"] = "failed"
+            gate["source_reference"] = str(gate["source_reference"]) + "; upstream OFAT audit failed"
     return gates
 
 
