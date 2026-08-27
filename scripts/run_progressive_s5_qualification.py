@@ -283,23 +283,10 @@ def _s2_reverse_record(case_id: str, resolution: int) -> dict[str, Any]:
 
 def _s3_source_record(case_id: str, active_input: str, resolution: int) -> dict[str, Any]:
     s3 = _stage_module("run_progressive_s3_two_waveguide.py")
-    record = deepcopy(s3.build_device_records()[case_id])
-    record["solver"]["resolution"] = resolution
-    record["case_id"] = f"{case_id}--source-{active_input}"
-    active_x = next(
-        port["position_um"][0] for port in record["ports"]
-        if port["name"] == active_input
+    record = s3._source_column_record(
+        s3.build_device_records()[case_id], active_input
     )
-    for port in record["ports"]:
-        active = port["name"] == active_input
-        port["kind"] = "input" if active else "output"
-        port["direction"] = "toward_device" if active else "away_from_device"
-        if active:
-            port["role"] = "active_input"
-        elif port["position_um"][0] == active_x:
-            port["role"] = "unexcited_input_return"
-        else:
-            port["role"] = "forward_output"
+    record["solver"]["resolution"] = resolution
     return record
 
 
@@ -311,11 +298,12 @@ def _qualification_task(
     resolution: int,
     purpose: str,
 ) -> QualificationTask:
-    record = (
-        _s2_reverse_record(case_id, resolution)
-        if family_id == "s2-single-waveguide"
-        else _s3_source_record(case_id, active_input, resolution)
-    )
+    if family_id == "s2-single-waveguide":
+        record = _s2_reverse_record(case_id, resolution)
+    elif family_id == "s3-2x2":
+        record = _s3_source_record(case_id, active_input, resolution)
+    else:
+        raise ValueError(f"unsupported qualification family: {family_id}")
     return QualificationTask(
         family_id, case_id, condition, active_input, resolution, record, purpose
     )
@@ -331,7 +319,9 @@ def build_initial_tasks(selection: Mapping[str, Any]) -> list[QualificationTask]
         ),
         *[
             _qualification_task(
-                "s3-2x2", s3_case, f"source-{port}", port, 18,
+                "s3-2x2", s3_case,
+                f"source-reflected-{port}" if port in {"a_out", "b_out"} else f"source-{port}",
+                port, 18,
                 "reciprocity qualification",
             )
             for port in ("b_in", "a_out", "b_out")
@@ -344,20 +334,24 @@ def rank_third_grid_tasks(
 ) -> list[QualificationTask]:
     s3_case = str(selection["candidates"]["s3-2x2"]["case_id"])
     port_index = {port: index for index, port in enumerate(PORT_ORDER)}
+    complementary_columns = {"b_in", "a_out", "b_out"}
     ranked = sorted(
         (
             (port, float(decision["reciprocity_score"]))
             for port, decision in column_decisions.items()
-            if decision.get("converged") is True
+            if port in complementary_columns and decision.get("converged") is True
         ),
         key=lambda item: (-item[1], port_index.get(item[0], len(PORT_ORDER)), item[0]),
+    )
+    limit = min(
+        int(selection["maximum_third_grid_checks"]), MAXIMUM_THIRD_GRID_CHECKS
     )
     return [
         _qualification_task(
             "s3-2x2", s3_case, f"third-grid-{port}", port, 14,
             "third-grid reciprocity check",
         )
-        for port, _score in ranked[:int(selection["maximum_third_grid_checks"])]
+        for port, _score in ranked[:limit]
     ]
 
 
@@ -448,7 +442,11 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
 def build_retry_tasks(
     rows: list[Mapping[str, Any]], selection: Mapping[str, Any]
 ) -> list[QualificationTask]:
-    tasks: list[QualificationTask] = []
+    candidates: list[tuple[tuple[Any, ...], QualificationTask]] = []
+    retry_limit = min(
+        int(selection["maximum_identical_retries"]), MAXIMUM_IDENTICAL_RETRIES
+    )
+    port_index = {port: index for index, port in enumerate(PORT_ORDER)}
     for row in rows:
         if row.get("failure_class") != "solver-invocation-failure":
             continue
@@ -459,11 +457,19 @@ def build_retry_tasks(
                 retry_count = max(retry_count, int(condition.removeprefix("retry-")))
             except ValueError:
                 pass
-        if retry_count >= int(selection["maximum_identical_retries"]):
+        if retry_count >= retry_limit:
             continue
         family_id = str(row["family_id"])
-        tasks.append(_qualification_task(
+        task = _qualification_task(
             family_id, str(row["case_id"]), f"retry-{retry_count + 1}",
             str(row["active_input"]), int(row["resolution"]), "retry solver invocation",
+        )
+        candidates.append((
+            (
+                task.family_id, task.case_id, task.resolution,
+                port_index.get(task.active_input, len(PORT_ORDER)),
+                task.active_input, task.condition,
+            ),
+            task,
         ))
-    return tasks
+    return [task for _key, task in sorted(candidates)[:MAXIMUM_IDENTICAL_RETRIES]]

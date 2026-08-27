@@ -139,7 +139,28 @@ def test_initial_schedule_is_exact_four_solve_contract():
         ("s3-2x2", "a_out", 18),
         ("s3-2x2", "b_out", 18),
     ]
-    assert all(t.record["geometry"] == tasks[1].record["geometry"] for t in tasks[1:])
+
+
+@pytest.mark.parametrize("active_input", ["a_out", "b_out"])
+def test_s3_output_source_tasks_reuse_reflected_builder_with_inward_reference_plane(active_input):
+    s5 = _module()
+    s3 = s5._stage_module("run_progressive_s3_two_waveguide.py")
+    task = next(
+        task for task in s5.build_initial_tasks(s5.build_qualification_selection())
+        if task.active_input == active_input
+    )
+    expected = s3._source_column_record(
+        s3.build_device_records()["s3-varying-gap-coupler"], active_input
+    )
+    expected["solver"]["resolution"] = 18
+
+    assert task.record["geometry"] == expected["geometry"]
+    assert task.record["ports"] == expected["ports"]
+    active_port = next(port for port in task.record["ports"] if port["name"] == active_input)
+    expected_active = next(port for port in expected["ports"] if port["name"] == active_input)
+    assert active_port["direction"] == "toward_device"
+    assert active_port["tangent"] == [1.0, 0.0]
+    assert active_port["position_um"] == expected_active["position_um"]
 
 
 def test_third_grid_ranking_is_bounded_and_tie_breaks_by_port_order():
@@ -155,6 +176,21 @@ def test_third_grid_ranking_is_bounded_and_tie_breaks_by_port_order():
     assert [(t.active_input, t.resolution) for t in tasks] == [
         ("a_out", 14), ("b_out", 14),
     ]
+
+
+def test_third_grid_ranking_uses_frozen_cap_and_only_complementary_columns():
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    selection["maximum_third_grid_checks"] = 99
+    tasks = s5.rank_third_grid_tasks({
+        "a_in": {"converged": True, "reciprocity_score": 99.0},
+        "unknown": {"converged": True, "reciprocity_score": 98.0},
+        "b_in": {"converged": True, "reciprocity_score": 0.003},
+        "a_out": {"converged": True, "reciprocity_score": 0.002},
+        "b_out": {"converged": True, "reciprocity_score": 0.001},
+    }, selection)
+
+    assert [task.active_input for task in tasks] == ["b_in", "a_out"]
 
 
 def test_claims_enforce_24_run_limit_and_reconcile_interruption(tmp_path):
@@ -206,3 +242,37 @@ def test_retry_tasks_resume_the_second_and_final_identical_attempt():
     tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
 
     assert [(task.active_input, task.condition) for task in tasks] == [("b_in", "retry-2")]
+
+
+def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    selection["maximum_identical_retries"] = 99
+    rows = [
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "source-b_in", "active_input": "b_in", "resolution": 18,
+            "failure_class": "solver-invocation-failure",
+        },
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "retry-1", "active_input": "a_out", "resolution": 18,
+            "failure_class": "solver-invocation-failure",
+        },
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "source-b_out", "active_input": "b_out", "resolution": 18,
+            "failure_class": "solver-invocation-failure",
+        },
+        {
+            "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+            "condition": "retry-2", "active_input": "out", "resolution": 22,
+            "failure_class": "solver-invocation-failure",
+        },
+    ]
+
+    tasks = s5.build_retry_tasks(rows, selection)
+
+    assert [(task.active_input, task.condition) for task in tasks] == [
+        ("b_in", "retry-1"), ("a_out", "retry-2"),
+    ]
