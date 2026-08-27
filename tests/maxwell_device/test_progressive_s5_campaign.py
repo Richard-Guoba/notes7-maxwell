@@ -200,12 +200,113 @@ def test_claims_enforce_24_run_limit_and_reconcile_interruption(tmp_path):
     task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
     manifest = tmp_path / "campaign-manifest.json"
     s5.write_json(manifest, {"solver_invocations": 23})
+    for index in range(23):
+        _write_started_claim(s5, tmp_path, index)
 
     assert s5.claim_invocation(tmp_path, manifest, task, hard_limit=24) == 24
     rows = s5.reconcile_claim_rows(tmp_path, [])
     assert rows[0]["status"] == "failed"
     with pytest.raises(RuntimeError, match="hard invocation limit"):
         s5.claim_invocation(tmp_path, manifest, task._replace(condition="retry-1"), hard_limit=24)
+
+
+def _write_started_claim(s5, output, index):
+    s5.write_json(output / "invocation-claims" / f"{index:064x}.json", {
+        "schema_version": 1,
+        "family_id": "s3-2x2",
+        "case_id": "s3-varying-gap-coupler",
+        "condition": f"synthetic-{index}",
+        "active_input": f"port-{index}",
+        "resolution": 18,
+        "claimed_unix": float(index),
+        "state": "started",
+    })
+
+
+def test_execute_repairs_stale_manifest_from_claims_and_refuses_25th(tmp_path):
+    s5 = _module()
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {
+        "campaign_id": s5.STUDY_ID,
+        "solver_invocations": 23,
+        "hard_invocation_limit": 24,
+    })
+    for index in range(24):
+        _write_started_claim(s5, tmp_path, index)
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    called = False
+
+    def solve(_task):
+        nonlocal called
+        called = True
+        return {"status": "accepted"}
+
+    with pytest.raises(RuntimeError, match="hard invocation limit"):
+        s5.execute_tasks(tmp_path, manifest_path, [task], solve)
+
+    assert called is False
+    assert s5.read_json(manifest_path)["solver_invocations"] == 24
+
+
+def test_execute_rejects_more_than_24_durable_claims_before_solver(tmp_path):
+    s5 = _module()
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {
+        "campaign_id": s5.STUDY_ID,
+        "solver_invocations": 0,
+        "hard_invocation_limit": 24,
+    })
+    for index in range(25):
+        _write_started_claim(s5, tmp_path, index)
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    called = False
+
+    def solve(_task):
+        nonlocal called
+        called = True
+        return {"status": "accepted"}
+
+    with pytest.raises(RuntimeError, match="exceed the hard limit"):
+        s5.execute_tasks(tmp_path, manifest_path, [task], solve)
+
+    assert called is False
+
+
+@pytest.mark.parametrize("malformation", ["duplicate", "missing-active-input"])
+def test_claim_count_reconciliation_rejects_ambiguous_claim_evidence(
+    tmp_path, malformation
+):
+    s5 = _module()
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {
+        "campaign_id": s5.STUDY_ID,
+        "solver_invocations": 0,
+    })
+    _write_started_claim(s5, tmp_path, 1)
+    first = s5.read_json(
+        tmp_path / "invocation-claims" / f"{1:064x}.json"
+    )
+    if malformation == "duplicate":
+        s5.write_json(
+            tmp_path / "invocation-claims" / f"{2:064x}.json", first
+        )
+    else:
+        first.pop("active_input")
+        s5.write_json(
+            tmp_path / "invocation-claims" / f"{1:064x}.json", first
+        )
+
+    with pytest.raises(RuntimeError, match="claim"):
+        s5.reconcile_invocation_count(tmp_path, manifest_path, 24)
+
+
+def test_claim_count_reconciliation_rejects_manifest_ahead_of_ledger(tmp_path):
+    s5 = _module()
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {"solver_invocations": 1})
+
+    with pytest.raises(RuntimeError, match="exceeds the durable claim count"):
+        s5.reconcile_invocation_count(tmp_path, manifest_path, 24)
 
 
 def test_retry_tasks_only_retry_solver_invocation_failures_twice():
@@ -230,7 +331,9 @@ def test_retry_tasks_only_retry_solver_invocation_failures_twice():
 
     tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
 
-    assert [(task.active_input, task.condition) for task in tasks] == [("b_in", "retry-1")]
+    assert [(task.active_input, task.condition) for task in tasks] == [
+        ("b_in", "retry-b_in-1")
+    ]
 
 
 def test_retry_tasks_resume_the_second_and_final_identical_attempt():
@@ -243,7 +346,9 @@ def test_retry_tasks_resume_the_second_and_final_identical_attempt():
 
     tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
 
-    assert [(task.active_input, task.condition) for task in tasks] == [("b_in", "retry-2")]
+    assert [(task.active_input, task.condition) for task in tasks] == [
+        ("b_in", "retry-b_in-2")
+    ]
 
 
 def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
@@ -276,8 +381,79 @@ def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
     tasks = s5.build_retry_tasks(rows, selection)
 
     assert [(task.active_input, task.condition) for task in tasks] == [
-        ("b_in", "retry-1"), ("a_out", "retry-2"),
+        ("b_in", "retry-b_in-1"), ("a_out", "retry-a_out-2"),
     ]
+
+
+def test_retry_conditions_are_unique_for_different_active_inputs():
+    s5 = _module()
+    rows = [
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": f"source-{port}", "active_input": port,
+            "resolution": 18, "failure_class": "solver-invocation-failure",
+        }
+        for port in ("b_in", "a_out")
+    ]
+
+    tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
+
+    assert [(task.active_input, task.condition) for task in tasks] == [
+        ("b_in", "retry-b_in-1"),
+        ("a_out", "retry-a_out-1"),
+    ]
+
+
+def test_active_input_retry_condition_resumes_the_next_attempt():
+    s5 = _module()
+    rows = [{
+        "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+        "condition": "retry-b_in-1", "active_input": "b_in",
+        "resolution": 18, "failure_class": "solver-invocation-failure",
+    }]
+
+    tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
+
+    assert [(task.active_input, task.condition) for task in tasks] == [
+        ("b_in", "retry-b_in-2"),
+    ]
+
+
+def test_retry_orchestration_creates_unique_durable_port_evidence(tmp_path):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    failed = [
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": f"source-{port}", "active_input": port,
+            "resolution": 18, "status": "failed",
+            "failure_class": "solver-invocation-failure",
+        }
+        for port in ("b_in", "a_out")
+    ]
+    s5.write_json(tmp_path / "summary.json", {
+        "schema_version": 1, "campaign_id": s5.STUDY_ID, "runs": failed,
+    })
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {
+        "campaign_id": s5.STUDY_ID,
+        "solver_invocations": 0,
+        "hard_invocation_limit": 24,
+    })
+
+    s5._execute_eligible_retries(
+        tmp_path, manifest_path, selection,
+        lambda _task: {"status": "accepted"},
+    )
+
+    claims = [
+        s5.read_json(path)
+        for path in sorted((tmp_path / "invocation-claims").glob("*.json"))
+    ]
+    assert {claim["condition"] for claim in claims} == {
+        "retry-b_in-1", "retry-a_out-1",
+    }
+    assert len({claim["active_input"] for claim in claims}) == 2
 
 
 def _modal_ledger(name: str, *, evanescent_band: int | None = None):
@@ -758,6 +934,61 @@ def test_preflight_refuses_changed_frozen_selection(tmp_path):
         s5.main(["--output", str(output), "--preflight-only"])
 
 
+def test_resumed_preflight_rejects_an_unexpected_fifth_initial_input(tmp_path):
+    s5 = _module()
+    output = tmp_path / "s5"
+    assert s5.main(["--output", str(output), "--preflight-only"]) == 0
+    s5.write_json(output / "inputs" / "initial" / "unexpected.json", {})
+
+    with pytest.raises(RuntimeError, match="initial input"):
+        s5.main(["--output", str(output), "--preflight-only"])
+
+
+def test_resumed_preflight_rejects_a_changed_initial_input(tmp_path):
+    s5 = _module()
+    output = tmp_path / "s5"
+    assert s5.main(["--output", str(output), "--preflight-only"]) == 0
+    path = (
+        output / "inputs" / "initial" /
+        "02-s3-2x2-source-b_in-R18.json"
+    )
+    changed = s5.read_json(path)
+    changed["solver"]["resolution"] = 22
+    s5.write_json(path, changed)
+
+    with pytest.raises(RuntimeError, match="initial input"):
+        s5.main(["--output", str(output), "--preflight-only"])
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["position", "tangent", "path-sample", "width", "mode-bands"],
+)
+def test_task_record_audit_rejects_changed_canonical_port_fields(mutation):
+    s5 = _module()
+    tasks = s5.build_initial_tasks(s5.build_qualification_selection())
+    changed = deepcopy(tasks[1].record)
+    port = changed["ports"][1]
+    if mutation == "position":
+        port["position_um"][0] += 0.125
+    elif mutation == "tangent":
+        port["tangent"][0] *= -1.0
+    elif mutation == "path-sample":
+        port["sample_index"] += 1
+    elif mutation == "width":
+        port["width_um"] += 0.05
+    else:
+        port["mode_band"]["last"] = 3
+    tasks[1] = tasks[1]._replace(record=changed)
+
+    audit = s5._task_record_audit(tasks)
+
+    assert audit["passed"] is False
+    assert any(
+        "canonical physical-port" in error for error in audit["errors"]
+    )
+
+
 def test_execute_tasks_resumes_and_uses_frozen_record_ports(tmp_path):
     s5 = _module()
     task = s5.build_initial_tasks(s5.build_qualification_selection())[1]
@@ -809,6 +1040,9 @@ def test_full_campaign_completes_only_after_publication_inventory_verification(
 
     def analyze(_output, _manifest_path, _selection, _solve_task):
         events.append("analyzed")
+        manifest = s5.read_json(_manifest_path)
+        manifest["solver_invocations"] = 3
+        s5.write_json(_manifest_path, manifest)
         return {
             "rows": [],
             "column_decisions": {},
@@ -816,8 +1050,9 @@ def test_full_campaign_completes_only_after_publication_inventory_verification(
             "candidate_decisions": {},
         }
 
-    def publish(_output, **_kwargs):
+    def publish(_output, **kwargs):
         events.append("published")
+        assert kwargs["invocation_count"] == 4
         return []
 
     def verify(_inventory):

@@ -774,14 +774,78 @@ def _invocation_claim_path(output: Path, task: QualificationTask) -> Path:
     return Path(output) / "invocation-claims" / f"{digest}.json"
 
 
+def _validated_claim_identity(
+    path: Path, claim: Mapping[str, Any]
+) -> tuple[str, str, str, str, int]:
+    if (
+        len(path.stem) != 64
+        or any(character not in "0123456789abcdef" for character in path.stem)
+        or claim.get("schema_version") != 1
+        or claim.get("state") not in {"started", "completed"}
+        or _finite_number(claim.get("claimed_unix")) is None
+    ):
+        raise RuntimeError(f"malformed invocation claim: {path}")
+    values = [
+        claim.get("family_id"), claim.get("case_id"), claim.get("condition"),
+        claim.get("active_input"),
+    ]
+    if any(not isinstance(value, str) or not value for value in values):
+        raise RuntimeError(f"malformed invocation claim identity: {path}")
+    resolution = claim.get("resolution")
+    if not isinstance(resolution, int) or isinstance(resolution, bool) or resolution <= 0:
+        raise RuntimeError(f"malformed invocation claim resolution: {path}")
+    identity = (
+        str(values[0]), str(values[1]), str(values[2]), str(values[3]),
+        resolution,
+    )
+    if claim.get("state") == "completed":
+        row = claim.get("row")
+        if not isinstance(row, Mapping) or _claim_row_key(row) != identity:
+            raise RuntimeError(f"completed invocation claim row identity differs: {path}")
+    return identity
+
+
+def reconcile_invocation_count(
+    output: Path, manifest_path: Path, hard_limit: int
+) -> int:
+    """Make the durable claim ledger authoritative before any scheduling."""
+    identities: set[tuple[str, str, str, str, int]] = set()
+    claim_root = Path(output) / "invocation-claims"
+    claim_paths = sorted(claim_root.glob("*.json")) if claim_root.is_dir() else []
+    for path in claim_paths:
+        claim = read_json(path)
+        if not isinstance(claim, Mapping):
+            raise RuntimeError(f"malformed invocation claim: {path}")
+        identity = _validated_claim_identity(path, claim)
+        if identity in identities:
+            raise RuntimeError(f"duplicate invocation claim identity: {identity}")
+        identities.add(identity)
+
+    manifest = read_json(manifest_path)
+    recorded = manifest.get("solver_invocations", 0)
+    if not isinstance(recorded, int) or isinstance(recorded, bool) or recorded < 0:
+        raise RuntimeError("campaign manifest has an invalid invocation count")
+    durable_count = len(claim_paths)
+    if recorded > durable_count:
+        raise RuntimeError(
+            "campaign manifest invocation count exceeds the durable claim count"
+        )
+    if recorded < durable_count:
+        manifest["solver_invocations"] = durable_count
+        write_json(manifest_path, manifest)
+    if durable_count > hard_limit:
+        raise RuntimeError("durable invocation claims exceed the hard limit")
+    return durable_count
+
+
 def claim_invocation(
     output: Path, manifest_path: Path, task: QualificationTask, *, hard_limit: int
 ) -> int:
+    count = reconcile_invocation_count(output, manifest_path, hard_limit)
     claim_path = _invocation_claim_path(output, task)
     if claim_path.exists():
         raise RuntimeError(f"solver invocation is already claimed: {task.condition}")
     manifest = read_json(manifest_path)
-    count = int(manifest.get("solver_invocations", 0))
     if count >= hard_limit:
         raise RuntimeError("hard invocation limit has been reached")
     write_json(claim_path, {
@@ -846,6 +910,28 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
     return list(indexed.values())
 
 
+def _retry_condition(active_input: str, attempt: int) -> str:
+    return f"retry-{active_input}-{attempt}"
+
+
+def _retry_condition_attempt(
+    condition: str, active_input: str, fallback: int = 0
+) -> int:
+    prefix = f"retry-{active_input}-"
+    suffix = condition.removeprefix(prefix) if condition.startswith(prefix) else ""
+    if suffix:
+        try:
+            return max(fallback, int(suffix))
+        except ValueError:
+            return fallback
+    if condition.startswith("retry-"):
+        try:
+            return max(fallback, int(condition.removeprefix("retry-")))
+        except ValueError:
+            return fallback
+    return fallback
+
+
 def build_retry_tasks(
     rows: list[Mapping[str, Any]], selection: Mapping[str, Any]
 ) -> list[QualificationTask]:
@@ -859,17 +945,17 @@ def build_retry_tasks(
             continue
         condition = str(row["condition"])
         retry_count = int(row.get("retry_count", 0))
-        if condition.startswith("retry-"):
-            try:
-                retry_count = max(retry_count, int(condition.removeprefix("retry-")))
-            except ValueError:
-                pass
+        active_input = str(row["active_input"])
+        retry_count = _retry_condition_attempt(
+            condition, active_input, retry_count
+        )
         if retry_count >= retry_limit:
             continue
         family_id = str(row["family_id"])
         task = _qualification_task(
-            family_id, str(row["case_id"]), f"retry-{retry_count + 1}",
-            str(row["active_input"]), int(row["resolution"]), "retry solver invocation",
+            family_id, str(row["case_id"]),
+            _retry_condition(active_input, retry_count + 1),
+            active_input, int(row["resolution"]), "retry solver invocation",
         )
         candidates.append((
             (
@@ -915,12 +1001,9 @@ def _normalize_task_row(
     }:
         normalized.setdefault("failure_class", status)
     condition = task.condition
-    retry_count = 0
-    if condition.startswith("retry-"):
-        try:
-            retry_count = int(condition.removeprefix("retry-"))
-        except ValueError:
-            retry_count = 0
+    retry_count = _retry_condition_attempt(
+        condition, task.active_input
+    )
     normalized["retry_count"] = retry_count
     return json.loads(json.dumps(normalized, sort_keys=True, allow_nan=False))
 
@@ -959,15 +1042,17 @@ def execute_tasks(
     """Durably execute each missing frozen task exactly once and resume safely."""
     output = Path(output)
     manifest_path = Path(manifest_path)
-    rows = reconcile_claim_rows(output, _campaign_rows(output))
-    indexed = {_claim_row_key(row): dict(row) for row in rows}
-    missing = [task for task in tasks if _task_key(task) not in indexed]
     manifest = read_json(manifest_path)
     hard_limit = min(
         int(manifest.get("hard_invocation_limit", HARD_INVOCATION_LIMIT)),
         HARD_INVOCATION_LIMIT,
     )
-    invocation_count = int(manifest.get("solver_invocations", 0))
+    invocation_count = reconcile_invocation_count(
+        output, manifest_path, hard_limit
+    )
+    rows = reconcile_claim_rows(output, _campaign_rows(output))
+    indexed = {_claim_row_key(row): dict(row) for row in rows}
+    missing = [task for task in tasks if _task_key(task) not in indexed]
     if invocation_count + len(missing) > hard_limit:
         raise RuntimeError("hard invocation limit would be exceeded")
     if rows:
@@ -1125,12 +1210,10 @@ def _solver_adapter(
 
 def _retry_attempt(row: Mapping[str, Any]) -> int:
     condition = str(row.get("condition", ""))
-    if condition.startswith("retry-"):
-        try:
-            return int(condition.removeprefix("retry-"))
-        except ValueError:
-            return int(row.get("retry_count", 0))
-    return int(row.get("retry_count", 0))
+    return _retry_condition_attempt(
+        condition, str(row.get("active_input", "")),
+        int(row.get("retry_count", 0)),
+    )
 
 
 def _latest_rows(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1517,10 +1600,6 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
 
     frozen_s2 = s2.build_baseline_records()["s2-symmetric-taper"]
     frozen_s3 = s3.build_device_records()["s3-varying-gap-coupler"]
-    expected_by_family = {
-        "s2-single-waveguide": frozen_s2,
-        "s3-2x2": frozen_s3,
-    }
     task_checks: list[dict[str, Any]] = []
     with s3._isolated_frozen_device_imports() as (DeviceCase, _build_path_layout):
         for task in tasks:
@@ -1530,8 +1609,13 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
             except Exception as error:
                 schema_valid = False
                 errors.append(f"{task.condition}: frozen device schema invalid: {error}")
-            frozen = expected_by_family[task.family_id]
-            expected_ports = [str(port["name"]) for port in frozen["ports"]]
+            canonical = _qualification_task(
+                task.family_id, task.case_id, task.condition,
+                task.active_input, task.resolution, task.purpose,
+            ).record
+            expected_ports = [
+                str(port["name"]) for port in canonical["ports"]
+            ]
             observed_ports = [str(port["name"]) for port in task.record["ports"]]
             active_ports = [
                 port for port in task.record["ports"]
@@ -1548,8 +1632,20 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
                 )
             )
             ports_valid = observed_ports == expected_ports
+            canonical_ports_valid = task.record["ports"] == canonical["ports"]
+            canonical_geometry_valid = (
+                task.record["geometry"] == canonical["geometry"]
+            )
             if not ports_valid:
                 errors.append(f"{task.condition}: physical port identity differs from frozen device")
+            if not canonical_ports_valid:
+                errors.append(
+                    f"{task.condition}: canonical physical-port/reference-plane record differs"
+                )
+            if not canonical_geometry_valid:
+                errors.append(
+                    f"{task.condition}: canonical reflected physical geometry differs"
+                )
             if not directions_valid:
                 errors.append(f"{task.condition}: physical port directions are invalid")
             task_checks.append({
@@ -1558,6 +1654,8 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
                 "expected_physical_ports": expected_ports,
                 "schema_valid": schema_valid,
                 "ports_valid": ports_valid,
+                "canonical_ports_valid": canonical_ports_valid,
+                "canonical_geometry_valid": canonical_geometry_valid,
                 "directions_valid": directions_valid,
             })
 
@@ -1565,9 +1663,16 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
     if s2_task.record["geometry"] != frozen_s2["geometry"]:
         errors.append("reverse taper geometry differs from the frozen S2 device")
     s3_tasks = [task for task in tasks if task.family_id == "s3-2x2"]
-    s3_geometry = s3.preflight_s_matrix_columns(
-        {"s3-varying-gap-coupler": frozen_s3}, s3_tasks
-    )
+    try:
+        s3_geometry = s3.preflight_s_matrix_columns(
+            {"s3-varying-gap-coupler": frozen_s3}, s3_tasks
+        )
+    except Exception as error:
+        s3_geometry = {
+            "passed": False,
+            "solver_invocations": 0,
+            "error": f"{type(error).__name__}: {error}",
+        }
     if s3_geometry.get("passed") is not True:
         errors.append("S3 qualification source geometry or port preflight failed")
     return {
@@ -1579,10 +1684,59 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
     }
 
 
+def _initial_input_records(
+    tasks: list[QualificationTask],
+) -> dict[str, dict[str, Any]]:
+    return {
+        f"{index:02d}-{task.family_id}-{task.condition}-R{task.resolution}.json":
+        json.loads(json.dumps(task.record, sort_keys=True, allow_nan=False))
+        for index, task in enumerate(tasks, start=1)
+    }
+
+
+def _materialize_initial_inputs(
+    output: Path, tasks: list[QualificationTask], *, resumable: bool
+) -> None:
+    initial_root = Path(output) / "inputs" / "initial"
+    expected = _initial_input_records(tasks)
+    if resumable:
+        actual_names = {
+            path.name for path in initial_root.glob("*.json")
+        } if initial_root.is_dir() else set()
+        if actual_names != set(expected):
+            raise RuntimeError(
+                "resumable S5 initial input filename set is not exact"
+            )
+        for name, record in expected.items():
+            path = initial_root / name
+            if not path.is_file() or read_json(path) != record:
+                raise RuntimeError(
+                    f"resumable S5 initial input is immutable: {name}"
+                )
+    else:
+        for name, record in expected.items():
+            write_json(initial_root / name, record)
+
+    actual_names = {
+        path.name for path in initial_root.glob("*.json")
+    } if initial_root.is_dir() else set()
+    if actual_names != set(expected) or any(
+        not (initial_root / name).is_file()
+        or read_json(initial_root / name) != record
+        for name, record in expected.items()
+    ):
+        raise RuntimeError("S5 initial input materialization is incomplete")
+
+
 def preflight_campaign(output: Path) -> dict[str, Any]:
     """Freeze an audited four-task campaign without spending a solver claim."""
     output = Path(output).resolve()
     existing = _require_resumable_output(output)
+    if existing is not None:
+        reconcile_invocation_count(
+            output, output / "campaign-manifest.json", HARD_INVOCATION_LIMIT
+        )
+        existing = dict(read_json(output / "campaign-manifest.json"))
     selection = build_qualification_selection()
     tasks = build_initial_tasks(selection)
     if len(tasks) != 4 or int(selection["planned_initial_solves"]) != len(tasks):
@@ -1600,12 +1754,7 @@ def preflight_campaign(output: Path) -> dict[str, Any]:
     selection_path = output / "qualification-selection.json"
     freeze_selection(selection_path, selection)
     selection_hash = _selection_sha256(selection)
-    for index, task in enumerate(tasks, start=1):
-        write_json(
-            output / "inputs" / "initial" /
-            f"{index:02d}-{task.family_id}-{task.condition}-R{task.resolution}.json",
-            task.record,
-        )
+    _materialize_initial_inputs(output, tasks, resumable=existing is not None)
 
     manifest = existing or {
         "schema_version": 1,
@@ -1682,7 +1831,9 @@ def main(argv: list[str] | None = None) -> int:
     analysis = _analyze_campaign(
         output, manifest_path, selection, solve_task
     )
-    invocation_count = int(read_json(manifest_path)["solver_invocations"])
+    invocation_count = reconcile_invocation_count(
+        output, manifest_path, HARD_INVOCATION_LIMIT
+    )
     inventory = publisher(
         output,
         selection=selection,
