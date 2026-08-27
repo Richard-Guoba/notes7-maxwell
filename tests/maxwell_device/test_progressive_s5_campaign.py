@@ -1382,3 +1382,112 @@ def test_ofat_gate_rows_never_mark_failed_upstream_check_as_passed(monkeypatch):
 
     failed = [gate for gate in gates if gate["condition_or_column"].startswith("pml-low")]
     assert failed and all(gate["status"] != "passed" for gate in failed)
+
+
+def test_ofat_phase_gate_uses_authoritative_monitor_corrected_drift(monkeypatch):
+    s5 = _module()
+    rows = [{
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": condition, "active_input": "in", "resolution": 18,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "field_decay_ratio": 0.0001, "insertion_loss_db": 0.1,
+        "corrected_phase_rad": 0.0 if condition == "R18" else 2.50,
+    } for condition in ("R18", *s5.S2_OFAT_CONDITIONS)]
+    monkeypatch.setattr(
+        s5, "_ofat_authoritative_checks",
+        lambda *_args: {("s2-single-waveguide", "monitor-minus"): {
+            "corrected_phase_drift_rad": 0.029, "passed": True,
+        }},
+    )
+
+    gates = s5._gate_rows(rows, {}, {}, {})
+    phase = next(gate for gate in gates if gate["condition_or_column"] == "monitor-minus:R18" and gate["gate_metric"] == "OFAT corrected_phase_drift_rad")
+
+    assert phase["observed_value_or_change"] == "0.029"
+    assert phase["status"] == "passed"
+
+
+def test_ofat_missing_required_metric_is_exported_as_unavailable(monkeypatch):
+    s5 = _module()
+    rows = [{
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": condition, "active_input": "in", "resolution": 18,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "field_decay_ratio": 0.0001, "insertion_loss_db": 0.1,
+    } for condition in ("R18", *s5.S2_OFAT_CONDITIONS)]
+    next(row for row in rows if row["condition"] == "pml-low").pop("field_decay_ratio")
+    monkeypatch.setattr(s5, "_ofat_authoritative_checks", lambda *_args: {})
+
+    gates = s5._gate_rows(rows, {}, {}, {})
+    missing = next(gate for gate in gates if gate["condition_or_column"] == "pml-low:R18" and gate["gate_metric"] == "OFAT field_decay_ratio change")
+
+    assert missing["status"] == "unavailable"
+    assert missing["observed_value_or_change"] == "unavailable"
+
+
+def test_publication_rejects_duplicate_claim_identity(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    claim_path = s5._invocation_claim_path(tmp_path, task)
+    duplicate_path = claim_path.parent / ("f" * 64 + ".json")
+    s5.write_json(duplicate_path, s5.read_json(claim_path))
+
+    with pytest.raises(RuntimeError, match="duplicate invocation claim identity"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_accepts_only_the_valid_immediate_retry_chain(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    retry = task._replace(condition=f"retry-{task.active_input}-1")
+    s5.claim_invocation(tmp_path, manifest, retry, hard_limit=24)
+    row = s5._normalize_task_row(retry, {"status": "accepted"})
+    s5.complete_invocation_claim(tmp_path, retry, row)
+
+    assert [item["condition"] for item in s5._publication_claim_rows(tmp_path)] == [retry.condition]
+
+
+def test_publication_rejects_supersession_to_arbitrary_same_key_claim(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    arbitrary = task._replace(condition="other-completed-attempt")
+    s5.claim_invocation(tmp_path, manifest, arbitrary, hard_limit=24)
+    row = s5._normalize_task_row(arbitrary, {"status": "accepted"})
+    s5.complete_invocation_claim(tmp_path, arbitrary, row)
+    original = s5._invocation_claim_path(tmp_path, task)
+    forged = s5.read_json(original)
+    forged.update({"state": "superseded", "superseded_by": s5._invocation_claim_path(tmp_path, arbitrary).name})
+    s5.write_json(original, forged)
+
+    with pytest.raises(RuntimeError, match="correctly named later retry"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_rejects_skipped_retry_attempt_in_supersession_chain(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    skipped = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
+    row = s5._normalize_task_row(skipped, {"status": "accepted"})
+    s5.complete_invocation_claim(tmp_path, skipped, row)
+    original = s5._invocation_claim_path(tmp_path, task)
+    forged = s5.read_json(original)
+    forged.update({"state": "superseded", "superseded_by": s5._invocation_claim_path(tmp_path, skipped).name})
+    s5.write_json(original, forged)
+
+    with pytest.raises(RuntimeError, match="correctly named later retry"):
+        s5._publication_claim_rows(tmp_path)

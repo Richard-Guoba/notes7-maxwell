@@ -900,16 +900,22 @@ def complete_invocation_claim(
     logical_key = (
         task.family_id, task.case_id, task.active_input, task.resolution,
     )
+    retry_attempt = _strict_retry_attempt(task.condition, task.active_input)
     claim_root = claim_path.parent
     for path in sorted(claim_root.glob("*.json")):
         if path == claim_path:
             continue
         prior = read_json(path)
+        prior_attempt = _strict_retry_attempt(
+            str(prior.get("condition", "")), task.active_input,
+        )
         if (
-            prior.get("state") == "started"
+            retry_attempt is not None
+            and prior.get("state") == "started"
             and (str(prior.get("family_id")), str(prior.get("case_id")),
                  str(prior.get("active_input")), int(prior.get("resolution", -1)))
             == logical_key
+            and retry_attempt == (prior_attempt if prior_attempt is not None else 0) + 1
         ):
             prior.update({"state": "superseded", "superseded_by": claim_path.name})
             write_json(path, prior)
@@ -971,12 +977,17 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
     if not root.is_dir():
         raise RuntimeError("publication requires durable invocation claims")
     claims: dict[str, tuple[Mapping[str, Any], tuple[str, str, str, str, int]]] = {}
+    identities: set[tuple[str, str, str, str, int]] = set()
     unresolved: list[str] = []
     for path in sorted(root.glob("*.json")):
         claim = read_json(path)
         if not isinstance(claim, Mapping):
             raise RuntimeError(f"malformed invocation claim: {path}")
-        claims[path.name] = (claim, _validated_claim_identity(path, claim))
+        identity = _validated_claim_identity(path, claim)
+        if identity in identities:
+            raise RuntimeError(f"duplicate invocation claim identity: {identity}")
+        identities.add(identity)
+        claims[path.name] = (claim, identity)
         if claim.get("state") == "started":
             unresolved.append(path.name)
         elif claim.get("state") not in {"completed", "superseded"}:
@@ -999,11 +1010,33 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
             raise RuntimeError(
                 "superseded claim retry identity differs from the original claim: " + name
             )
+        source_attempt = _strict_retry_attempt(identity[2], identity[3])
+        retry_attempt = _strict_retry_attempt(retry_identity[2], retry_identity[3])
+        if retry_attempt is None or retry_attempt != (source_attempt or 0) + 1:
+            raise RuntimeError(
+                "superseded claim does not reference a correctly named later retry: " + name
+            )
+        source_time = _finite_number(claim.get("claimed_unix"))
+        retry_time = _finite_number(retry[0].get("claimed_unix"))
+        if source_time is None or retry_time is None or retry_time <= source_time:
+            raise RuntimeError(
+                "superseded claim retry was not claimed later than the original claim: " + name
+            )
     return reconcile_claim_rows(Path(output), _campaign_rows(Path(output)))
 
 
 def _retry_condition(active_input: str, attempt: int) -> str:
     return f"retry-{active_input}-{attempt}"
+
+
+def _strict_retry_attempt(condition: str, active_input: str) -> int | None:
+    """Return a positive attempt only for the exact durable retry condition form."""
+    prefix = f"retry-{active_input}-"
+    suffix = condition.removeprefix(prefix) if condition.startswith(prefix) else ""
+    if not suffix or not suffix.isascii() or not suffix.isdigit():
+        return None
+    attempt = int(suffix)
+    return attempt if attempt > 0 and condition == _retry_condition(active_input, attempt) else None
 
 
 def _retry_condition_attempt(
@@ -1936,12 +1969,40 @@ def _render_candidate_field_comparison(
 
 
 def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
-    metrics = (
-        "total_transmission", "reflectance", "mode_purity", "power_balance_residual",
-        "field_decay_ratio", "insertion_loss_db", "corrected_phase_rad",
-        "normalized_imbalance",
-    )
+    metrics_by_family = {
+        "s2-single-waveguide": (
+            "total_transmission", "reflectance", "mode_purity",
+            "power_balance_residual", "field_decay_ratio", "insertion_loss_db",
+        ),
+        "s3-2x2": (
+            "total_transmission", "reflectance", "mode_purity",
+            "power_balance_residual", "field_decay_ratio", "insertion_loss_db",
+            "normalized_imbalance",
+        ),
+    }
+    authoritative_checks = _ofat_authoritative_checks()
     result: list[dict[str, Any]] = []
+
+    def unavailable(
+        family: str, condition: str, metric: str, resolution: int, reason: str,
+    ) -> None:
+        result.append({
+            "family": family, "condition": condition, "metric": metric,
+            "resolution": resolution, "baseline_resolution": resolution,
+            "change": None, "available": False, "unavailable_reason": reason,
+        })
+
+    def fractions(row: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+        if not isinstance(row, Mapping):
+            return None
+        value = row.get("split_fractions", row.get("splitting_fractions"))
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                return None
+        return value if isinstance(value, Mapping) else None
+
     for family, case_id, baseline_condition, resolution, conditions in (
         ("s2-single-waveguide", "s2-symmetric-taper", "R18", 18, S2_OFAT_CONDITIONS),
         ("s3-2x2", "s3-varying-gap-coupler", "grid", 22, S3_OFAT_CONDITIONS),
@@ -1956,8 +2017,6 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
             and int(row.get("resolution", -1)) == resolution
             and row.get("status") in {"accepted", "rejected-physics"}
         ), None)
-        if baseline is None:
-            return [], f"{family} has no verified {baseline_condition} baseline row"
         for condition in conditions:
             row = next((
                 candidate for candidate in family_rows
@@ -1965,28 +2024,61 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
                 and int(candidate.get("resolution", -1)) == resolution
                 and candidate.get("status") in {"accepted", "rejected-physics"}
             ), None)
-            if row is None:
-                return [], f"{family} OFAT row {condition} is unavailable"
-            for metric in metrics:
-                baseline_value = _finite_number(baseline.get(metric))
-                observed = _finite_number(row.get(metric))
+            for metric in metrics_by_family[family]:
+                baseline_value = _finite_number(baseline.get(metric)) if baseline else None
+                observed = _finite_number(row.get(metric)) if row else None
                 if baseline_value is None or observed is None:
+                    unavailable(
+                        family, condition, metric, resolution,
+                        f"required {metric} is missing or non-finite in the verified OFAT evidence",
+                    )
                     continue
                 result.append({
                     "family": family, "condition": condition, "metric": metric,
                     "resolution": resolution, "baseline_resolution": resolution,
-                    "change": observed - baseline_value,
+                    "change": observed - baseline_value, "available": True,
                 })
-            left_splits, right_splits = baseline.get("split_fractions"), row.get("split_fractions")
-            if isinstance(left_splits, Mapping) and isinstance(right_splits, Mapping):
-                for channel in sorted(set(left_splits) & set(right_splits)):
-                    left, right = _finite_number(left_splits[channel]), _finite_number(right_splits[channel])
-                    if left is None or right is None:
-                        return [], f"{family} OFAT split fraction {channel} is missing or non-finite"
+            phase_audit = authoritative_checks.get((family, condition))
+            phase = _finite_number(phase_audit.get("corrected_phase_drift_rad")) if isinstance(phase_audit, Mapping) else None
+            if phase is None:
+                unavailable(
+                    family, condition, "corrected_phase_drift_rad", resolution,
+                    "authoritative corrected_phase_drift_rad is missing or non-finite",
+                )
+            else:
+                result.append({
+                    "family": family, "condition": condition,
+                    "metric": "corrected_phase_drift_rad", "resolution": resolution,
+                    "baseline_resolution": resolution, "change": phase,
+                    "available": True, "source": "authoritative upstream OFAT audit",
+                })
+            if family != "s3-2x2":
+                continue
+            left_splits, right_splits = fractions(baseline), fractions(row)
+            if left_splits is None or right_splits is None:
+                unavailable(
+                    family, condition, "split_fraction", resolution,
+                    "required coupler splitting fractions are missing or malformed",
+                )
+                continue
+            channels = sorted(set(left_splits) | set(right_splits))
+            if not channels:
+                unavailable(
+                    family, condition, "split_fraction", resolution,
+                    "required coupler splitting fractions are empty",
+                )
+            for channel in channels:
+                left, right = _finite_number(left_splits.get(channel)), _finite_number(right_splits.get(channel))
+                if left is None or right is None:
+                    unavailable(
+                        family, condition, f"split_fraction:{channel}", resolution,
+                        f"required coupler split fraction {channel} is missing or non-finite",
+                    )
+                else:
                     result.append({
                         "family": family, "condition": condition, "metric": f"split_fraction:{channel}",
                         "resolution": resolution, "baseline_resolution": resolution,
-                        "change": right - left,
+                        "change": right - left, "available": True,
                     })
     return result, None
 
@@ -2030,12 +2122,15 @@ def _write_qualification_plots(
         ))
 
     ofat_rows, ofat_reason = _ofat_change_rows(rows)
-    if ofat_reason is None:
+    finite_ofat_rows = [
+        item for item in ofat_rows if _finite_number(item.get("change")) is not None
+    ]
+    if ofat_reason is None and finite_ofat_rows:
         figure, axis = plt.subplots(figsize=(11, 4), constrained_layout=True)
-        labels = [f"{item['family']}\n{item['condition']}\n{item['metric']}" for item in ofat_rows]
-        axis.bar(range(len(ofat_rows)), [item["change"] for item in ofat_rows], color="#457b9d")
+        labels = [f"{item['family']}\n{item['condition']}\n{item['metric']}" for item in finite_ofat_rows]
+        axis.bar(range(len(finite_ofat_rows)), [item["change"] for item in finite_ofat_rows], color="#457b9d")
         axis.axhline(0.0, color="black", linewidth=1)
-        axis.set_xticks(range(len(ofat_rows)), labels, rotation=90, fontsize=7)
+        axis.set_xticks(range(len(finite_ofat_rows)), labels, rotation=90, fontsize=7)
         axis.set_ylabel("observed change (native metric units)")
         axis.set_title("OFAT metric changes from verified central rows")
         path = output / "plots" / "ofat-metric-changes.png"
@@ -2048,7 +2143,7 @@ def _write_qualification_plots(
     else:
         unavailable.append(_unavailable_plot(
             "ofat-metric-changes.png", semantic_description="OFAT metric changes from central evidence",
-            units="native metric units", reason=ofat_reason, rows=rows,
+            units="native metric units", reason=ofat_reason or "no finite OFAT metric changes are available", rows=rows,
         ))
 
     field_plot, field_unavailable = _render_candidate_field_comparison(output, rows, plt)
@@ -2215,17 +2310,19 @@ def _gate_rows(
     gates: list[dict[str, Any]] = []
     def add(candidate: str, condition: str, metric: str, value: object, threshold: str, units: str, source: str) -> None:
         number = _finite_number(value)
-        if threshold.startswith("<= "):
-            passed = number is not None and number <= float(threshold.split()[1])
+        if number is None:
+            passed = None
+        elif threshold.startswith("<= "):
+            passed = number <= float(threshold.split()[1])
         elif threshold.startswith(">= "):
-            passed = number is not None and number >= float(threshold.split()[1])
+            passed = number >= float(threshold.split()[1])
         else:
             passed = None
         gates.append({
             "candidate": candidate, "condition_or_column": condition,
             "gate_metric": metric, "observed_value_or_change": str(value),
             "threshold": threshold, "units": units, "source_reference": source,
-            "status": "passed" if passed is True else "failed" if passed is False else "reported",
+            "status": "passed" if passed is True else "failed" if passed is False else "unavailable",
         })
     for port in PORT_ORDER:
         decision = column_decisions.get(port)
@@ -2293,17 +2390,37 @@ def _gate_rows(
         metric = str(change["metric"])
         if metric == "insertion_loss_db":
             threshold, units = (0.01 if sampling else 0.02), "dB"
-        elif metric == "corrected_phase_rad":
+        elif metric == "corrected_phase_drift_rad":
             threshold, units = 0.05, "rad"
         elif metric in {"field_decay_ratio", "total_transmission", "reflectance", "mode_purity", "power_balance_residual", "normalized_imbalance"} or metric.startswith("split_fraction:"):
             threshold, units = (0.01 if sampling else 0.02), "dimensionless"
         else:
             continue
-        add(change["family"], f"{change['condition']}:R{change['resolution']}", f"OFAT {metric} change", abs(change["change"]), f"<= {threshold}", units, "verified OFAT normalized rows")
-    for (family, condition), check in _ofat_authoritative_checks().items():
-        overlap = _finite_number(check.get("field_overlap")) if isinstance(check, Mapping) else None
-        if overlap is not None:
-            add(family, condition, "sampling field overlap", overlap, ">= 0.99", "dimensionless", "upstream OFAT audit")
+        unavailable_reason = change.get("unavailable_reason")
+        value = _finite_number(change.get("change"))
+        metric_label = f"OFAT {metric}" if metric == "corrected_phase_drift_rad" else f"OFAT {metric} change"
+        source = str(change.get("source", "verified OFAT normalized rows"))
+        if unavailable_reason:
+            source = f"{source}; {unavailable_reason}"
+        add(
+            change["family"], f"{change['condition']}:R{change['resolution']}", metric_label,
+            abs(value) if value is not None else "unavailable", f"<= {threshold}", units, source,
+        )
+    authoritative_checks = _ofat_authoritative_checks()
+    for family, conditions in (
+        ("s2-single-waveguide", S2_OFAT_CONDITIONS),
+        ("s3-2x2", S3_OFAT_CONDITIONS),
+    ):
+        for condition in conditions:
+            if not condition.startswith("sampling-"):
+                continue
+            check = authoritative_checks.get((family, condition))
+            overlap = _finite_number(check.get("field_overlap")) if isinstance(check, Mapping) else None
+            add(
+                family, condition, "sampling field overlap",
+                overlap if overlap is not None else "unavailable", ">= 0.99", "dimensionless",
+                "upstream OFAT audit" if overlap is not None else "upstream OFAT audit; required field_overlap is missing or non-finite",
+            )
     reverse = candidate_decisions.get("s2-single-waveguide", {}).get("reverse_decision", {})
     if isinstance(reverse, Mapping):
         for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
@@ -2325,7 +2442,6 @@ def _gate_rows(
             if value is None:
                 continue
             add("s3-2x2", f"R{resolution}", field, value, f"<= {threshold}", "dimensionless", f"recomputed S matrix R{resolution}")
-    authoritative_checks = _ofat_authoritative_checks()
     for gate in gates:
         condition = str(gate["condition_or_column"]).split(":", 1)[0]
         check = authoritative_checks.get((str(gate["candidate"]), condition))
