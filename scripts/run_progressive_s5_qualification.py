@@ -37,6 +37,7 @@ HARD_INVOCATION_LIMIT = 24
 MAXIMUM_THIRD_GRID_CHECKS = 2
 MAXIMUM_IDENTICAL_RETRIES = 2
 STABLE_SOURCE_COMMIT = "ae5606ad4bdc2be508ae649107e0a501627cafa8"
+EXPECTED_INTERPRETER = "/home/guoba/projects/summer-research/.environments/maxwell-device/bin/python"
 PORT_ORDER = ["a_in", "b_in", "a_out", "b_out"]
 S2_OFAT_CONDITIONS = (
     "pml-low", "pml-high", "padding-low", "padding-high", "monitor-minus",
@@ -64,6 +65,43 @@ PHYSICAL_LIMITS = {
     "power_reciprocity_difference": 0.02,
     "complex_reciprocity_difference": 0.02,
 }
+PREREGISTERED_GATE_THRESHOLDS = {
+    "power_balance_residual_max": 0.02,
+    "desired_mode_purity_min": 0.95,
+    "no_raw_power_overshoot_max": 0.0,
+    "field_decay_ratio_max": 0.001,
+    "non_phase_grid_drift_max": 0.02,
+    "insertion_loss_grid_drift_max_db": 0.05,
+    "insertion_loss_ofat_change_max_db": 0.02,
+    "corrected_phase_drift_max_rad": 0.05,
+    "cross_grid_field_overlap_min": 0.98,
+    "geometry_non_phase_change_max": 0.01,
+    "geometry_insertion_loss_change_max_db": 0.01,
+    "geometry_corrected_phase_change_max_rad": 0.05,
+    "sampling_non_phase_change_max": 0.01,
+    "sampling_insertion_loss_change_max_db": 0.01,
+    "sampling_field_overlap_min": 0.99,
+    "maximum_singular_value_max": 1.02,
+    "power_reciprocity_difference_max": 0.02,
+    "complex_reciprocity_difference_max": 0.02,
+}
+REPORTING_SCOPE = {
+    "taper": "intended-input qualification plus R22 mapped reverse diagnostic",
+    "coupler_intended_input": "a_in numerical qualification with complete OFAT evidence",
+    "matrix": "physical-port band-1 common-gauge S matrix",
+    "matrix_exclusion": "not all-column numerical qualification",
+    "operator_exclusion": "not full scattering-operator unitarity",
+    "omitted_family": "s3-1x2",
+}
+REQUIRED_PREREGISTRATION_FIELDS = (
+    "initial_tasks",
+    "adaptive_task_policy",
+    "physical_port_order",
+    "gate_thresholds",
+    "reporting_scope",
+    "environment_identity",
+    "analysis_source_identity",
+)
 
 
 class QualificationTask(NamedTuple):
@@ -74,6 +112,46 @@ class QualificationTask(NamedTuple):
     resolution: int
     record: dict[str, Any]
     purpose: str
+
+
+def _canonical_sha256(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _input_record_sha256(record: Mapping[str, Any]) -> str:
+    return _canonical_sha256(record)
+
+
+def _task_record_sha256(task: QualificationTask) -> str:
+    return _canonical_sha256({
+        "family_id": task.family_id,
+        "case_id": task.case_id,
+        "condition": task.condition,
+        "active_input": task.active_input,
+        "resolution": task.resolution,
+        "purpose": task.purpose,
+        "record": task.record,
+    })
+
+
+def _current_environment_identity() -> dict[str, Any]:
+    return {
+        "interpreter": EXPECTED_INTERPRETER,
+        "implementation": sys.implementation.name,
+        "python_version": ".".join(str(value) for value in sys.version_info[:3]),
+    }
+
+
+def _current_analysis_source_identity() -> dict[str, Any]:
+    source = Path(__file__).resolve()
+    return {
+        "path": "scripts/run_progressive_s5_qualification.py",
+        "sha256": sha256_file(source),
+    }
 
 
 def _finite_number(value: object) -> float | None:
@@ -427,6 +505,7 @@ def evaluate_qualification(
     coupler_columns_converged: bool,
     matrix_diagnostics_passed: bool,
     taper_reverse_status: str | None = None,
+    candidate_terminal_statuses: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Emit deliberately narrow S5 numerical-qualification labels."""
     taper_passed = (
@@ -449,7 +528,7 @@ def evaluate_qualification(
         matrix_status = "converged-physical-port-band-1-s-matrix"
     else:
         matrix_status = "not-qualified-physical-port-band-1-s-matrix"
-    return {
+    decisions = {
         "s2-single-waveguide": {
             "status": taper_status,
             "function_qualified": taper_passed,
@@ -466,6 +545,27 @@ def evaluate_qualification(
             "scope": "intended-input and physical-port band-1 numerical qualification only",
         },
     }
+    terminal = candidate_terminal_statuses or {}
+    taper_terminal = terminal.get("s2-single-waveguide")
+    if taper_terminal in {"blocked-upstream-evidence", "failed"}:
+        decisions["s2-single-waveguide"].update({
+            "status": taper_terminal,
+            "function_qualified": False,
+            "numerically_qualified": False,
+        })
+    coupler_terminal = terminal.get("s3-2x2")
+    if coupler_terminal == "blocked-upstream-evidence":
+        decisions["s3-2x2"].update({
+            "status": coupler_terminal,
+            "intended_input_status": coupler_terminal,
+            "matrix_status": coupler_terminal,
+        })
+    elif coupler_terminal == "failed":
+        decisions["s3-2x2"].update({
+            "status": "failed",
+            "matrix_status": "failed",
+        })
+    return decisions
 
 
 def read_json(path: Path) -> Any:
@@ -622,8 +722,8 @@ def build_qualification_selection() -> dict[str, Any]:
         _bundle_entry("S3", "ofat", _row(s3_summary, coupler["case_id"], condition, 22))
         for condition in S3_OFAT_CONDITIONS
     )
-    return {
-        "schema_version": 1,
+    selection: dict[str, Any] = {
+        "schema_version": 2,
         "study_id": STUDY_ID,
         "stable_source_commit": STABLE_SOURCE_COMMIT,
         "candidates": {
@@ -644,47 +744,213 @@ def build_qualification_selection() -> dict[str, Any]:
         "maximum_identical_retries": MAXIMUM_IDENTICAL_RETRIES,
         "hard_invocation_limit": HARD_INVOCATION_LIMIT,
         "reuse_ledger": ledger,
+        "physical_port_order": list(PORT_ORDER),
+        "gate_thresholds": dict(PREREGISTERED_GATE_THRESHOLDS),
+        "reporting_scope": dict(REPORTING_SCOPE),
+        "environment_identity": _current_environment_identity(),
+        "analysis_source_identity": _current_analysis_source_identity(),
+        "adaptive_task_policy": {
+            "eligible_active_inputs": ["b_in", "a_out", "b_out"],
+            "maximum_tasks": MAXIMUM_THIRD_GRID_CHECKS,
+            "ranking_metric": "maximum per-column power/common-gauge complex reciprocity contribution",
+            "ranking_order": "descending",
+            "resolution": 14,
+            "schedule_only_after_all_R18_R22_columns_accept": True,
+            "tie_break_port_order": list(PORT_ORDER),
+        },
+    }
+    tasks = [
+        _qualification_task(
+            "s2-single-waveguide", str(taper["case_id"]),
+            "reverse-out", "out", 22, "reverse-direction qualification",
+        ),
+        *[
+            _qualification_task(
+                "s3-2x2", str(coupler["case_id"]), condition,
+                active_input, 18, "reciprocity qualification",
+            )
+            for condition, active_input in (
+                ("source-b_in", "b_in"),
+                ("source-reflected-a_out", "a_out"),
+                ("source-reflected-b_out", "b_out"),
+            )
+        ],
+    ]
+    selection["initial_tasks"] = [
+        {
+            "family_id": task.family_id,
+            "case_id": task.case_id,
+            "condition": task.condition,
+            "active_input": task.active_input,
+            "resolution": task.resolution,
+            "purpose": task.purpose,
+            "record": task.record,
+            "input_record_sha256": _input_record_sha256(task.record),
+            "canonical_task_sha256": _task_record_sha256(task),
+        }
+        for task in tasks
+    ]
+    return selection
+
+
+def validate_qualification_selection(
+    selection: Mapping[str, Any], *, allow_legacy: bool = False,
+) -> dict[str, Any]:
+    """Validate a complete preregistration or explicitly audit the frozen legacy form."""
+    if not isinstance(selection, Mapping):
+        raise RuntimeError("qualification preregistration is malformed")
+    expected = build_qualification_selection()
+    absent = [field for field in REQUIRED_PREREGISTRATION_FIELDS if field not in selection]
+    if absent:
+        if not allow_legacy or selection.get("schema_version") != 1:
+            raise RuntimeError(
+                "qualification preregistration is incomplete: " + ", ".join(absent)
+            )
+        legacy_keys = (
+            set(expected) - set(REQUIRED_PREREGISTRATION_FIELDS) - {"schema_version"}
+        )
+        for key in sorted(legacy_keys):
+            if selection.get(key) != expected.get(key):
+                raise RuntimeError(
+                    f"legacy qualification preregistration field differs: {key}"
+                )
+        return {
+            "passed": True,
+            "status": "legacy-incomplete",
+            "legacy_fields_absent": absent,
+            "selection_schema_version": 1,
+        }
+    if selection.get("schema_version") != 2:
+        raise RuntimeError("qualification preregistration schema version differs")
+    for key in REQUIRED_PREREGISTRATION_FIELDS:
+        if selection.get(key) != expected.get(key):
+            raise RuntimeError(f"qualification preregistration drift: {key}")
+    for key in (
+        "study_id", "stable_source_commit", "candidates", "omitted_families",
+        "planned_initial_solves", "maximum_third_grid_checks",
+        "maximum_identical_retries", "hard_invocation_limit", "reuse_ledger",
+    ):
+        if selection.get(key) != expected.get(key):
+            raise RuntimeError(f"qualification preregistration drift: {key}")
+    return {
+        "passed": True,
+        "status": "complete",
+        "legacy_fields_absent": [],
+        "selection_schema_version": 2,
     }
 
 
 def verify_reuse_ledger(selection: Mapping[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
+    errors_by_candidate: dict[str, list[str]] = {
+        "s2-single-waveguide": [], "s3-2x2": [],
+    }
+    global_errors: list[str] = []
+
+    def record_error(message: str, stage: str | None = None) -> None:
+        errors.append(message)
+        targets = (
+            ("s2-single-waveguide",) if stage == "S2"
+            else ("s3-2x2",) if stage == "S3"
+            else tuple(errors_by_candidate) if stage == "S4"
+            else ()
+        )
+        if targets:
+            for candidate in targets:
+                errors_by_candidate[candidate].append(message)
+        else:
+            global_errors.append(message)
+
     for entry in selection["reuse_ledger"]:
+        stage = str(entry.get("stage", ""))
         path = Path(str(entry["path"]))
         if not path.is_file():
-            errors.append(f"missing reuse evidence: {path}")
+            record_error(f"missing reuse evidence: {path}", stage)
             continue
         if sha256_file(path) != entry["sha256"]:
-            errors.append(f"reuse evidence hash changed: {path}")
+            record_error(f"reuse evidence hash changed: {path}", stage)
         if "expected_fingerprint" in entry:
-            if read_json(path).get("fingerprint") != entry["expected_fingerprint"]:
-                errors.append(f"bundle fingerprint changed: {path}")
+            try:
+                fingerprint = read_json(path).get("fingerprint")
+            except (OSError, ValueError, json.JSONDecodeError):
+                fingerprint = None
+            if fingerprint != entry["expected_fingerprint"]:
+                record_error(f"bundle fingerprint changed: {path}", stage)
         if "bundle_members" in entry:
             members = entry["bundle_members"]
             if _bundle_members_sha256(members) != entry["bundle_members_sha256"]:
-                errors.append(f"frozen bundle member digest changed: {path}")
+                record_error(f"frozen bundle member digest changed: {path}", stage)
             for member in members:
                 member_path = path.parent / member["path"]
                 if not member_path.is_file() or sha256_file(member_path) != member["sha256"]:
-                    errors.append(f"bundle member hash changed: {member_path}")
-    s2_manifest = read_json(S2_MANIFEST)
-    s3_manifest = read_json(S3_MANIFEST)
+                    record_error(f"bundle member hash changed: {member_path}", stage)
+    try:
+        s2_manifest = read_json(S2_MANIFEST)
+    except (OSError, ValueError, json.JSONDecodeError):
+        s2_manifest = {}
+        record_error("S2 campaign manifest is unavailable or malformed", "S2")
+    try:
+        s3_manifest = read_json(S3_MANIFEST)
+    except (OSError, ValueError, json.JSONDecodeError):
+        s3_manifest = {}
+        record_error("S3 campaign manifest is unavailable or malformed", "S3")
     if s2_manifest.get("stable_source_commit") != STABLE_SOURCE_COMMIT:
-        errors.append("S2 stable source commit differs")
+        record_error("S2 stable source commit differs", "S2")
     if s3_manifest.get("stable_source_commit") != STABLE_SOURCE_COMMIT:
-        errors.append("S3 stable source commit differs")
-    screening = read_json(S3_SCREENING)["s3-varying-gap-coupler"]
+        record_error("S3 stable source commit differs", "S3")
+    try:
+        screening = read_json(S3_SCREENING)["s3-varying-gap-coupler"]
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        screening = {}
+        record_error("S3 screening matrix evidence is unavailable or malformed", "S3")
     columns = ["b_in", "a_out", "b_out"]
     if screening.get("port_order") != PORT_ORDER:
-        errors.append("S3 screening port order differs")
+        record_error("S3 screening port order differs", "S3")
     return {
         "passed": not errors,
         "errors": errors,
+        "errors_by_candidate": errors_by_candidate,
+        "global_errors": global_errors,
         "stable_source_commit": STABLE_SOURCE_COMMIT,
         "s2_taper_grid_resolutions": [18, 22],
         "s3_intended_grid_resolutions": [14, 18, 22],
         "s3_screening_columns": columns,
     }
+
+
+def _candidate_evidence_statuses(
+    *audits: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    statuses: dict[str, dict[str, Any]] = {
+        candidate: {"status": "eligible", "failure_reasons": []}
+        for candidate in ("s2-single-waveguide", "s3-2x2")
+    }
+    for audit in audits:
+        global_errors = audit.get("global_errors", [])
+        if isinstance(global_errors, list):
+            for candidate in statuses:
+                statuses[candidate]["failure_reasons"].extend(map(str, global_errors))
+        by_candidate = audit.get("errors_by_candidate", {})
+        if isinstance(by_candidate, Mapping):
+            for candidate in statuses:
+                failures = by_candidate.get(candidate, [])
+                if isinstance(failures, list):
+                    statuses[candidate]["failure_reasons"].extend(map(str, failures))
+    for record in statuses.values():
+        record["failure_reasons"] = list(dict.fromkeys(record["failure_reasons"]))
+        if record["failure_reasons"]:
+            record["status"] = "blocked-upstream-evidence"
+    return statuses
+
+
+def _eligible_tasks(
+    tasks: list[QualificationTask],
+    candidate_statuses: Mapping[str, Mapping[str, Any]],
+) -> list[QualificationTask]:
+    return [
+        task for task in tasks
+        if candidate_statuses.get(task.family_id, {}).get("status") == "eligible"
+    ]
 
 
 def freeze_selection(path: Path, selection: Mapping[str, Any]) -> None:
@@ -748,6 +1014,27 @@ def _qualification_task(
 
 
 def build_initial_tasks(selection: Mapping[str, Any]) -> list[QualificationTask]:
+    frozen = selection.get("initial_tasks")
+    if isinstance(frozen, list):
+        tasks: list[QualificationTask] = []
+        if len(frozen) != 4:
+            raise RuntimeError("qualification preregistration initial task count differs")
+        for entry in frozen:
+            if not isinstance(entry, Mapping) or not isinstance(entry.get("record"), Mapping):
+                raise RuntimeError("qualification preregistration initial task is malformed")
+            task = QualificationTask(
+                str(entry.get("family_id", "")), str(entry.get("case_id", "")),
+                str(entry.get("condition", "")), str(entry.get("active_input", "")),
+                int(entry.get("resolution", -1)), deepcopy(dict(entry["record"])),
+                str(entry.get("purpose", "")),
+            )
+            if (
+                entry.get("input_record_sha256") != _input_record_sha256(task.record)
+                or entry.get("canonical_task_sha256") != _task_record_sha256(task)
+            ):
+                raise RuntimeError("qualification preregistration initial task hash differs")
+            tasks.append(task)
+        return tasks
     s2_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
     s3_case = str(selection["candidates"]["s3-2x2"]["case_id"])
     return [
@@ -771,8 +1058,24 @@ def rank_third_grid_tasks(
     column_decisions: Mapping[str, Mapping[str, Any]], selection: Mapping[str, Any]
 ) -> list[QualificationTask]:
     s3_case = str(selection["candidates"]["s3-2x2"]["case_id"])
-    port_index = {port: index for index, port in enumerate(PORT_ORDER)}
-    complementary_columns = {"b_in", "a_out", "b_out"}
+    policy = selection.get("adaptive_task_policy")
+    if isinstance(policy, Mapping):
+        frozen_order = [str(port) for port in policy.get("tie_break_port_order", [])]
+        eligible = [str(port) for port in policy.get("eligible_active_inputs", [])]
+        resolution = int(policy.get("resolution", -1))
+        frozen_limit = int(policy.get("maximum_tasks", -1))
+        if (
+            frozen_order != PORT_ORDER or eligible != ["b_in", "a_out", "b_out"]
+            or resolution != 14 or frozen_limit != MAXIMUM_THIRD_GRID_CHECKS
+        ):
+            raise RuntimeError("qualification preregistration adaptive policy differs")
+    else:
+        frozen_order = list(PORT_ORDER)
+        eligible = ["b_in", "a_out", "b_out"]
+        resolution = 14
+        frozen_limit = MAXIMUM_THIRD_GRID_CHECKS
+    port_index = {port: index for index, port in enumerate(frozen_order)}
+    complementary_columns = set(eligible)
     ranked = sorted(
         (
             (port, float(decision["reciprocity_score"]))
@@ -782,11 +1085,12 @@ def rank_third_grid_tasks(
         key=lambda item: (-item[1], port_index.get(item[0], len(PORT_ORDER)), item[0]),
     )
     limit = min(
-        int(selection["maximum_third_grid_checks"]), MAXIMUM_THIRD_GRID_CHECKS
+        int(selection["maximum_third_grid_checks"]), frozen_limit,
+        MAXIMUM_THIRD_GRID_CHECKS,
     )
     return [
         _qualification_task(
-            "s3-2x2", s3_case, f"third-grid-{port}", port, 14,
+            "s3-2x2", s3_case, f"third-grid-{port}", port, resolution,
             "third-grid reciprocity check",
         )
         for port, _score in ranked[:limit]
@@ -812,7 +1116,7 @@ def _validated_claim_identity(
     if (
         len(path.stem) != 64
         or any(character not in "0123456789abcdef" for character in path.stem)
-        or claim.get("schema_version") != 1
+        or claim.get("schema_version") not in {1, 2}
         or claim.get("state") not in {"started", "completed", "superseded"}
         or _finite_number(claim.get("claimed_unix")) is None
     ):
@@ -834,7 +1138,33 @@ def _validated_claim_identity(
         row = claim.get("row")
         if not isinstance(row, Mapping) or _claim_row_key(row) != identity:
             raise RuntimeError(f"completed invocation claim row identity differs: {path}")
+    if claim.get("schema_version") == 2:
+        for field in (
+            "selection_sha256", "canonical_task_sha256",
+            "input_record_sha256", "input_file_sha256",
+        ):
+            value = claim.get(field)
+            if (
+                not isinstance(value, str) or len(value) != 64
+                or any(character not in "0123456789abcdef" for character in value)
+            ):
+                raise RuntimeError(f"S5 invocation claim lacks {field}: {path}")
+        if not isinstance(claim.get("input_file"), str) or not claim.get("input_file"):
+            raise RuntimeError(f"S5 invocation claim lacks input_file: {path}")
     return identity
+
+
+def _claim_input_file(output: Path, task: QualificationTask) -> Path:
+    root = Path(output) / "inputs"
+    candidates = [
+        path for path in sorted(root.rglob("*.json"))
+        if path.is_file() and read_json(path) == task.record
+    ] if root.is_dir() else []
+    if not candidates:
+        raise RuntimeError(
+            f"frozen input file is missing for {task.condition} {task.active_input} R{task.resolution}"
+        )
+    return candidates[0]
 
 
 def reconcile_invocation_count(
@@ -899,8 +1229,24 @@ def claim_invocation(
         topology.append((path.name, existing, existing_identity))
     topology.append((claim_path.name, {"claimed_unix": claimed_unix}, identity))
     _validate_retry_topology(topology)
+    selection_path = Path(output) / "qualification-selection.json"
+    provenance: dict[str, Any] = {}
+    schema_version = 1
+    if selection_path.is_file():
+        selection = read_json(selection_path)
+        selection_audit = validate_qualification_selection(selection, allow_legacy=True)
+        if selection_audit["status"] == "complete":
+            input_path = _claim_input_file(Path(output), task)
+            schema_version = 2
+            provenance = {
+                "selection_sha256": _selection_sha256(selection),
+                "canonical_task_sha256": _task_record_sha256(task),
+                "input_record_sha256": _input_record_sha256(task.record),
+                "input_file": str(input_path.relative_to(Path(output))),
+                "input_file_sha256": sha256_file(input_path),
+            }
     write_json(claim_path, {
-        "schema_version": 1,
+        "schema_version": schema_version,
         "family_id": task.family_id,
         "case_id": task.case_id,
         "condition": task.condition,
@@ -908,6 +1254,7 @@ def claim_invocation(
         "resolution": task.resolution,
         "claimed_unix": claimed_unix,
         "state": "started",
+        **provenance,
     })
     count += 1
     manifest["solver_invocations"] = count
@@ -941,7 +1288,21 @@ def complete_invocation_claim(
         ):
             prior_identity = _validated_claim_identity(path, prior)
             interrupted[_claim_attempt(prior_identity)] = (path, dict(prior))
-    claim.update({"state": "completed", "completed_unix": time.time(), "row": normalized_row})
+    result_provenance: dict[str, Any] = {}
+    if claim.get("schema_version") == 2:
+        if (
+            normalized_row.get("status") != "failed"
+            and isinstance(normalized_row.get("result_directory"), str)
+        ):
+            result_provenance = _completed_result_provenance(task, normalized_row)
+        else:
+            result_provenance = {
+                "normalized_row_sha256": _canonical_sha256(normalized_row),
+            }
+    claim.update({
+        "state": "completed", "completed_unix": time.time(),
+        "row": normalized_row, **result_provenance,
+    })
     write_json(claim_path, claim)
     if retry_attempt is None or not interrupted:
         return
@@ -1020,7 +1381,6 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
     claims: dict[str, tuple[Mapping[str, Any], tuple[str, str, str, str, int]]] = {}
     identities: set[tuple[str, str, str, str, int]] = set()
     topology: list[tuple[str, Mapping[str, Any], tuple[str, str, str, str, int]]] = []
-    unresolved: list[str] = []
     for path in sorted(root.glob("*.json")):
         claim = read_json(path)
         if not isinstance(claim, Mapping):
@@ -1032,11 +1392,32 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
         identities.add(identity)
         topology.append((path.name, claim, identity))
         claims[path.name] = (claim, identity)
-        if claim.get("state") == "started":
-            unresolved.append(path.name)
-        elif claim.get("state") not in {"completed", "superseded"}:
-            unresolved.append(path.name)
     _validate_retry_topology(topology)
+    by_task_attempt: dict[
+        tuple[str, str, str, int],
+        dict[int, tuple[str, Mapping[str, Any], tuple[str, str, str, str, int]]],
+    ] = {}
+    for name, claim, identity in topology:
+        by_task_attempt.setdefault(_claim_logical_task(identity), {})[
+            _claim_attempt(identity)
+        ] = (name, claim, identity)
+    for attempts in by_task_attempt.values():
+        for attempt, (name, claim, _identity) in sorted(attempts.items()):
+            if claim.get("state") != "started":
+                continue
+            successor = attempts.get(attempt + 1)
+            if successor is None or successor[1].get("state") != "completed":
+                continue
+            successor_name = successor[0]
+            repaired = dict(claim)
+            repaired.update({"state": "superseded", "superseded_by": successor_name})
+            write_json(root / name, repaired)
+            claims[name] = (repaired, claims[name][1])
+            attempts[attempt] = (name, repaired, claims[name][1])
+    unresolved = [
+        name for name, (claim, _identity) in claims.items()
+        if claim.get("state") not in {"completed", "superseded"}
+    ]
     if unresolved:
         raise RuntimeError("publication has unresolved active durable claim: " + ", ".join(unresolved))
     for name, (claim, identity) in claims.items():
@@ -1437,6 +1818,301 @@ def _with_bundle_evidence(
     return json.loads(json.dumps(normalized, sort_keys=True, allow_nan=False))
 
 
+def _canonical_task_from_claim(
+    selection: Mapping[str, Any],
+    identity: tuple[str, str, str, str, int],
+) -> QualificationTask:
+    family_id, case_id, condition, active_input, resolution = identity
+    attempt = _claim_attempt(identity)
+    if attempt == 0:
+        for task in build_initial_tasks(selection):
+            if _task_key(task) == identity:
+                return task
+        if condition.startswith("third-grid-"):
+            return _qualification_task(
+                family_id, case_id, condition, active_input, resolution,
+                "third-grid reciprocity check",
+            )
+    if attempt > 0:
+        return _qualification_task(
+            family_id, case_id, condition, active_input, resolution,
+            "retry solver invocation",
+        )
+    raise RuntimeError(f"claim identity is not a frozen S5 task: {identity}")
+
+
+def _audit_declared_result_bundle(bundle: Path) -> dict[str, Any]:
+    manifest_path = Path(bundle) / "manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError(f"completed S5 result bundle lacks manifest.json: {bundle}")
+    manifest = read_json(manifest_path)
+    files = manifest.get("files") if isinstance(manifest, Mapping) else None
+    if not isinstance(files, list) or not files:
+        raise RuntimeError(f"completed S5 result manifest has no declared members: {manifest_path}")
+    members: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for item in files:
+        if not isinstance(item, Mapping):
+            raise RuntimeError(f"malformed declared bundle member: {manifest_path}")
+        raw_name = item.get("path")
+        expected_hash = item.get("sha256")
+        relative = Path(str(raw_name))
+        if (
+            not isinstance(raw_name, str) or not raw_name
+            or relative.is_absolute() or ".." in relative.parts
+            or raw_name in names
+            or not isinstance(expected_hash, str) or len(expected_hash) != 64
+        ):
+            raise RuntimeError(f"unsafe or malformed declared bundle member: {manifest_path}")
+        names.add(raw_name)
+        path = Path(bundle) / relative
+        if not path.is_file():
+            raise RuntimeError(f"declared S5 bundle member is missing: {path}")
+        actual_hash = sha256_file(path)
+        if actual_hash != expected_hash:
+            raise RuntimeError(f"declared S5 bundle member hash differs: {path}")
+        declared_bytes = item.get("bytes")
+        if isinstance(declared_bytes, int) and not isinstance(declared_bytes, bool):
+            if path.stat().st_size != declared_bytes:
+                raise RuntimeError(f"declared S5 bundle member byte count differs: {path}")
+        members.append({
+            "path": raw_name,
+            "sha256": actual_hash,
+            "bytes": path.stat().st_size,
+        })
+    if not {"input.json", "result.json"} <= names:
+        raise RuntimeError(f"completed S5 bundle lacks declared input/result members: {bundle}")
+    return {
+        "manifest": dict(manifest),
+        "manifest_path": str(manifest_path),
+        "manifest_sha256": sha256_file(manifest_path),
+        "members": members,
+        "members_sha256": _canonical_sha256(members),
+    }
+
+
+def _raw_row_from_result_bundle(
+    task: QualificationTask, bundle: Path, result: Mapping[str, Any],
+    manifest: Mapping[str, Any],
+) -> dict[str, Any]:
+    fingerprint = str(manifest.get("fingerprint", ""))
+    if task.family_id == "s2-single-waveguide":
+        s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+        metrics = s2._result_metrics(result)
+        status, failures = s2.classify_level(metrics)
+        return {
+            "case_id": task.case_id,
+            "condition": task.condition,
+            "resolution": task.resolution,
+            "status": status,
+            "result_directory": str(bundle),
+            "fingerprint": fingerprint,
+            "runtime_seconds": result.get("runtime_seconds"),
+            "total_transmission": metrics.get("total_transmission"),
+            "reflectance": metrics.get("reflectance"),
+            "power_balance_residual": metrics.get("power_balance_residual"),
+            "power_overshoot": metrics.get("power_overshoot"),
+            "mode_purity": metrics.get("mode_purity"),
+            "insertion_loss_db": metrics.get("insertion_loss_db"),
+            "field_decay_ratio": metrics.get("field_decay_ratio"),
+            "phase_rad": s2._metric(metrics, "phase_rad"),
+            "failure_reasons": "; ".join(failures),
+        }
+    if task.family_id == "s3-2x2":
+        s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+        metrics = s3.result_metrics(result)
+        measurement, physical = s3._level_audit(metrics)
+        status = (
+            "measurement-invalid" if measurement
+            else "rejected-physics" if physical else "accepted"
+        )
+        multi = metrics.get("multiport_metrics", {})
+        active = next(
+            str(port["name"]) for port in task.record["ports"]
+            if port["role"] == "active_input"
+        )
+        displacements = set(task.record["solver"]["monitor_displacements_um"].values())
+        displacement = next(iter(displacements)) if len(displacements) == 1 else 0.0
+        return {
+            "case_id": task.case_id,
+            "record_case_id": task.record["case_id"],
+            "condition": task.condition,
+            "resolution": task.resolution,
+            "active_input": active,
+            "status": status,
+            "result_directory": str(bundle),
+            "fingerprint": fingerprint,
+            "runtime_seconds": result.get("runtime_seconds"),
+            "total_transmission": metrics.get("total_transmission"),
+            "reflectance": metrics.get("reflectance"),
+            "power_balance_residual": metrics.get("power_balance_residual"),
+            "power_overshoot": metrics.get("power_overshoot"),
+            "mode_purity": metrics.get("mode_purity"),
+            "insertion_loss_db": metrics.get("insertion_loss_db"),
+            "field_decay_ratio": metrics.get("field_decay_ratio"),
+            "splitting_fractions": json.dumps(
+                multi.get("splitting_fractions", {}), sort_keys=True,
+            ),
+            "normalized_imbalance": multi.get("normalized_imbalance"),
+            "output_phase_difference_rad": multi.get("output_phase_difference_rad"),
+            "monitor_displacement_um": displacement,
+            "failure_reasons": "; ".join(measurement + physical),
+        }
+    raise RuntimeError(f"unsupported S5 claim family: {task.family_id}")
+
+
+def _completed_result_provenance(
+    task: QualificationTask, row: Mapping[str, Any],
+) -> dict[str, Any]:
+    bundle_value = row.get("result_directory")
+    if not isinstance(bundle_value, str) or not bundle_value:
+        raise RuntimeError("completed non-failed S5 claim lacks a result directory")
+    bundle = Path(bundle_value).resolve()
+    audit = _audit_declared_result_bundle(bundle)
+    manifest = audit["manifest"]
+    execution = manifest.get("execution") if isinstance(manifest, Mapping) else None
+    if (
+        manifest.get("parent_case") != task.case_id
+        or manifest.get("case_id") != task.record.get("case_id")
+        or manifest.get("resolution") != task.resolution
+        or not isinstance(execution, Mapping)
+        or execution.get("condition") != task.condition
+        or execution.get("resolution") != task.resolution
+        or manifest.get("fingerprint") != bundle.name
+        or row.get("fingerprint") != bundle.name
+    ):
+        raise RuntimeError("completed S5 result manifest identity differs from its claim")
+    result = read_json(bundle / "result.json")
+    expected = _with_bundle_evidence(
+        task, _raw_row_from_result_bundle(task, bundle, result, manifest)
+    )
+    normalized = json.loads(json.dumps(dict(row), sort_keys=True, allow_nan=False))
+    if _canonical_json(expected) != _canonical_json(normalized):
+        raise RuntimeError("completed S5 claim differs from reconstructed normalized row")
+    return {
+        "result_manifest": audit["manifest_path"],
+        "result_manifest_sha256": audit["manifest_sha256"],
+        "bundle_fingerprint": str(manifest["fingerprint"]),
+        "bundle_members": audit["members"],
+        "bundle_members_sha256": audit["members_sha256"],
+        "normalized_row_sha256": _canonical_sha256(normalized),
+        "reconstructed_row_sha256": _canonical_sha256(expected),
+    }
+
+
+def audit_terminal_evidence(
+    output: Path, selection: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Fail closed on every durable claim and publishable result-bundle byte."""
+    output = Path(output).resolve()
+    selection_audit = validate_qualification_selection(selection, allow_legacy=True)
+    selection_path = output / "qualification-selection.json"
+    if selection_path.is_file():
+        if read_json(selection_path) != selection:
+            raise RuntimeError("terminal selection bytes do not match the supplied selection")
+        selection_file_hash = sha256_file(selection_path)
+    else:
+        selection_file_hash = None
+    root = output / "invocation-claims"
+    paths = sorted(root.glob("*.json")) if root.is_dir() else []
+    if not paths:
+        raise RuntimeError("terminal evidence requires durable invocation claims")
+    claims: list[dict[str, Any]] = []
+    for path in paths:
+        claim = read_json(path)
+        if not isinstance(claim, Mapping):
+            raise RuntimeError(f"malformed invocation claim: {path}")
+        identity = _validated_claim_identity(path, claim)
+        task = _canonical_task_from_claim(selection, identity)
+        expected_name = _invocation_claim_path(output, task).name
+        if path.name != expected_name:
+            raise RuntimeError(f"invocation claim filename differs from canonical task identity: {path}")
+        if claim.get("state") == "started":
+            raise RuntimeError(f"terminal evidence has an unresolved invocation claim: {path}")
+        missing_fields = [
+            field for field in (
+                "selection_sha256", "canonical_task_sha256", "input_record_sha256",
+                "input_file", "input_file_sha256", "result_manifest_sha256",
+                "bundle_members_sha256", "normalized_row_sha256",
+            )
+            if field not in claim
+        ]
+        if claim.get("schema_version") == 2:
+            if claim.get("selection_sha256") != _selection_sha256(selection):
+                raise RuntimeError(f"S5 claim selection hash differs: {path}")
+            if claim.get("canonical_task_sha256") != _task_record_sha256(task):
+                raise RuntimeError(f"S5 claim canonical task hash differs: {path}")
+            if claim.get("input_record_sha256") != _input_record_sha256(task.record):
+                raise RuntimeError(f"S5 claim input-record hash differs: {path}")
+            input_file = output / str(claim["input_file"])
+            if not input_file.is_file() or sha256_file(input_file) != claim.get("input_file_sha256"):
+                raise RuntimeError(f"S5 claim frozen input-file hash differs: {path}")
+        row = claim.get("row")
+        if claim.get("state") == "completed" and isinstance(row, Mapping):
+            if row.get("status") == "failed":
+                result_provenance = {
+                    "normalized_row_sha256": _canonical_sha256(row),
+                    "reconstructed_row_sha256": None,
+                    "result_manifest_sha256": None,
+                    "bundle_members": [],
+                    "bundle_members_sha256": None,
+                }
+                row_matches = True
+                members_verified = False
+            else:
+                result_provenance = _completed_result_provenance(task, row)
+                row_matches = True
+                members_verified = True
+                if claim.get("schema_version") == 2:
+                    for field in (
+                        "result_manifest_sha256", "bundle_members_sha256",
+                        "normalized_row_sha256",
+                    ):
+                        if claim.get(field) != result_provenance.get(field):
+                            raise RuntimeError(f"S5 claim {field} differs: {path}")
+        elif claim.get("state") == "superseded":
+            result_provenance = {
+                "normalized_row_sha256": None,
+                "reconstructed_row_sha256": None,
+                "result_manifest_sha256": None,
+                "bundle_members": [],
+                "bundle_members_sha256": None,
+            }
+            row_matches = True
+            members_verified = False
+        else:
+            raise RuntimeError(f"terminal completed claim has no normalized row: {path}")
+        claims.append({
+            "path": str(path),
+            "sha256": sha256_file(path),
+            "identity": {
+                "family_id": identity[0], "case_id": identity[1],
+                "condition": identity[2], "active_input": identity[3],
+                "resolution": identity[4],
+            },
+            "state": claim["state"],
+            "claim_filename_matches": True,
+            "canonical_task_sha256": _task_record_sha256(task),
+            "input_record_sha256": _input_record_sha256(task.record),
+            "legacy_claim_fields_absent": missing_fields,
+            "row_reconstruction_matches": row_matches,
+            "bundle_members_verified": members_verified,
+            **result_provenance,
+        })
+    return {
+        "schema_version": 1,
+        "passed": True,
+        "selection": {
+            **selection_audit,
+            "path": str(selection_path),
+            "sha256": selection_file_hash,
+            "canonical_sha256": _selection_sha256(selection),
+            "immutable_bytes_preserved": True,
+        },
+        "claims": claims,
+    }
+
+
 def _solver_adapter(
     output: Path,
 ) -> Callable[[QualificationTask], dict[str, Any]]:
@@ -1531,69 +2207,72 @@ def _execute_eligible_retries(
 
 
 def _upstream_qualification_rows(
-    selection: Mapping[str, Any],
+    selection: Mapping[str, Any], *, families: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    s2 = _stage_module("run_progressive_s2_single_waveguide.py")
-    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    requested = families or {"s2-single-waveguide", "s3-2x2"}
     s2_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
     s3_case = str(selection["candidates"]["s3-2x2"]["case_id"])
-    s2_summary = read_json(S2_SUMMARY)
-    s3_summary = read_json(S3_SUMMARY)
     rows: list[dict[str, Any]] = []
 
-    forward_record = deepcopy(s2.build_baseline_records()[s2_case])
-    forward_record["solver"]["resolution"] = 22
-    forward_task = QualificationTask(
-        "s2-single-waveguide", s2_case, "R22", "in", 22,
-        forward_record, "reused forward qualification",
-    )
-    rows.append(_with_bundle_evidence(
-        forward_task, _row(s2_summary, s2_case, "R22", 22)
-    ))
-    for condition in ("R18", *S2_OFAT_CONDITIONS):
-        record = deepcopy(s2.build_baseline_records()[s2_case])
-        record["solver"]["resolution"] = 18
-        task = QualificationTask(
-            "s2-single-waveguide", s2_case, condition, "in", 18, record,
-            "reused taper OFAT evidence" if condition != "R18" else "reused taper grid baseline",
+    if "s2-single-waveguide" in requested:
+        s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+        s2_summary = read_json(S2_SUMMARY)
+        forward_record = deepcopy(s2.build_baseline_records()[s2_case])
+        forward_record["solver"]["resolution"] = 22
+        forward_task = QualificationTask(
+            "s2-single-waveguide", s2_case, "R22", "in", 22,
+            forward_record, "reused forward qualification",
         )
         rows.append(_with_bundle_evidence(
-            task, _row(s2_summary, s2_case, condition, 18)
+            forward_task, _row(s2_summary, s2_case, "R22", 22)
         ))
+        for condition in ("R18", *S2_OFAT_CONDITIONS):
+            record = deepcopy(s2.build_baseline_records()[s2_case])
+            record["solver"]["resolution"] = 18
+            task = QualificationTask(
+                "s2-single-waveguide", s2_case, condition, "in", 18, record,
+                "reused taper OFAT evidence" if condition != "R18" else "reused taper grid baseline",
+            )
+            rows.append(_with_bundle_evidence(
+                task, _row(s2_summary, s2_case, condition, 18)
+            ))
 
-    baseline = deepcopy(s3.build_device_records()[s3_case])
-    for resolution in (18, 22):
-        record = deepcopy(baseline)
-        record["solver"]["resolution"] = resolution
-        task = QualificationTask(
-            "s3-2x2", s3_case, "grid", "a_in", resolution, record,
-            "reused intended-input grid",
-        )
-        rows.append(_with_bundle_evidence(
-            task, _row(s3_summary, s3_case, "grid", resolution)
-        ))
-    for port in ("b_in", "a_out", "b_out"):
-        condition = (
-            f"source-reflected-{port}" if port in {"a_out", "b_out"}
-            else f"source-{port}"
-        )
-        task = _qualification_task(
-            "s3-2x2", s3_case, condition, port, 22,
-            "reused complementary R22 column",
-        )
-        rows.append(_with_bundle_evidence(
-            task, _row(s3_summary, s3_case, condition, 22)
-        ))
-    for condition in S3_OFAT_CONDITIONS:
-        record = deepcopy(baseline)
-        record["solver"]["resolution"] = 22
-        task = QualificationTask(
-            "s3-2x2", s3_case, condition, "a_in", 22, record,
-            "reused coupler OFAT evidence",
-        )
-        rows.append(_with_bundle_evidence(
-            task, _row(s3_summary, s3_case, condition, 22)
-        ))
+    if "s3-2x2" in requested:
+        s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+        s3_summary = read_json(S3_SUMMARY)
+        baseline = deepcopy(s3.build_device_records()[s3_case])
+        for resolution in (18, 22):
+            record = deepcopy(baseline)
+            record["solver"]["resolution"] = resolution
+            task = QualificationTask(
+                "s3-2x2", s3_case, "grid", "a_in", resolution, record,
+                "reused intended-input grid",
+            )
+            rows.append(_with_bundle_evidence(
+                task, _row(s3_summary, s3_case, "grid", resolution)
+            ))
+        for port in ("b_in", "a_out", "b_out"):
+            condition = (
+                f"source-reflected-{port}" if port in {"a_out", "b_out"}
+                else f"source-{port}"
+            )
+            task = _qualification_task(
+                "s3-2x2", s3_case, condition, port, 22,
+                "reused complementary R22 column",
+            )
+            rows.append(_with_bundle_evidence(
+                task, _row(s3_summary, s3_case, condition, 22)
+            ))
+        for condition in S3_OFAT_CONDITIONS:
+            record = deepcopy(baseline)
+            record["solver"]["resolution"] = 22
+            task = QualificationTask(
+                "s3-2x2", s3_case, condition, "a_in", 22, record,
+                "reused coupler OFAT evidence",
+            )
+            rows.append(_with_bundle_evidence(
+                task, _row(s3_summary, s3_case, condition, 22)
+            ))
     return rows
 
 
@@ -1700,56 +2379,36 @@ def _analyze_campaign(
     """Reconcile, adaptively schedule, and apply the frozen S5 decisions."""
     _execute_eligible_retries(output, manifest_path, selection, solve_task)
     campaign_rows = reconcile_claim_rows(output, _campaign_rows(output))
-    latest = _latest_rows(campaign_rows)
-    reused = _upstream_qualification_rows(selection)
-    s3_rows = [
-        row for row in reused + latest if row.get("family_id") == "s3-2x2"
-    ]
-    pair_rows: dict[int, list[dict[str, Any]]] = {18: [], 22: []}
-    column_decisions: dict[str, dict[str, Any]] = {}
-    for port in PORT_ORDER:
-        low = next(
-            row for row in s3_rows
-            if row.get("active_input") == port and int(row.get("resolution", -1)) == 18
-        )
-        high = next(
-            row for row in s3_rows
-            if row.get("active_input") == port and int(row.get("resolution", -1)) == 22
-        )
-        low, high, decision = _apply_s3_pair_evidence(low, high)
-        pair_rows[18].append(low)
-        pair_rows[22].append(high)
-        column_decisions[port] = decision
-
-    raw_matrices: dict[int, dict[str, Any]] = {}
-    for resolution in (18, 22):
-        try:
-            raw_matrices[resolution] = assemble_grid_s_matrix(
-                pair_rows[resolution], resolution
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            for decision in column_decisions.values():
-                decision.setdefault("failure_reasons", []).append(
-                    f"R{resolution} matrix assembly failed: {error}"
-                )
-                decision["converged"] = False
-                if decision.get("status") == "accepted":
-                    decision["status"] = "measurement-invalid"
-    if 22 in raw_matrices:
-        for port, score in reciprocity_contributions(raw_matrices[22]).items():
-            column_decisions[port]["reciprocity_score"] = score
-
-    matrices_passed = (
-        set(raw_matrices) == {18, 22}
-        and all(record["diagnostics"].get("passed") is True for record in raw_matrices.values())
+    manifest = read_json(manifest_path)
+    evidence_statuses = manifest.get("preflight", {}).get(
+        "candidate_evidence_statuses", {}
     )
+    terminal = {
+        candidate: str(record.get("status"))
+        for candidate, record in evidence_statuses.items()
+        if isinstance(record, Mapping)
+        and record.get("status") == "blocked-upstream-evidence"
+    } if isinstance(evidence_statuses, Mapping) else {}
+    eligible_families = {
+        candidate for candidate in ("s2-single-waveguide", "s3-2x2")
+        if terminal.get(candidate) != "blocked-upstream-evidence"
+    }
+    reused = _upstream_qualification_rows(selection, families=eligible_families)
+    state = _recomputed_qualification_state(
+        selection, reused, campaign_rows,
+        candidate_terminal_statuses=terminal,
+    )
+    column_decisions = state["column_decisions"]
+    matrices = state["matrix_records"]
     initial_columns_passed = (
-        matrices_passed
+        terminal.get("s3-2x2") != "blocked-upstream-evidence"
+        and set(matrices) == {18, 22}
         and all(
             decision.get("status") == "accepted"
             and decision.get("converged") is True
             for decision in column_decisions.values()
         )
+        and len(column_decisions) == len(PORT_ORDER)
     )
     third_tasks = (
         rank_third_grid_tasks(column_decisions, selection)
@@ -1765,57 +2424,10 @@ def _analyze_campaign(
         execute_tasks(output, manifest_path, third_tasks, solve_task)
         _execute_eligible_retries(output, manifest_path, selection, solve_task)
         campaign_rows = reconcile_claim_rows(output, _campaign_rows(output))
-        latest = _latest_rows(campaign_rows)
-        for task in third_tasks:
-            third = next(
-                row for row in latest
-                if row.get("family_id") == "s3-2x2"
-                and row.get("active_input") == task.active_input
-                and int(row.get("resolution", -1)) == 14
-            )
-            r18 = next(
-                row for row in pair_rows[18]
-                if row.get("active_input") == task.active_input
-            )
-            _low, _high, third_decision = _apply_s3_pair_evidence(third, r18)
-            column_decisions[task.active_input]["third_grid_decision"] = third_decision
-
-    taper_forward = next(
-        row for row in reused if row.get("family_id") == "s2-single-waveguide"
-    )
-    taper_reverse = next(
-        row for row in latest
-        if row.get("family_id") == "s2-single-waveguide"
-        and row.get("active_input") == "out"
-        and int(row.get("resolution", -1)) == 22
-    )
-    reverse_decision = _taper_reverse_decision_with_overlap(taper_forward, taper_reverse)
-    third_grids_passed = all(
-        decision.get("third_grid_decision", {}).get("status", "accepted")
-        == "accepted"
-        for decision in column_decisions.values()
-    )
-    taper_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
-    coupler_case = str(selection["candidates"]["s3-2x2"]["case_id"])
-    candidate_decisions = evaluate_qualification(
-        taper_ofat_passed=_ofat_passed(read_json(S2_SUMMARY), taper_case),
-        taper_reverse_passed=reverse_decision.get("passed") is True,
-        coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
-        coupler_columns_converged=initial_columns_passed and third_grids_passed,
-        matrix_diagnostics_passed=matrices_passed,
-        taper_reverse_status=str(reverse_decision.get("status", "")),
-    )
-    candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
-    matrix_records = {
-        resolution: _serializable_matrix_record(record)
-        for resolution, record in raw_matrices.items()
-    }
-    state = {
-        "rows": reused + campaign_rows,
-        "column_decisions": column_decisions,
-        "matrix_records": matrix_records,
-        "candidate_decisions": candidate_decisions,
-    }
+        state = _recomputed_qualification_state(
+            selection, reused, campaign_rows,
+            candidate_terminal_statuses=terminal,
+        )
     write_json(Path(output) / "qualification-analysis.json", state)
     return state
 
@@ -1827,40 +2439,73 @@ def _canonical_json(value: object) -> str:
 def _recomputed_qualification_state(
     selection: Mapping[str, Any], reused: list[dict[str, Any]],
     campaign_rows: list[dict[str, Any]],
+    candidate_terminal_statuses: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Derive publication conclusions afresh from verified normalized rows only."""
     latest = _latest_rows(campaign_rows)
-    s3_rows = [row for row in reused + latest if row.get("family_id") == "s3-2x2"]
+    terminal = dict(candidate_terminal_statuses or {})
+    taper_latest = [
+        row for row in latest if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "out"
+    ]
+    coupler_latest = [
+        row for row in latest if row.get("family_id") == "s3-2x2"
+        and row.get("active_input") in {"b_in", "a_out", "b_out"}
+    ]
+    if terminal.get("s2-single-waveguide") != "blocked-upstream-evidence" and any(
+        row.get("status") == "failed" for row in taper_latest
+    ):
+        terminal["s2-single-waveguide"] = "failed"
+    if terminal.get("s3-2x2") != "blocked-upstream-evidence" and any(
+        row.get("status") == "failed" for row in coupler_latest
+    ):
+        terminal["s3-2x2"] = "failed"
+
     pair_rows: dict[int, list[dict[str, Any]]] = {18: [], 22: []}
     column_decisions: dict[str, dict[str, Any]] = {}
-    for port in PORT_ORDER:
-        low = next(
-            row for row in s3_rows
-            if row.get("active_input") == port and int(row.get("resolution", -1)) == 18
-        )
-        high = next(
-            row for row in s3_rows
-            if row.get("active_input") == port and int(row.get("resolution", -1)) == 22
-        )
-        low, high, decision = _apply_s3_pair_evidence(low, high)
-        pair_rows[18].append(low)
-        pair_rows[22].append(high)
-        column_decisions[port] = decision
     raw_matrices: dict[int, dict[str, Any]] = {}
-    for resolution in (18, 22):
-        try:
-            raw_matrices[resolution] = assemble_grid_s_matrix(pair_rows[resolution], resolution)
-        except (KeyError, TypeError, ValueError) as error:
-            for decision in column_decisions.values():
-                decision.setdefault("failure_reasons", []).append(
-                    f"R{resolution} matrix assembly failed: {error}"
-                )
-                decision["converged"] = False
-                if decision.get("status") == "accepted":
-                    decision["status"] = "measurement-invalid"
-    if 22 in raw_matrices:
-        for port, score in reciprocity_contributions(raw_matrices[22]).items():
-            column_decisions[port]["reciprocity_score"] = score
+    if terminal.get("s3-2x2") not in {"blocked-upstream-evidence", "failed"}:
+        s3_rows = [
+            row for row in reused + latest if row.get("family_id") == "s3-2x2"
+        ]
+        for port in PORT_ORDER:
+            low = next((
+                row for row in s3_rows if row.get("active_input") == port
+                and int(row.get("resolution", -1)) == 18
+            ), None)
+            high = next((
+                row for row in s3_rows if row.get("active_input") == port
+                and int(row.get("resolution", -1)) == 22
+            ), None)
+            if low is None or high is None:
+                column_decisions[port] = {
+                    "status": "failed", "converged": False,
+                    "measurement_valid": False,
+                    "failure_reasons": ["required R18/R22 column evidence is absent"],
+                }
+                terminal["s3-2x2"] = "failed"
+                continue
+            low, high, decision = _apply_s3_pair_evidence(low, high)
+            pair_rows[18].append(low)
+            pair_rows[22].append(high)
+            column_decisions[port] = decision
+        if terminal.get("s3-2x2") != "failed":
+            for resolution in (18, 22):
+                try:
+                    raw_matrices[resolution] = assemble_grid_s_matrix(
+                        pair_rows[resolution], resolution,
+                    )
+                except (KeyError, TypeError, ValueError) as error:
+                    for decision in column_decisions.values():
+                        decision.setdefault("failure_reasons", []).append(
+                            f"R{resolution} matrix assembly failed: {error}"
+                        )
+                        decision["converged"] = False
+                        if decision.get("status") == "accepted":
+                            decision["status"] = "measurement-invalid"
+            if 22 in raw_matrices:
+                for port, score in reciprocity_contributions(raw_matrices[22]).items():
+                    column_decisions[port]["reciprocity_score"] = score
     matrices_passed = (
         set(raw_matrices) == {18, 22}
         and all(record["diagnostics"].get("passed") is True for record in raw_matrices.values())
@@ -1875,35 +2520,64 @@ def _recomputed_qualification_state(
             if row.get("family_id") == "s3-2x2" and row.get("active_input") == port
             and int(row.get("resolution", -1)) == 14
         ), None)
-        if third is not None:
-            r18 = next(row for row in pair_rows[18] if row.get("active_input") == port)
+        if third is not None and pair_rows[18]:
+            r18 = next(
+                row for row in pair_rows[18] if row.get("active_input") == port
+            )
             _low, _high, third_decision = _apply_s3_pair_evidence(third, r18)
             column_decisions[port]["third_grid_decision"] = third_decision
-    taper_forward = next(
-        row for row in reused
-        if row.get("family_id") == "s2-single-waveguide"
-        and row.get("active_input") == "in" and row.get("condition") == "R22"
-    )
-    taper_reverse = next(
-        row for row in latest if row.get("family_id") == "s2-single-waveguide"
-        and row.get("active_input") == "out" and int(row.get("resolution", -1)) == 22
-    )
-    reverse_decision = _taper_reverse_decision_with_overlap(taper_forward, taper_reverse)
+    reverse_decision: dict[str, Any] | None = None
+    if terminal.get("s2-single-waveguide") not in {"blocked-upstream-evidence", "failed"}:
+        taper_forward = next((
+            row for row in reused if row.get("family_id") == "s2-single-waveguide"
+            and row.get("active_input") == "in" and row.get("condition") == "R22"
+        ), None)
+        taper_reverse = next((
+            row for row in latest if row.get("family_id") == "s2-single-waveguide"
+            and row.get("active_input") == "out"
+            and int(row.get("resolution", -1)) == 22
+        ), None)
+        if taper_forward is None or taper_reverse is None:
+            terminal["s2-single-waveguide"] = "failed"
+        else:
+            reverse_decision = _taper_reverse_decision_with_overlap(
+                taper_forward, taper_reverse,
+            )
+    if terminal.get("s2-single-waveguide") == "failed" and reverse_decision is None:
+        reverse_decision = {
+            "status": "failed", "passed": False,
+            "failure_reasons": ["reverse solver invocation failed after permitted retries"],
+            "scope": "R22 mapped-port reciprocal single-waveguide propagation",
+        }
     third_grids_passed = all(
         decision.get("third_grid_decision", {}).get("status", "accepted") == "accepted"
         for decision in column_decisions.values()
     )
     taper_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
     coupler_case = str(selection["candidates"]["s3-2x2"]["case_id"])
+    taper_ofat = False
+    coupler_ofat = False
+    if terminal.get("s2-single-waveguide") != "blocked-upstream-evidence":
+        taper_ofat = _ofat_passed(read_json(S2_SUMMARY), taper_case)
+    if terminal.get("s3-2x2") != "blocked-upstream-evidence":
+        coupler_ofat = _ofat_passed(read_json(S3_SUMMARY), coupler_case)
     candidate_decisions = evaluate_qualification(
-        taper_ofat_passed=_ofat_passed(read_json(S2_SUMMARY), taper_case),
-        taper_reverse_passed=reverse_decision.get("passed") is True,
-        coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
+        taper_ofat_passed=taper_ofat,
+        taper_reverse_passed=(
+            reverse_decision.get("passed") is True
+            if isinstance(reverse_decision, Mapping) else False
+        ),
+        coupler_ofat_passed=coupler_ofat,
         coupler_columns_converged=columns_passed and third_grids_passed,
         matrix_diagnostics_passed=matrices_passed,
-        taper_reverse_status=str(reverse_decision.get("status", "")),
+        taper_reverse_status=(
+            str(reverse_decision.get("status", ""))
+            if isinstance(reverse_decision, Mapping) else None
+        ),
+        candidate_terminal_statuses=terminal,
     )
-    candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
+    if reverse_decision is not None:
+        candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
     return {
         "rows": reused + campaign_rows,
         "column_decisions": column_decisions,
@@ -1923,7 +2597,17 @@ def _verified_publication_state(
     if not claim_root.is_dir():
         raise RuntimeError("publication requires durable invocation claims")
     campaign_rows = _publication_claim_rows(Path(output))
-    reused = _upstream_qualification_rows(selection)
+    evidence_provenance = audit_terminal_evidence(Path(output), selection)
+    reuse_audit = verify_reuse_ledger(selection)
+    status_audit = _upstream_status_audit(selection)
+    candidate_evidence = _candidate_evidence_statuses(reuse_audit, status_audit)
+    eligible_families = {
+        candidate for candidate, record in candidate_evidence.items()
+        if record.get("status") == "eligible"
+    }
+    if not eligible_families:
+        raise RuntimeError("S5 upstream evidence corruption blocks every publication path")
+    reused = _upstream_qualification_rows(selection, families=eligible_families)
     expected = reused + campaign_rows
     supplied = [dict(row) for row in rows]
     expected_by_key = {_claim_row_key(row): row for row in expected}
@@ -1933,7 +2617,17 @@ def _verified_publication_state(
     for key, expected_row in expected_by_key.items():
         if _canonical_json(supplied_by_key[key]) != _canonical_json(expected_row):
             raise RuntimeError("supplied publication row differs from verified frozen/claim row")
-    return _recomputed_qualification_state(selection, reused, campaign_rows)
+    terminal = {
+        candidate: "blocked-upstream-evidence"
+        for candidate, record in candidate_evidence.items()
+        if record.get("status") == "blocked-upstream-evidence"
+    }
+    state = _recomputed_qualification_state(
+        selection, reused, campaign_rows,
+        candidate_terminal_statuses=terminal,
+    )
+    state["evidence_provenance"] = evidence_provenance
+    return state
 
 
 def _finite_matrix(values: object, *, size: int = 4) -> bool:
@@ -2236,6 +2930,48 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
     return result, None
 
 
+def _ofat_metric_threshold(metric: str, condition: str) -> tuple[float, str] | None:
+    sampling = condition.startswith("sampling-")
+    if metric == "insertion_loss_db":
+        return (0.01 if sampling else 0.02), "dB"
+    if metric == "corrected_phase_drift_rad":
+        return 0.05, "rad"
+    if (
+        metric in {
+            "field_decay_ratio", "total_transmission", "reflectance",
+            "mode_purity", "power_balance_residual", "normalized_imbalance",
+            "split_fraction",
+        }
+        or metric.startswith("split_fraction:")
+    ):
+        return (0.01 if sampling else 0.02), "dimensionless"
+    return None
+
+
+def _ofat_plot_groups(
+    changes: list[Mapping[str, Any]],
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Group OFAT evidence into comparable threshold-normalized small multiples."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for source in changes:
+        family = str(source.get("family", ""))
+        condition = str(source.get("condition", ""))
+        metric = str(source.get("metric", ""))
+        change = _finite_number(source.get("change"))
+        threshold = _ofat_metric_threshold(metric, condition)
+        if not family or change is None or threshold is None:
+            continue
+        limit, units = threshold
+        groups.setdefault((family, metric), []).append({
+            **dict(source),
+            "absolute_change": abs(change),
+            "threshold": limit,
+            "native_units": units,
+            "threshold_utilization": abs(change) / limit,
+        })
+    return {key: value for key, value in sorted(groups.items())}
+
+
 def _write_qualification_plots(
     output: Path, *, rows: list[Mapping[str, Any]],
     column_decisions: Mapping[str, Mapping[str, Any]],
@@ -2275,28 +3011,49 @@ def _write_qualification_plots(
         ))
 
     ofat_rows, ofat_reason = _ofat_change_rows(rows)
-    finite_ofat_rows = [
-        item for item in ofat_rows if _finite_number(item.get("change")) is not None
-    ]
-    if ofat_reason is None and finite_ofat_rows:
-        figure, axis = plt.subplots(figsize=(11, 4), constrained_layout=True)
-        labels = [f"{item['family']}\n{item['condition']}\n{item['metric']}" for item in finite_ofat_rows]
-        axis.bar(range(len(finite_ofat_rows)), [item["change"] for item in finite_ofat_rows], color="#457b9d")
-        axis.axhline(0.0, color="black", linewidth=1)
-        axis.set_xticks(range(len(finite_ofat_rows)), labels, rotation=90, fontsize=7)
-        axis.set_ylabel("observed change (native metric units)")
-        axis.set_title("OFAT metric changes from verified central rows")
+    ofat_groups = _ofat_plot_groups(ofat_rows)
+    if ofat_reason is None and ofat_groups:
+        column_count = 3
+        row_count = math.ceil(len(ofat_groups) / column_count)
+        figure, axes = plt.subplots(
+            row_count, column_count,
+            figsize=(15, max(5, 3.15 * row_count)),
+            constrained_layout=True, squeeze=False,
+        )
+        for axis, ((family, metric), items) in zip(axes.flat, ofat_groups.items()):
+            values = [float(item["threshold_utilization"]) for item in items]
+            labels = [str(item["condition"]) for item in items]
+            axis.bar(
+                range(len(items)), values,
+                color=["#2a9d8f" if value <= 1.0 else "#e76f51" for value in values],
+            )
+            axis.axhline(1.0, color="black", linewidth=0.9, linestyle="--")
+            axis.set_xticks(range(len(items)), labels, rotation=45, ha="right", fontsize=7)
+            axis.set_ylabel("|change| / gate", fontsize=8)
+            short_family = "taper" if family == "s2-single-waveguide" else "coupler"
+            axis.set_title(f"{short_family}: {metric}", fontsize=9)
+            axis.grid(axis="y", alpha=0.2)
+        for axis in list(axes.flat)[len(ofat_groups):]:
+            axis.set_visible(False)
+        figure.suptitle(
+            "S5 OFAT changes by family and metric (threshold utilization; ≤1 passes)",
+            fontsize=13,
+        )
         path = output / "plots" / "ofat-metric-changes.png"
         _save_figure_atomic(figure, path)
         plt.close(figure)
         plots.append(_plot_entry(
-            output, path, semantic_description="OFAT metric changes from central evidence",
-            units="native metric units; metric identity encoded on x axis", rows=rows,
+            output, path,
+            semantic_description="Threshold-normalized OFAT metric changes faceted into readable family/metric small multiples",
+            units="dimensionless absolute-change/gate-threshold utilization (<=1 passes); native metric identity in each facet",
+            rows=rows,
         ))
     else:
         unavailable.append(_unavailable_plot(
             "ofat-metric-changes.png", semantic_description="OFAT metric changes from central evidence",
-            units="native metric units", reason=ofat_reason or "no finite OFAT metric changes are available", rows=rows,
+            units="dimensionless threshold utilization",
+            reason=ofat_reason or "no finite threshold-normalizable OFAT metric changes are available",
+            rows=rows,
         ))
 
     field_plot, field_unavailable = _render_candidate_field_comparison(output, rows, plt)
@@ -2461,7 +3218,11 @@ def _gate_rows(
     matrix_records: Mapping[int, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     gates: list[dict[str, Any]] = []
-    def add(candidate: str, condition: str, metric: str, value: object, threshold: str, units: str, source: str) -> None:
+    def add(
+        candidate: str, condition: str, metric: str, value: object,
+        threshold: str, units: str, source: str,
+        scope: str = "intended-input",
+    ) -> None:
         number = _finite_number(value)
         if number is None:
             passed = None
@@ -2475,20 +3236,34 @@ def _gate_rows(
             "candidate": candidate, "condition_or_column": condition,
             "gate_metric": metric, "observed_value_or_change": str(value),
             "threshold": threshold, "units": units, "source_reference": source,
+            "scope": scope,
             "status": "passed" if passed is True else "failed" if passed is False else "unavailable",
         })
     def add_status(
         candidate: str, condition: str, metric: str, observed: object,
         threshold: str, units: str, source: str, passed: bool | None,
+        scope: str = "intended-input",
     ) -> None:
         gates.append({
             "candidate": candidate, "condition_or_column": condition,
             "gate_metric": metric,
             "observed_value_or_change": str(observed),
             "threshold": threshold, "units": units,
-            "source_reference": source,
+            "source_reference": source, "scope": scope,
             "status": "passed" if passed is True else "failed" if passed is False else "unavailable",
         })
+    def row_scope(row: Mapping[str, Any]) -> str:
+        family = str(row.get("family_id", ""))
+        condition = str(row.get("condition", ""))
+        active_input = str(row.get("active_input", ""))
+        if condition in {*S2_OFAT_CONDITIONS, *S3_OFAT_CONDITIONS}:
+            return "OFAT"
+        if family == "s2-single-waveguide" and active_input == "out":
+            return "reverse/diagnostic"
+        if family == "s3-2x2" and active_input != "a_in":
+            return "matrix-column"
+        return "intended-input"
+
     def all_true(values: list[object]) -> bool | None:
         return all(value is True for value in values) if all(
             isinstance(value, bool) for value in values
@@ -2517,6 +3292,7 @@ def _gate_rows(
             "s3-2x2", port, "measurement validity", measurement_valid,
             "== true", "boolean", f"column_decisions.{port}.measurement_valid",
             measurement_valid if isinstance(measurement_valid, bool) else None,
+            "matrix-column",
         )
         for field, threshold, units in (
             ("corrected_phase_drift_rad", "<= 0.05", "rad"),
@@ -2526,7 +3302,10 @@ def _gate_rows(
             value = decision.get(field)
             if value is None:
                 continue
-            add("s3-2x2", port, field, value, threshold, units, f"column_decisions.{port}")
+            add(
+                "s3-2x2", port, field, value, threshold, units,
+                f"column_decisions.{port}", "matrix-column",
+            )
         low = next((
             row for row in rows if row.get("family_id") == "s3-2x2"
             and row.get("active_input") == port and int(row.get("resolution", -1)) == 18
@@ -2544,6 +3323,7 @@ def _gate_rows(
                     "== true for every frozen physical-port ledger", "boolean",
                     f"verified R{resolution} normalized row port_modal_ledgers",
                     coverage,
+                    "matrix-column",
                 )
             signatures = (low.get("channel_signature"), high.get("channel_signature"))
             identity_valid = (
@@ -2556,6 +3336,7 @@ def _gate_rows(
                 "matching" if identity_valid is True else "different" if identity_valid is False else "unavailable",
                 "identical nonempty R18/R22 channel signatures", "sha256 identity",
                 "verified R18/R22 normalized row channel_signature", identity_valid,
+                "matrix-column",
             )
             purity_usable = all_true([
                 low.get("mode_purity_usable"), high.get("mode_purity_usable"),
@@ -2564,6 +3345,7 @@ def _gate_rows(
                 "s3-2x2", port, "corrected mode-purity usability", purity_usable,
                 "== true at R18 and R22", "boolean",
                 "verified R18/R22 normalized rows mode_purity_usable", purity_usable,
+                "matrix-column",
             )
             nonnegative_flux = all_true([
                 low.get("nonnegative_reflection_accepted"),
@@ -2575,6 +3357,7 @@ def _gate_rows(
                 "s3-2x2", port, "nonnegative flux", nonnegative_flux,
                 "reflection and output-flux audits true at R18 and R22", "boolean",
                 "verified R18/R22 normalized row flux-sign audits", nonnegative_flux,
+                "matrix-column",
             )
             for field, threshold in GRID_LIMITS.items():
                 if field == "split_fraction":
@@ -2583,23 +3366,46 @@ def _gate_rows(
                         for channel in sorted(set(left) & set(right)):
                             a, b = _finite_number(left[channel]), _finite_number(right[channel])
                             if a is not None and b is not None:
-                                add("s3-2x2", port, f"split fraction {channel} grid change", abs(b - a), f"<= {threshold}", "dimensionless", "verified R18/R22 rows")
+                                add(
+                                    "s3-2x2", port,
+                                    f"split fraction {channel} grid change", abs(b - a),
+                                    f"<= {threshold}", "dimensionless",
+                                    "verified R18/R22 rows", "matrix-column",
+                                )
                     continue
                 a, b = _finite_number(low.get(field)), _finite_number(high.get(field))
                 if a is not None and b is not None:
                     difference = abs(_wrapped_phase_difference(a, b)) if field == "corrected_phase_rad" else abs(b - a)
-                    units = "rad" if field == "corrected_phase_rad" else "dimensionless"
-                    add("s3-2x2", port, f"{field} grid change", difference, f"<= {threshold}", units, "verified R18/R22 rows")
+                    units = (
+                        "rad" if field == "corrected_phase_rad"
+                        else "dB" if field == "insertion_loss_db"
+                        else "dimensionless"
+                    )
+                    add(
+                        "s3-2x2", port, f"{field} grid change", difference,
+                        f"<= {threshold}", units, "verified R18/R22 rows",
+                        "matrix-column",
+                    )
     for row in rows:
         family = str(row.get("family_id", ""))
         condition = f"{row.get('condition', '')}:R{row.get('resolution', '')}"
+        scope = row_scope(row)
         for field, threshold, units in (
             ("power_balance_residual", "<= 0.02", "dimensionless"),
             ("mode_purity", ">= 0.95", "dimensionless"),
             ("field_decay_ratio", "<= 0.001", "dimensionless"),
         ):
             if field in row:
-                add(family, condition, field, row[field], threshold, units, "normalized_row")
+                add(
+                    family, condition, field, row[field], threshold, units,
+                    "normalized_row", scope,
+                )
+        if "power_overshoot" in row:
+            add(
+                family, condition, "no raw power overshoot",
+                row["power_overshoot"], "<= 0.0", "dimensionless",
+                "normalized_row", scope,
+            )
     taper_forward = next((
         row for row in rows if row.get("family_id") == "s2-single-waveguide"
         and row.get("active_input") == "in" and row.get("condition") == "R22"
@@ -2622,13 +3428,14 @@ def _gate_rows(
         add_status(
             "s2-single-waveguide", "reverse R22", "measurement validity",
             reverse_status, "valid measurement evidence", "status",
-            "verified reverse rows", reverse_valid,
+            "verified reverse rows", reverse_valid, "reverse/diagnostic",
         )
         reverse_coverage = modal_coverage(taper_reverse)
         add_status(
             "s2-single-waveguide", "reverse R22", "R22 modal coverage",
             reverse_coverage, "== true for every frozen physical-port ledger", "boolean",
             "verified reverse R22 normalized row port_modal_ledgers", reverse_coverage,
+            "reverse/diagnostic",
         )
         reverse_purity_usable = taper_reverse.get("mode_purity_usable")
         add_status(
@@ -2636,6 +3443,7 @@ def _gate_rows(
             reverse_purity_usable, "== true", "boolean",
             "verified reverse R22 normalized row mode_purity_usable",
             reverse_purity_usable if isinstance(reverse_purity_usable, bool) else None,
+            "reverse/diagnostic",
         )
         reverse_nonnegative_flux = all_true([
             taper_reverse.get("nonnegative_reflection_accepted"),
@@ -2645,10 +3453,15 @@ def _gate_rows(
             "s2-single-waveguide", "reverse R22", "nonnegative flux",
             reverse_nonnegative_flux, "reflection and output-flux audits true", "boolean",
             "verified reverse R22 normalized row flux-sign audits", reverse_nonnegative_flux,
+            "reverse/diagnostic",
         )
         for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
             if field in reverse_from_rows:
-                add("s2-single-waveguide", "reverse R22", field, reverse_from_rows[field], threshold, "dimensionless", "verified reverse rows")
+                add(
+                    "s2-single-waveguide", "reverse R22", field,
+                    reverse_from_rows[field], threshold, "dimensionless",
+                    "verified reverse rows", "reverse/diagnostic",
+                )
     ofat_changes, _reason = _ofat_change_rows(rows)
     for change in ofat_changes:
         sampling = str(change["condition"]).startswith("sampling-")
@@ -2669,7 +3482,8 @@ def _gate_rows(
             source = f"{source}; {unavailable_reason}"
         add(
             change["family"], f"{change['condition']}:R{change['resolution']}", metric_label,
-            abs(value) if value is not None else "unavailable", f"<= {threshold}", units, source,
+            abs(value) if value is not None else "unavailable", f"<= {threshold}",
+            units, source, "OFAT",
         )
     authoritative_checks = _ofat_authoritative_checks()
     for family, conditions in (
@@ -2685,12 +3499,8 @@ def _gate_rows(
                 family, condition, "sampling field overlap",
                 overlap if overlap is not None else "unavailable", ">= 0.99", "dimensionless",
                 "upstream OFAT audit" if overlap is not None else "upstream OFAT audit; required field_overlap is missing or non-finite",
+                "OFAT",
             )
-    reverse = candidate_decisions.get("s2-single-waveguide", {}).get("reverse_decision", {})
-    if isinstance(reverse, Mapping):
-        for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
-            if field in reverse:
-                add("s2-single-waveguide", "reverse R22", field, reverse[field], threshold, "dimensionless", "reverse_decision")
     for resolution in (18, 22):
         record = matrix_records.get(resolution)
         if not isinstance(record, Mapping):
@@ -2706,7 +3516,11 @@ def _gate_rows(
             value = _finite_number(diagnostics.get(field))
             if value is None:
                 continue
-            add("s3-2x2", f"R{resolution}", field, value, f"<= {threshold}", "dimensionless", f"recomputed S matrix R{resolution}")
+            add(
+                "s3-2x2", f"R{resolution}", field, value,
+                f"<= {threshold}", "dimensionless",
+                f"recomputed S matrix R{resolution}", "reverse/diagnostic",
+            )
     for gate in gates:
         condition = str(gate["condition_or_column"]).split(":", 1)[0]
         check = authoritative_checks.get((str(gate["candidate"]), condition))
@@ -2761,6 +3575,7 @@ def _research_report(
     selection: Mapping[str, Any], candidate_decisions: Mapping[str, Mapping[str, Any]],
     matrix_records: Mapping[int, Mapping[str, Any]], invocation_count: int,
     plot_count: int, unavailable_plots: list[Mapping[str, Any]],
+    preregistration: Mapping[str, Any] | None = None,
 ) -> str:
     labels = {
         candidate: _candidate_label(candidate, decision)
@@ -2802,8 +3617,20 @@ def _research_report(
         "",
         f"- Frozen source commit: `{selection.get('stable_source_commit', 'unavailable')}`.",
         f"- Reuse-ledger entries: {len(selection.get('reuse_ledger', []))} hash-pinned files or bundles.",
+        "- Terminal claim and result-bundle hashes are published in `qualification-provenance.json`.",
         "",
     ])
+    preregistration = preregistration or {}
+    if preregistration.get("status") == "legacy-incomplete":
+        absent = ", ".join(map(str, preregistration.get("legacy_fields_absent", [])))
+        lines.extend([
+            "## Preregistration compatibility disclosure",
+            "",
+            "This executed campaign used the immutable legacy-incomplete S5 preregistration record. The original `qualification-selection.json` bytes and hash were preserved during offline republication.",
+            f"- Fields absent from that historical record: {absent}.",
+            "- Those omissions are disclosed, not reconstructed retroactively; the available frozen task filenames, input records, claim identities, result manifests, and declared bundle-member hashes were audited fail closed.",
+            "",
+        ])
     return "\n".join(lines)
 
 
@@ -2817,10 +3644,22 @@ def write_campaign_artifacts(
     output = Path(output).resolve()
     evidence_audit = verify_reuse_ledger(selection)
     if evidence_audit.get("passed") is not True:
-        raise RuntimeError(
-            "S5 reuse evidence audit failed: "
-            + "; ".join(str(error) for error in evidence_audit.get("errors", []))
-        )
+        candidate_evidence = _candidate_evidence_statuses(evidence_audit)
+        blocked = {
+            candidate for candidate, record in candidate_evidence.items()
+            if record.get("status") == "blocked-upstream-evidence"
+        }
+        disclosed = {
+            candidate for candidate, decision in candidate_decisions.items()
+            if isinstance(decision, Mapping)
+            and decision.get("status") == "blocked-upstream-evidence"
+        }
+        if not blocked or blocked != disclosed or len(blocked) == len(candidate_evidence):
+            raise RuntimeError(
+                "S5 reuse evidence audit failed: "
+                + "; ".join(str(error) for error in evidence_audit.get("errors", []))
+            )
+    preregistration = validate_qualification_selection(selection, allow_legacy=True)
     verified = _verified_publication_state(output, selection, rows)
     comparisons = (
         ("rows", rows, verified["rows"]),
@@ -2835,12 +3674,29 @@ def write_campaign_artifacts(
     column_decisions = verified["column_decisions"]
     matrix_records = verified["matrix_records"]
     candidate_decisions = verified["candidate_decisions"]
+    evidence_provenance = verified.get("evidence_provenance")
+    if not isinstance(evidence_provenance, Mapping):
+        evidence_provenance = {
+            "schema_version": 1,
+            "passed": False,
+            "selection": preregistration,
+            "claims": [],
+            "unavailable_reason": "publication state was supplied by a test double",
+        }
     output.mkdir(parents=True, exist_ok=True)
     concrete_plots, unavailable_plots = _write_qualification_plots(
         output, rows=rows, column_decisions=column_decisions,
         matrix_records=matrix_records,
     )
     ledger = list(selection.get("reuse_ledger", []))
+    write_json(output / "qualification-provenance.json", evidence_provenance)
+    gate_rows = _gate_rows(
+        rows, candidate_decisions, column_decisions, matrix_records,
+    )
+    gate_status_counts = {
+        status: sum(row.get("status") == status for row in gate_rows)
+        for status in ("passed", "failed", "unavailable")
+    }
     summary = {
         "schema_version": 1,
         "study_id": selection.get("study_id", STUDY_ID),
@@ -2858,6 +3714,13 @@ def write_campaign_artifacts(
         },
         "omitted_families": selection.get("omitted_families", {}),
         "gates": {"grid_limits": GRID_LIMITS, "physical_limits": PHYSICAL_LIMITS},
+        "gate_status_counts": gate_status_counts,
+        "preregistration": dict(evidence_provenance.get("selection", preregistration)),
+        "terminal_evidence": {
+            "passed": evidence_provenance.get("passed") is True,
+            "path": "qualification-provenance.json",
+            "sha256": sha256_file(output / "qualification-provenance.json"),
+        },
         "matrix_scopes": {
             f"R{resolution}": record.get("scope", "unavailable")
             for resolution, record in sorted(matrix_records.items())
@@ -2877,8 +3740,8 @@ def write_campaign_artifacts(
     write_json(output / "qualification-summary.json", summary)
     _write_csv(
         output / "qualification-gates.csv",
-        ["candidate", "condition_or_column", "gate_metric", "observed_value_or_change", "threshold", "units", "source_reference", "status"],
-        _gate_rows(rows, candidate_decisions, column_decisions, matrix_records),
+        ["candidate", "condition_or_column", "gate_metric", "observed_value_or_change", "threshold", "units", "scope", "source_reference", "status"],
+        gate_rows,
     )
     coefficient_fields = [
         field for port in PORT_ORDER for field in (f"{port}_real", f"{port}_imag")
@@ -2918,6 +3781,7 @@ def write_campaign_artifacts(
         _research_report(
             selection, candidate_decisions, matrix_records, invocation_count,
             len(concrete_plots), unavailable_plots,
+            evidence_provenance.get("selection", preregistration),
         ),
     )
     return concrete_plots
@@ -2978,22 +3842,51 @@ def _upstream_status_audit(selection: Mapping[str, Any]) -> dict[str, Any]:
         ("S4", S4_MANIFEST, S4_SUMMARY, "progressive-s4-parameter-laws"),
     )
     errors: list[str] = []
+    errors_by_candidate: dict[str, list[str]] = {
+        "s2-single-waveguide": [], "s3-2x2": [],
+    }
+
+    def record_error(message: str, stage: str) -> None:
+        errors.append(message)
+        targets = (
+            ("s2-single-waveguide",) if stage == "S2"
+            else ("s3-2x2",) if stage == "S3"
+            else tuple(errors_by_candidate)
+        )
+        for candidate in targets:
+            errors_by_candidate[candidate].append(message)
     stage_statuses: dict[str, dict[str, Any]] = {}
-    summaries = {"S2": read_json(S2_SUMMARY), "S3": read_json(S3_SUMMARY)}
+    summaries: dict[str, Mapping[str, Any]] = {}
     for stage, manifest_path, summary_path, campaign_id in stage_contracts:
-        manifest = read_json(manifest_path)
-        summary = read_json(summary_path)
+        try:
+            manifest = read_json(manifest_path)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            record_error(
+                f"{stage} campaign manifest is unavailable or malformed: {type(error).__name__}",
+                stage,
+            )
+            manifest = {}
+        try:
+            summary = read_json(summary_path)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            record_error(
+                f"{stage} summary is unavailable or malformed: {type(error).__name__}",
+                stage,
+            )
+            summary = {}
+        if stage in {"S2", "S3"} and isinstance(summary, Mapping):
+            summaries[stage] = summary
         stage_statuses[stage] = {
             "manifest_status": manifest.get("status"),
             "manifest_campaign_id": manifest.get("campaign_id"),
             "summary_campaign_id": summary.get("campaign_id"),
         }
         if manifest.get("status") != "completed":
-            errors.append(f"{stage} campaign manifest is not completed")
+            record_error(f"{stage} campaign manifest is not completed", stage)
         if manifest.get("campaign_id") != campaign_id:
-            errors.append(f"{stage} campaign manifest identity differs")
+            record_error(f"{stage} campaign manifest identity differs", stage)
         if summary.get("campaign_id") != campaign_id:
-            errors.append(f"{stage} summary identity differs")
+            record_error(f"{stage} summary identity differs", stage)
 
     reused_statuses: list[dict[str, Any]] = []
     for entry in selection["reuse_ledger"]:
@@ -3006,9 +3899,10 @@ def _upstream_status_audit(selection: Mapping[str, Any]) -> dict[str, Any]:
                 str(entry["condition"]), int(entry["resolution"]),
             )
         except (KeyError, StopIteration, TypeError, ValueError):
-            errors.append(
+            record_error(
                 f"{stage} reused result row is missing: "
-                f"{entry.get('case_id')} {entry.get('condition')} R{entry.get('resolution')}"
+                f"{entry.get('case_id')} {entry.get('condition')} R{entry.get('resolution')}",
+                stage,
             )
             continue
         status = str(row.get("status", ""))
@@ -3021,13 +3915,15 @@ def _upstream_status_audit(selection: Mapping[str, Any]) -> dict[str, Any]:
             "status": status,
         })
         if status not in {"accepted", "rejected-physics"}:
-            errors.append(
+            record_error(
                 f"{stage} reused result has disallowed status {status!r}: "
-                f"{entry['condition']} R{entry['resolution']}"
+                f"{entry['condition']} R{entry['resolution']}", stage,
             )
     return {
         "passed": not errors,
         "errors": errors,
+        "errors_by_candidate": errors_by_candidate,
+        "global_errors": [],
         "stages": stage_statuses,
         "reused_result_statuses": reused_statuses,
     }
@@ -3105,22 +4001,30 @@ def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
                 "directions_valid": directions_valid,
             })
 
-    s2_task = next(task for task in tasks if task.family_id == "s2-single-waveguide")
-    if s2_task.record["geometry"] != frozen_s2["geometry"]:
+    s2_task = next(
+        (task for task in tasks if task.family_id == "s2-single-waveguide"), None
+    )
+    if s2_task is not None and s2_task.record["geometry"] != frozen_s2["geometry"]:
         errors.append("reverse taper geometry differs from the frozen S2 device")
     s3_tasks = [task for task in tasks if task.family_id == "s3-2x2"]
-    try:
-        s3_geometry = s3.preflight_s_matrix_columns(
-            {"s3-varying-gap-coupler": frozen_s3}, s3_tasks
-        )
-    except Exception as error:
+    if s3_tasks:
+        try:
+            s3_geometry = s3.preflight_s_matrix_columns(
+                {"s3-varying-gap-coupler": frozen_s3}, s3_tasks
+            )
+        except Exception as error:
+            s3_geometry = {
+                "passed": False,
+                "solver_invocations": 0,
+                "error": f"{type(error).__name__}: {error}",
+            }
+        if s3_geometry.get("passed") is not True:
+            errors.append("S3 qualification source geometry or port preflight failed")
+    else:
         s3_geometry = {
-            "passed": False,
-            "solver_invocations": 0,
-            "error": f"{type(error).__name__}: {error}",
+            "passed": True, "solver_invocations": 0,
+            "skipped": "candidate blocked-upstream-evidence",
         }
-    if s3_geometry.get("passed") is not True:
-        errors.append("S3 qualification source geometry or port preflight failed")
     return {
         "passed": not errors,
         "errors": errors,
@@ -3183,17 +4087,34 @@ def preflight_campaign(output: Path) -> dict[str, Any]:
             output, output / "campaign-manifest.json", HARD_INVOCATION_LIMIT
         )
         existing = dict(read_json(output / "campaign-manifest.json"))
-    selection = build_qualification_selection()
+    if existing is not None:
+        selection = read_json(output / "qualification-selection.json")
+        try:
+            preregistration = validate_qualification_selection(
+                selection, allow_legacy=True,
+            )
+        except RuntimeError as error:
+            raise RuntimeError(f"qualification selection is immutable: {error}") from error
+    else:
+        selection = build_qualification_selection()
+        preregistration = validate_qualification_selection(selection)
     tasks = build_initial_tasks(selection)
     if len(tasks) != 4 or int(selection["planned_initial_solves"]) != len(tasks):
         raise RuntimeError("S5 initial solve schedule differs from the frozen four-task plan")
     evidence = verify_reuse_ledger(selection)
     statuses = _upstream_status_audit(selection)
-    task_records = _task_record_audit(tasks)
-    if evidence.get("passed") is not True:
-        raise RuntimeError("S5 reuse evidence audit failed: " + "; ".join(evidence["errors"]))
-    if statuses.get("passed") is not True:
-        raise RuntimeError("S5 upstream status audit failed: " + "; ".join(statuses["errors"]))
+    candidate_evidence = _candidate_evidence_statuses(evidence, statuses)
+    eligible_tasks = _eligible_tasks(tasks, candidate_evidence)
+    if not eligible_tasks:
+        failures = [
+            reason for value in candidate_evidence.values()
+            for reason in value.get("failure_reasons", [])
+        ]
+        raise RuntimeError(
+            "S5 upstream evidence corruption blocks every candidate: "
+            + "; ".join(dict.fromkeys(failures))
+        )
+    task_records = _task_record_audit(eligible_tasks)
     if task_records.get("passed") is not True:
         raise RuntimeError("S5 task-record preflight failed: " + "; ".join(task_records["errors"]))
 
@@ -3231,6 +4152,8 @@ def preflight_campaign(output: Path) -> dict[str, Any]:
             "solver_invocations": 0,
             "evidence_audit": evidence,
             "upstream_status_audit": statuses,
+            "candidate_evidence_statuses": candidate_evidence,
+            "preregistration_audit": preregistration,
             "task_record_audit": task_records,
         },
     })
@@ -3242,12 +4165,53 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--preflight-only", action="store_true")
+    parser.add_argument("--republish-only", action="store_true")
     return parser
+
+
+def republish_campaign(output: Path) -> dict[str, Any]:
+    """Rebuild derived terminal artifacts from verified claims without a solver adapter."""
+    output = Path(output).resolve()
+    manifest = _require_resumable_output(output)
+    if manifest is None or manifest.get("status") != "completed":
+        raise RuntimeError("offline republication requires a completed S5 campaign")
+    selection = read_json(output / "qualification-selection.json")
+    validate_qualification_selection(selection, allow_legacy=True)
+    campaign_rows = _publication_claim_rows(output)
+    invocation_count = len(list((output / "invocation-claims").glob("*.json")))
+    if (
+        int(manifest.get("solver_invocations", -1)) != invocation_count
+        or int(manifest.get("recorded_runs", -1)) != len(campaign_rows)
+    ):
+        raise RuntimeError("completed manifest and durable claim ledger counts differ")
+    reused = _upstream_qualification_rows(selection)
+    state = _recomputed_qualification_state(selection, reused, campaign_rows)
+    write_json(output / "qualification-analysis.json", state)
+    inventory = write_campaign_artifacts(
+        output, selection=selection, rows=state["rows"],
+        column_decisions=state["column_decisions"],
+        matrix_records=state["matrix_records"],
+        candidate_decisions=state["candidate_decisions"],
+        invocation_count=invocation_count,
+    )
+    verify_plot_inventory(inventory)
+    return {
+        "status": "completed",
+        "solver_invocations": invocation_count,
+        "output": str(output),
+        "candidate_decisions": state["candidate_decisions"],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     output = args.output.resolve()
+    if args.preflight_only and args.republish_only:
+        raise RuntimeError("--preflight-only and --republish-only are mutually exclusive")
+    if args.republish_only:
+        result = republish_campaign(output)
+        print(json.dumps(result, sort_keys=True))
+        return 0
     manifest = preflight_campaign(output)
     if args.preflight_only:
         if (output / "invocation-claims").exists():
@@ -3271,8 +4235,14 @@ def main(argv: list[str] | None = None) -> int:
     manifest["started_unix"] = manifest.get("started_unix", time.time())
     write_json(manifest_path, manifest)
     solve_task = _solver_adapter(output)
+    candidate_evidence = manifest.get("preflight", {}).get(
+        "candidate_evidence_statuses", {}
+    )
+    initial_tasks = build_initial_tasks(selection)
+    if isinstance(candidate_evidence, Mapping):
+        initial_tasks = _eligible_tasks(initial_tasks, candidate_evidence)
     execute_tasks(
-        output, manifest_path, build_initial_tasks(selection), solve_task
+        output, manifest_path, initial_tasks, solve_task
     )
     analysis = _analyze_campaign(
         output, manifest_path, selection, solve_task

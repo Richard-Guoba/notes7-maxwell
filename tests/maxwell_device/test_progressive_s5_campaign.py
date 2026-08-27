@@ -1216,6 +1216,7 @@ def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path, monkeypatch):
     required = {
         "qualification-summary.json",
         "qualification-gates.csv",
+        "qualification-provenance.json",
         "s-matrix-columns.csv",
         "research-report.md",
         "plot-inventory.json",
@@ -1840,3 +1841,314 @@ def test_claim_invocation_rejects_wrong_case_for_canonical_original_and_retry(tm
 
     with pytest.raises(RuntimeError, match="noncanonical claim case"):
         s5.claim_invocation(tmp_path, manifest, forged, hard_limit=24)
+
+
+def test_selection_preregisters_tasks_policy_gates_scope_and_runtime_identity():
+    s5 = _module()
+
+    selection = s5.build_qualification_selection()
+    audit = s5.validate_qualification_selection(selection)
+
+    assert selection["schema_version"] == 2
+    assert selection["physical_port_order"] == ["a_in", "b_in", "a_out", "b_out"]
+    assert [task["active_input"] for task in selection["initial_tasks"]] == [
+        "out", "b_in", "a_out", "b_out",
+    ]
+    assert all(len(task["canonical_task_sha256"]) == 64 for task in selection["initial_tasks"])
+    assert all(len(task["input_record_sha256"]) == 64 for task in selection["initial_tasks"])
+    assert selection["adaptive_task_policy"] == {
+        "eligible_active_inputs": ["b_in", "a_out", "b_out"],
+        "maximum_tasks": 2,
+        "ranking_metric": "maximum per-column power/common-gauge complex reciprocity contribution",
+        "ranking_order": "descending",
+        "resolution": 14,
+        "schedule_only_after_all_R18_R22_columns_accept": True,
+        "tie_break_port_order": ["a_in", "b_in", "a_out", "b_out"],
+    }
+    assert selection["gate_thresholds"]["no_raw_power_overshoot_max"] == 0.0
+    assert selection["gate_thresholds"]["insertion_loss_grid_drift_max_db"] == 0.05
+    assert selection["gate_thresholds"]["sampling_field_overlap_min"] == 0.99
+    assert selection["reporting_scope"]["matrix"] == "physical-port band-1 common-gauge S matrix"
+    assert selection["environment_identity"]["interpreter"] == s5.EXPECTED_INTERPRETER
+    assert len(selection["analysis_source_identity"]["sha256"]) == 64
+    assert audit["status"] == "complete"
+    assert audit["passed"] is True
+
+
+@pytest.mark.parametrize(
+    ("field", "mutate"),
+    [
+        ("initial_tasks", lambda value: value[:-1]),
+        ("physical_port_order", lambda value: list(reversed(value))),
+        ("gate_thresholds", lambda value: {**value, "power_balance_residual_max": 0.2}),
+        ("reporting_scope", lambda value: {**value, "matrix": "full operator"}),
+        ("environment_identity", lambda value: {**value, "interpreter": "/wrong/python"}),
+        ("analysis_source_identity", lambda value: {**value, "sha256": "0" * 64}),
+    ],
+)
+def test_selection_validation_rejects_preregistration_drift(field, mutate):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    selection[field] = mutate(selection[field])
+
+    with pytest.raises(RuntimeError, match="preregistration"):
+        s5.validate_qualification_selection(selection)
+
+
+def test_legacy_selection_audit_discloses_every_absent_preregistration_field():
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    for field in s5.REQUIRED_PREREGISTRATION_FIELDS:
+        selection.pop(field, None)
+    selection["schema_version"] = 1
+
+    audit = s5.validate_qualification_selection(selection, allow_legacy=True)
+
+    assert audit["passed"] is True
+    assert audit["status"] == "legacy-incomplete"
+    assert audit["legacy_fields_absent"] == list(s5.REQUIRED_PREREGISTRATION_FIELDS)
+
+
+def test_new_claim_binds_frozen_selection_task_and_input_record_hashes(tmp_path):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    task = s5.build_initial_tasks(selection)[0]
+    s5.freeze_selection(tmp_path / "qualification-selection.json", selection)
+    s5._materialize_initial_inputs(tmp_path, s5.build_initial_tasks(selection), resumable=False)
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+
+    claim = s5.read_json(s5._invocation_claim_path(tmp_path, task))
+    assert claim["schema_version"] == 2
+    assert claim["selection_sha256"] == s5._selection_sha256(selection)
+    assert claim["canonical_task_sha256"] == s5._task_record_sha256(task)
+    assert claim["input_record_sha256"] == s5._input_record_sha256(task.record)
+    assert len(claim["input_file_sha256"]) == 64
+
+
+def test_permanent_legacy_claims_fail_closed_against_bundles_and_publish_hash_ledger():
+    s5 = _module()
+    output = s5.DEFAULT_OUTPUT
+    selection = s5.read_json(output / "qualification-selection.json")
+
+    ledger = s5.audit_terminal_evidence(output, selection)
+
+    assert ledger["passed"] is True
+    assert ledger["selection"]["status"] == "legacy-incomplete"
+    assert ledger["selection"]["sha256"] == "e5c80132a982145b93cd3e3f3b9754af3a46e3b06d8b66c7cd5bdc33643e9f9e"
+    assert len(ledger["claims"]) == 4
+    assert all(item["row_reconstruction_matches"] is True for item in ledger["claims"])
+    assert all(item["claim_filename_matches"] is True for item in ledger["claims"])
+    assert all(item["bundle_members_verified"] is True for item in ledger["claims"])
+    assert all("canonical_task_sha256" in item["legacy_claim_fields_absent"] for item in ledger["claims"])
+
+
+def test_terminal_evidence_rejects_a_claim_row_that_differs_from_result_json(tmp_path):
+    s5 = _module()
+    source = s5.DEFAULT_OUTPUT
+    selection = s5.read_json(source / "qualification-selection.json")
+    (tmp_path / "invocation-claims").mkdir()
+    claim_path = sorted((source / "invocation-claims").glob("*.json"))[0]
+    claim = s5.read_json(claim_path)
+    claim["row"]["total_transmission"] = 0.123456789
+    s5.write_json(tmp_path / "invocation-claims" / claim_path.name, claim)
+
+    with pytest.raises(RuntimeError, match="reconstructed normalized row"):
+        s5.audit_terminal_evidence(tmp_path, selection)
+
+
+def test_publication_repairs_completed_retry_crash_window_without_accepting_forgery(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    retry = task._replace(condition=f"retry-{task.active_input}-1")
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    s5.claim_invocation(tmp_path, manifest, retry, hard_limit=24)
+    retry_path = s5._invocation_claim_path(tmp_path, retry)
+    retry_claim = s5.read_json(retry_path)
+    retry_claim.update({
+        "state": "completed",
+        "completed_unix": retry_claim["claimed_unix"] + 1.0,
+        "row": s5._normalize_task_row(retry, {"status": "accepted"}),
+    })
+    s5.write_json(retry_path, retry_claim)
+
+    published = s5._publication_claim_rows(tmp_path)
+
+    repaired = s5.read_json(s5._invocation_claim_path(tmp_path, task))
+    assert repaired["state"] == "superseded"
+    assert repaired["superseded_by"] == retry_path.name
+    assert [row["condition"] for row in published] == [retry.condition]
+
+
+def test_candidate_scoped_upstream_blocking_skips_only_dependent_tasks():
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    statuses = s5._candidate_evidence_statuses({
+        "errors_by_candidate": {
+            "s2-single-waveguide": ["S2 bundle hash mismatch"],
+            "s3-2x2": [],
+        },
+        "global_errors": [],
+    })
+
+    tasks = s5._eligible_tasks(s5.build_initial_tasks(selection), statuses)
+
+    assert statuses["s2-single-waveguide"]["status"] == "blocked-upstream-evidence"
+    assert statuses["s3-2x2"]["status"] == "eligible"
+    assert {task.family_id for task in tasks} == {"s3-2x2"}
+
+
+def test_terminal_labels_distinguish_blocked_evidence_and_exhausted_solver_failure():
+    s5 = _module()
+
+    blocked = s5.evaluate_qualification(
+        taper_ofat_passed=True, taper_reverse_passed=True,
+        coupler_ofat_passed=True, coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+        candidate_terminal_statuses={
+            "s2-single-waveguide": "blocked-upstream-evidence",
+            "s3-2x2": "failed",
+        },
+    )
+
+    assert blocked["s2-single-waveguide"]["status"] == "blocked-upstream-evidence"
+    assert blocked["s2-single-waveguide"]["function_qualified"] is False
+    assert blocked["s3-2x2"]["status"] == "failed"
+    assert blocked["s3-2x2"]["matrix_status"] == "failed"
+
+
+def test_gate_rows_export_scope_overshoot_db_units_and_one_reverse_diagnostic_pair():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    high["insertion_loss_db"] = 0.04
+    for resolution, row in ((18, low), (22, high)):
+        row.update({
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "grid", "active_input": "a_in", "resolution": resolution,
+        })
+    forward, reverse = _taper_pair()
+    forward.update({
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": "R22",
+    })
+    reverse.update({
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": "reverse-out",
+    })
+    reverse_decision = s5.evaluate_reverse_taper(forward, reverse)
+    gates = s5._gate_rows(
+        [low, high, forward, reverse],
+        {"s2-single-waveguide": {"reverse_decision": reverse_decision}},
+        {"a_in": s5.evaluate_s_column(low, high)}, {},
+    )
+
+    assert gates and all(gate["scope"] in {
+        "intended-input", "matrix-column", "reverse/diagnostic", "OFAT",
+    } for gate in gates)
+    overshoot = [gate for gate in gates if gate["gate_metric"] == "no raw power overshoot"]
+    assert len(overshoot) == 4
+    assert all(gate["threshold"] == "<= 0.0" for gate in overshoot)
+    insertion = next(gate for gate in gates if gate["gate_metric"] == "insertion_loss_db grid change")
+    assert insertion["units"] == "dB"
+    assert insertion["scope"] == "matrix-column"
+    assert sum(gate["gate_metric"] == "power_reciprocity_difference" for gate in gates) == 1
+    assert sum(gate["gate_metric"] == "reciprocal_propagation_error" for gate in gates) == 1
+
+
+def test_ofat_plot_values_are_threshold_normalized_and_grouped_by_family_metric():
+    s5 = _module()
+    changes = [
+        {"family": "s2-single-waveguide", "condition": "pml-low", "metric": "insertion_loss_db", "change": 0.01},
+        {"family": "s2-single-waveguide", "condition": "pml-high", "metric": "insertion_loss_db", "change": -0.02},
+        {"family": "s3-2x2", "condition": "sampling-193", "metric": "mode_purity", "change": 0.005},
+    ]
+
+    groups = s5._ofat_plot_groups(changes)
+
+    assert list(groups) == [
+        ("s2-single-waveguide", "insertion_loss_db"),
+        ("s3-2x2", "mode_purity"),
+    ]
+    assert [item["threshold_utilization"] for item in groups[("s2-single-waveguide", "insertion_loss_db")]] == [
+        pytest.approx(0.5), pytest.approx(1.0),
+    ]
+    assert groups[("s3-2x2", "mode_purity")][0]["threshold_utilization"] == pytest.approx(0.5)
+
+
+def test_republish_only_cli_never_activates_the_solver(tmp_path, monkeypatch):
+    s5 = _module()
+    events = []
+    monkeypatch.setattr(
+        s5, "republish_campaign",
+        lambda output: events.append(("republished", output)) or {
+            "status": "completed", "solver_invocations": 4,
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(
+        s5, "_solver_adapter",
+        lambda _output: (_ for _ in ()).throw(AssertionError("solver activated")),
+    )
+
+    assert s5.main(["--output", str(tmp_path), "--republish-only"]) == 0
+    assert events == [("republished", tmp_path.resolve())]
+
+
+def test_preflight_records_one_blocked_candidate_and_audits_only_eligible_tasks(
+    tmp_path, monkeypatch,
+):
+    s5 = _module()
+    audited = []
+    monkeypatch.setattr(s5, "verify_reuse_ledger", lambda _selection: {
+        "passed": False,
+        "errors": ["S2 immutable bundle hash changed"],
+        "errors_by_candidate": {
+            "s2-single-waveguide": ["S2 immutable bundle hash changed"],
+            "s3-2x2": [],
+        },
+        "global_errors": [],
+    })
+    monkeypatch.setattr(s5, "_upstream_status_audit", lambda _selection: {
+        "passed": True, "errors": [],
+        "errors_by_candidate": {
+            "s2-single-waveguide": [], "s3-2x2": [],
+        },
+        "global_errors": [],
+    })
+    monkeypatch.setattr(
+        s5, "_task_record_audit",
+        lambda tasks: audited.extend(task.family_id for task in tasks) or {
+            "passed": True, "errors": [], "tasks": [],
+        },
+    )
+
+    manifest = s5.preflight_campaign(tmp_path / "s5")
+
+    statuses = manifest["preflight"]["candidate_evidence_statuses"]
+    assert statuses["s2-single-waveguide"]["status"] == "blocked-upstream-evidence"
+    assert statuses["s3-2x2"]["status"] == "eligible"
+    assert set(audited) == {"s3-2x2"}
+
+
+def test_recomputed_state_labels_exhausted_complementary_solver_failure():
+    s5 = _module()
+    selection = s5.read_json(s5.DEFAULT_OUTPUT / "qualification-selection.json")
+    reused = s5._upstream_qualification_rows(selection)
+    campaign_rows = s5._publication_claim_rows(s5.DEFAULT_OUTPUT)
+    failed = [dict(row) for row in campaign_rows]
+    failed_column = next(row for row in failed if row["active_input"] == "b_in")
+    failed_column.update({
+        "status": "failed", "failure_class": "solver-invocation-failure",
+        "failure_reasons": "synthetic exhausted failure",
+    })
+
+    state = s5._recomputed_qualification_state(selection, reused, failed)
+
+    assert state["candidate_decisions"]["s3-2x2"]["status"] == "failed"
+    assert state["candidate_decisions"]["s3-2x2"]["matrix_status"] == "failed"
+    assert state["matrix_records"] == {}
