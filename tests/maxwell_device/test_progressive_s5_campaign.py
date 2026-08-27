@@ -1093,7 +1093,7 @@ def test_full_cli_refuses_before_solver_when_publication_is_unavailable(
     assert s5.read_json(output / "campaign-manifest.json")["solver_invocations"] == 0
 
 
-def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path):
+def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path, monkeypatch):
     s5 = _module()
     selection = s5.build_qualification_selection()
     decisions = {
@@ -1144,6 +1144,14 @@ def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path):
         }
         for resolution in (18, 22)
     }
+    monkeypatch.setattr(
+        s5,
+        "_verified_publication_state",
+        lambda _output, _selection, _rows: {
+            "rows": rows, "column_decisions": column_decisions,
+            "matrix_records": matrix_records, "candidate_decisions": decisions,
+        },
+    )
 
     inventory = s5.write_campaign_artifacts(
         tmp_path,
@@ -1205,3 +1213,110 @@ def test_artifact_publication_refuses_unverified_reuse_evidence(tmp_path):
             candidate_decisions={},
             invocation_count=0,
         )
+
+
+def test_reconcile_claim_rows_rejects_cached_row_that_differs_from_completed_claim(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    row = s5._normalize_task_row(task, {"status": "accepted", "total_transmission": 0.99})
+    s5.complete_invocation_claim(tmp_path, task, row)
+    cached = dict(row)
+    cached["total_transmission"] = 0.5
+
+    with pytest.raises(RuntimeError, match="differs from completed durable claim"):
+        s5.reconcile_claim_rows(tmp_path, [cached])
+
+
+def test_ofat_changes_use_matching_family_case_and_resolution_baseline():
+    s5 = _module()
+    rows = [
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "grid", "active_input": "a_in", "resolution": 18,
+            "status": "accepted", "total_transmission": 0.80, "reflectance": 0.10,
+            "mode_purity": 0.80, "power_balance_residual": 0.10,
+            "insertion_loss_db": 1.0,
+        },
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "grid", "active_input": "a_in", "resolution": 22,
+            "status": "accepted", "total_transmission": 0.98, "reflectance": 0.01,
+            "mode_purity": 0.99, "power_balance_residual": 0.01,
+            "insertion_loss_db": 0.1,
+        },
+    ]
+    rows.extend({
+        "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+        "condition": condition, "active_input": "a_in", "resolution": 22,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "insertion_loss_db": 0.1,
+    } for condition in s5.S3_OFAT_CONDITIONS)
+    rows.extend({
+        "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+        "condition": condition, "active_input": "in", "resolution": 18,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "insertion_loss_db": 0.1,
+    } for condition in ("R18", *s5.S2_OFAT_CONDITIONS))
+
+    changes, reason = s5._ofat_change_rows(rows)
+
+    assert reason is None
+    coupler = next(item for item in changes if item["family"] == "s3-2x2" and item["metric"] == "total_transmission")
+    assert coupler["baseline_resolution"] == 22
+    assert coupler["change"] == pytest.approx(0.01)
+
+
+def test_matrix_unavailable_reason_rejects_missing_diagnostics():
+    s5 = _module()
+    matrix = [[1.0 if row == column else 0.0 for column in range(4)] for row in range(4)]
+
+    reason = s5._matrix_unavailable_reason({
+        "port_order": list(s5.PORT_ORDER), "matrix_real": matrix, "matrix_imag": matrix,
+        "matrix_magnitude": matrix, "matrix_phase_rad": matrix,
+    })
+
+    assert reason == "matrix diagnostics are missing or malformed"
+
+
+def test_publication_rejects_tampered_supplied_matrix_or_decision(tmp_path, monkeypatch):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    trusted = {
+        "rows": [], "column_decisions": {}, "matrix_records": {},
+        "candidate_decisions": {"s2-single-waveguide": {"status": "trusted"}},
+    }
+    monkeypatch.setattr(
+        s5, "_verified_publication_state", lambda _output, _selection, _rows: trusted,
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match="supplied matrix records differ"):
+        s5.write_campaign_artifacts(
+            tmp_path / "matrix", selection=selection, rows=[], column_decisions={},
+            matrix_records={18: {}}, candidate_decisions=trusted["candidate_decisions"],
+            invocation_count=0,
+        )
+    with pytest.raises(RuntimeError, match="supplied candidate decisions differ"):
+        s5.write_campaign_artifacts(
+            tmp_path / "decision", selection=selection, rows=[], column_decisions={},
+            matrix_records={}, candidate_decisions={"s2-single-waveguide": {"status": "tampered"}},
+            invocation_count=0,
+        )
+
+
+def test_gate_utilization_rows_use_observed_thresholds_and_limit_direction():
+    s5 = _module()
+    utilization = s5._gate_utilization_rows([
+        {"candidate": "s3-2x2", "condition_or_column": "a_in", "gate_metric": "power residual", "observed_value_or_change": "0.01", "threshold": "<= 0.02", "units": "dimensionless", "status": "passed"},
+        {"candidate": "s3-2x2", "condition_or_column": "a_in", "gate_metric": "mode purity", "observed_value_or_change": "0.99", "threshold": ">= 0.95", "units": "dimensionless", "status": "passed"},
+    ])
+
+    assert utilization == [
+        {"label": "a_in: power residual", "utilization": 0.5, "direction": "upper"},
+        {"label": "a_in: mode purity", "utilization": pytest.approx(0.95 / 0.99), "direction": "lower"},
+    ]

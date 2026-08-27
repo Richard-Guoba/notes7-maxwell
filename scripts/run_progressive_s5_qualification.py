@@ -912,15 +912,23 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
     claim_root = Path(output) / "invocation-claims"
     if not claim_root.is_dir():
         return list(indexed.values())
+    claim_keys: set[tuple[str, str, str, str, int]] = set()
     for path in sorted(claim_root.glob("*.json")):
         claim = read_json(path)
         key = _claim_row_key(claim)
-        if key in indexed:
-            continue
+        claim_keys.add(key)
         saved = claim.get("row")
         if claim.get("state") == "completed" and isinstance(saved, Mapping):
+            if _claim_row_key(saved) != key:
+                raise RuntimeError("completed durable claim row identity differs from its claim")
+            if key in indexed and json.dumps(
+                indexed[key], sort_keys=True, separators=(",", ":"), allow_nan=False
+            ) != json.dumps(dict(saved), sort_keys=True, separators=(",", ":"), allow_nan=False):
+                raise RuntimeError("cached S5 row differs from completed durable claim")
             indexed[key] = dict(saved)
             continue
+        if key in indexed:
+            raise RuntimeError("cached S5 row lacks a completed durable claim")
         indexed[key] = {
             "family_id": str(claim["family_id"]),
             "case_id": str(claim["case_id"]),
@@ -932,6 +940,9 @@ def reconcile_claim_rows(output: Path, rows: list[dict[str, Any]]) -> list[dict[
             "failure_reasons": "claimed invocation was interrupted before a result was recorded",
             "result_directory": str(path.parent),
         }
+    unclaimed = set(indexed) - claim_keys
+    if unclaimed:
+        raise RuntimeError("cached S5 row lacks a durable invocation claim")
     return list(indexed.values())
 
 
@@ -1543,6 +1554,125 @@ def _analyze_campaign(
     return state
 
 
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _recomputed_qualification_state(
+    selection: Mapping[str, Any], reused: list[dict[str, Any]],
+    campaign_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Derive publication conclusions afresh from verified normalized rows only."""
+    latest = _latest_rows(campaign_rows)
+    s3_rows = [row for row in reused + latest if row.get("family_id") == "s3-2x2"]
+    pair_rows: dict[int, list[dict[str, Any]]] = {18: [], 22: []}
+    column_decisions: dict[str, dict[str, Any]] = {}
+    for port in PORT_ORDER:
+        low = next(
+            row for row in s3_rows
+            if row.get("active_input") == port and int(row.get("resolution", -1)) == 18
+        )
+        high = next(
+            row for row in s3_rows
+            if row.get("active_input") == port and int(row.get("resolution", -1)) == 22
+        )
+        low, high, decision = _apply_s3_pair_evidence(low, high)
+        pair_rows[18].append(low)
+        pair_rows[22].append(high)
+        column_decisions[port] = decision
+    raw_matrices: dict[int, dict[str, Any]] = {}
+    for resolution in (18, 22):
+        try:
+            raw_matrices[resolution] = assemble_grid_s_matrix(pair_rows[resolution], resolution)
+        except (KeyError, TypeError, ValueError) as error:
+            for decision in column_decisions.values():
+                decision.setdefault("failure_reasons", []).append(
+                    f"R{resolution} matrix assembly failed: {error}"
+                )
+                decision["converged"] = False
+                if decision.get("status") == "accepted":
+                    decision["status"] = "measurement-invalid"
+    if 22 in raw_matrices:
+        for port, score in reciprocity_contributions(raw_matrices[22]).items():
+            column_decisions[port]["reciprocity_score"] = score
+    matrices_passed = (
+        set(raw_matrices) == {18, 22}
+        and all(record["diagnostics"].get("passed") is True for record in raw_matrices.values())
+    )
+    columns_passed = matrices_passed and all(
+        decision.get("status") == "accepted" and decision.get("converged") is True
+        for decision in column_decisions.values()
+    )
+    for port in ("b_in", "a_out", "b_out"):
+        third = next((
+            row for row in latest
+            if row.get("family_id") == "s3-2x2" and row.get("active_input") == port
+            and int(row.get("resolution", -1)) == 14
+        ), None)
+        if third is not None:
+            r18 = next(row for row in pair_rows[18] if row.get("active_input") == port)
+            _low, _high, third_decision = _apply_s3_pair_evidence(third, r18)
+            column_decisions[port]["third_grid_decision"] = third_decision
+    taper_forward = next(
+        row for row in reused
+        if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "in" and row.get("condition") == "R22"
+    )
+    taper_reverse = next(
+        row for row in latest if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "out" and int(row.get("resolution", -1)) == 22
+    )
+    reverse_decision = evaluate_reverse_taper(taper_forward, taper_reverse)
+    third_grids_passed = all(
+        decision.get("third_grid_decision", {}).get("status", "accepted") == "accepted"
+        for decision in column_decisions.values()
+    )
+    taper_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
+    coupler_case = str(selection["candidates"]["s3-2x2"]["case_id"])
+    candidate_decisions = evaluate_qualification(
+        taper_ofat_passed=_ofat_passed(read_json(S2_SUMMARY), taper_case),
+        taper_reverse_passed=reverse_decision.get("passed") is True,
+        coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
+        coupler_columns_converged=columns_passed and third_grids_passed,
+        matrix_diagnostics_passed=matrices_passed,
+    )
+    candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
+    return {
+        "rows": reused + campaign_rows,
+        "column_decisions": column_decisions,
+        "matrix_records": {
+            resolution: _serializable_matrix_record(record)
+            for resolution, record in raw_matrices.items()
+        },
+        "candidate_decisions": candidate_decisions,
+    }
+
+
+def _verified_publication_state(
+    output: Path, selection: Mapping[str, Any], rows: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Bind publication to frozen reuse rows and completed durable S5 claims."""
+    claim_root = Path(output) / "invocation-claims"
+    if not claim_root.is_dir():
+        raise RuntimeError("publication requires durable invocation claims")
+    for path in sorted(claim_root.glob("*.json")):
+        claim = read_json(path)
+        if claim.get("state") != "completed" or not isinstance(claim.get("row"), Mapping):
+            raise RuntimeError("publication requires every durable invocation claim to be completed")
+    campaign_rows = reconcile_claim_rows(Path(output), _campaign_rows(Path(output)))
+    reused = _upstream_qualification_rows(selection)
+    expected = reused + campaign_rows
+    supplied = [dict(row) for row in rows]
+    expected_by_key = {_claim_row_key(row): row for row in expected}
+    supplied_by_key = {_claim_row_key(row): row for row in supplied}
+    if set(supplied_by_key) != set(expected_by_key):
+        raise RuntimeError("supplied publication rows differ from verified frozen/claim rows")
+    for key, expected_row in expected_by_key.items():
+        if _canonical_json(supplied_by_key[key]) != _canonical_json(expected_row):
+            raise RuntimeError("supplied publication row differs from verified frozen/claim row")
+    return _recomputed_qualification_state(selection, reused, campaign_rows)
+
+
 def _finite_matrix(values: object, *, size: int = 4) -> bool:
     return (
         isinstance(values, list)
@@ -1564,6 +1694,15 @@ def _matrix_unavailable_reason(record: object) -> str | None:
     for name in ("matrix_real", "matrix_imag", "matrix_magnitude", "matrix_phase_rad"):
         if not _finite_matrix(record.get(name)):
             return f"{name} is missing or not a finite 4 by 4 stored matrix"
+    diagnostics = record.get("diagnostics")
+    if not isinstance(diagnostics, Mapping):
+        return "matrix diagnostics are missing or malformed"
+    for name in (
+        "maximum_singular_value", "maximum_power_reciprocity_difference",
+        "maximum_complex_reciprocity_difference",
+    ):
+        if _finite_number(diagnostics.get(name)) is None:
+            return f"matrix diagnostics lack finite {name}"
     return None
 
 
@@ -1726,14 +1865,18 @@ def _render_candidate_field_comparison(
 def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
     metrics = ("total_transmission", "reflectance", "mode_purity", "power_balance_residual", "insertion_loss_db")
     result: list[dict[str, Any]] = []
-    for family, baseline_condition, conditions in (
-        ("s2-single-waveguide", "R18", S2_OFAT_CONDITIONS),
-        ("s3-2x2", "grid", S3_OFAT_CONDITIONS),
+    for family, case_id, baseline_condition, resolution, conditions in (
+        ("s2-single-waveguide", "s2-symmetric-taper", "R18", 18, S2_OFAT_CONDITIONS),
+        ("s3-2x2", "s3-varying-gap-coupler", "grid", 22, S3_OFAT_CONDITIONS),
     ):
-        family_rows = [row for row in rows if row.get("family_id") == family]
+        family_rows = [
+            row for row in rows
+            if row.get("family_id") == family and row.get("case_id") == case_id
+        ]
         baseline = next((
             row for row in family_rows
             if row.get("condition") == baseline_condition
+            and int(row.get("resolution", -1)) == resolution
             and row.get("status") in {"accepted", "rejected-physics"}
         ), None)
         if baseline is None:
@@ -1742,6 +1885,7 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
             row = next((
                 candidate for candidate in family_rows
                 if candidate.get("condition") == condition
+                and int(candidate.get("resolution", -1)) == resolution
                 and candidate.get("status") in {"accepted", "rejected-physics"}
             ), None)
             if row is None:
@@ -1753,6 +1897,7 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
                     return [], f"{family} OFAT metric {metric} is missing or non-finite"
                 result.append({
                     "family": family, "condition": condition, "metric": metric,
+                    "resolution": resolution, "baseline_resolution": resolution,
                     "change": observed - baseline_value,
                 })
     return result, None
@@ -1772,16 +1917,16 @@ def _write_qualification_plots(
     output = Path(output).resolve()
     plots: list[dict[str, Any]] = []
     unavailable: list[dict[str, Any]] = []
-    if column_decisions:
-        ports = [port for port in PORT_ORDER if port in column_decisions]
-        if ports:
-            values = [1.0 if column_decisions[port].get("converged") is True else 0.0 for port in ports]
-            figure, axis = plt.subplots(figsize=(7, 4), constrained_layout=True)
-            axis.bar(ports, values, color=["#2a9d8f" if value else "#e76f51" for value in values])
+    utilization = _gate_utilization_rows(_gate_rows(rows, {}, column_decisions, matrix_records))
+    if utilization:
+            labels = [item["label"] for item in utilization]
+            values = [item["utilization"] for item in utilization]
+            figure, axis = plt.subplots(figsize=(max(8, len(labels) * 0.45), 4), constrained_layout=True)
+            axis.bar(range(len(labels)), values, color=["#2a9d8f" if value <= 1 else "#e76f51" for value in values])
             axis.axhline(1.0, color="black", linewidth=1)
-            axis.set_ylim(-0.05, 1.15)
-            axis.set_ylabel("two-grid convergence gate passed (0/1)")
-            axis.set_title("S5 physical-port column gate utilization")
+            axis.set_xticks(range(len(labels)), labels, rotation=90, fontsize=7)
+            axis.set_ylabel("observed / upper limit; lower limit / observed")
+            axis.set_title("S5 numeric gate utilization (≤1 passes; lower limits inverted)")
             path = output / "plots" / "gate-utilization.png"
             _save_figure_atomic(figure, path)
             plt.close(figure)
@@ -1790,15 +1935,10 @@ def _write_qualification_plots(
                 semantic_description="Per physical-port two-grid convergence-gate outcome",
                 units="dimensionless gate outcome (0=failed, 1=passed)", rows=rows,
             ))
-        else:
-            unavailable.append(_unavailable_plot(
-                "gate-utilization.png", semantic_description="Per physical-port two-grid convergence-gate outcome",
-                units="dimensionless gate outcome", reason="no frozen physical-port decisions are available", rows=rows,
-            ))
     else:
         unavailable.append(_unavailable_plot(
-            "gate-utilization.png", semantic_description="Per physical-port two-grid convergence-gate outcome",
-            units="dimensionless gate outcome", reason="column decisions are unavailable", rows=rows,
+            "gate-utilization.png", semantic_description="Numeric physical, convergence, OFAT, passivity, and reciprocity gate utilization",
+            units="dimensionless threshold utilization", reason="no finite numeric gate observations are available", rows=rows,
         ))
 
     ofat_rows, ofat_reason = _ofat_change_rows(rows)
@@ -1956,27 +2096,54 @@ def write_qualification_plots(
     return plots
 
 
+def _gate_utilization_rows(gates: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize numeric gate observations so plots expose margin, not booleans."""
+    result: list[dict[str, Any]] = []
+    for gate in gates:
+        observed = _finite_number(gate.get("observed_value_or_change"))
+        threshold = str(gate.get("threshold", ""))
+        parts = threshold.split()
+        if observed is None or len(parts) != 2 or parts[0] not in {"<=", ">="}:
+            continue
+        limit = _finite_number(parts[1])
+        if limit is None or limit <= 0:
+            continue
+        direction = "upper" if parts[0] == "<=" else "lower"
+        utilization = observed / limit if direction == "upper" else limit / observed if observed > 0 else math.inf
+        result.append({
+            "label": f"{gate.get('condition_or_column', '')}: {gate.get('gate_metric', '')}",
+            "utilization": utilization,
+            "direction": direction,
+        })
+    return result
+
+
 def _gate_rows(
+    rows: list[Mapping[str, Any]],
     candidate_decisions: Mapping[str, Mapping[str, Any]],
     column_decisions: Mapping[str, Mapping[str, Any]],
     matrix_records: Mapping[int, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     gates: list[dict[str, Any]] = []
-    for candidate, decision in sorted(candidate_decisions.items()):
-        for name, value in sorted(decision.items()):
-            if isinstance(value, bool):
-                gates.append({
-                    "candidate": candidate, "gate": name,
-                    "observed_value_or_change": str(value).lower(),
-                    "threshold": "required true", "units": "boolean",
-                    "source_reference": "candidate_decisions", "passed": str(value).lower(),
-                })
+    def add(candidate: str, condition: str, metric: str, value: object, threshold: str, units: str, source: str) -> None:
+        number = _finite_number(value)
+        if threshold.startswith("<= "):
+            passed = number is not None and number <= float(threshold.split()[1])
+        elif threshold.startswith(">= "):
+            passed = number is not None and number >= float(threshold.split()[1])
+        else:
+            passed = None
+        gates.append({
+            "candidate": candidate, "condition_or_column": condition,
+            "gate_metric": metric, "observed_value_or_change": str(value),
+            "threshold": threshold, "units": units, "source_reference": source,
+            "status": "passed" if passed is True else "failed" if passed is False else "reported",
+        })
     for port in PORT_ORDER:
         decision = column_decisions.get(port)
         if not isinstance(decision, Mapping):
             continue
         for field, threshold, units in (
-            ("converged", "required true", "boolean"),
             ("corrected_phase_drift_rad", "<= 0.05", "rad"),
             ("field_overlap", ">= 0.98", "dimensionless"),
             ("reciprocity_score", "<= 0.02", "dimensionless"),
@@ -1984,19 +2151,64 @@ def _gate_rows(
             value = decision.get(field)
             if value is None:
                 continue
-            numeric = _finite_number(value)
-            if isinstance(value, bool):
-                passed = value
-            elif field == "field_overlap":
-                passed = numeric is not None and numeric >= 0.98
-            else:
-                passed = numeric is not None and numeric <= float(threshold.split()[-1])
-            gates.append({
-                "candidate": "s3-2x2", "gate": f"{port}:{field}",
-                "observed_value_or_change": str(value), "threshold": threshold,
-                "units": units, "source_reference": f"column_decisions.{port}",
-                "passed": str(passed).lower(),
-            })
+            add("s3-2x2", port, field, value, threshold, units, f"column_decisions.{port}")
+        low = next((
+            row for row in rows if row.get("family_id") == "s3-2x2"
+            and row.get("active_input") == port and int(row.get("resolution", -1)) == 18
+        ), None)
+        high = next((
+            row for row in rows if row.get("family_id") == "s3-2x2"
+            and row.get("active_input") == port and int(row.get("resolution", -1)) == 22
+            and (port != "a_in" or row.get("condition") == "grid")
+        ), None)
+        if isinstance(low, Mapping) and isinstance(high, Mapping):
+            for field, threshold in GRID_LIMITS.items():
+                if field == "split_fraction":
+                    left, right = low.get("split_fractions"), high.get("split_fractions")
+                    if isinstance(left, Mapping) and isinstance(right, Mapping):
+                        for channel in sorted(set(left) & set(right)):
+                            a, b = _finite_number(left[channel]), _finite_number(right[channel])
+                            if a is not None and b is not None:
+                                add("s3-2x2", port, f"split fraction {channel} grid change", abs(b - a), f"<= {threshold}", "dimensionless", "verified R18/R22 rows")
+                    continue
+                a, b = _finite_number(low.get(field)), _finite_number(high.get(field))
+                if a is not None and b is not None:
+                    difference = abs(_wrapped_phase_difference(a, b)) if field == "corrected_phase_rad" else abs(b - a)
+                    units = "rad" if field == "corrected_phase_rad" else "dimensionless"
+                    add("s3-2x2", port, f"{field} grid change", difference, f"<= {threshold}", units, "verified R18/R22 rows")
+    for row in rows:
+        family = str(row.get("family_id", ""))
+        condition = f"{row.get('condition', '')}:R{row.get('resolution', '')}"
+        for field, threshold, units in (
+            ("power_balance_residual", "<= 0.02", "dimensionless"),
+            ("mode_purity", ">= 0.95", "dimensionless"),
+            ("field_decay_ratio", "<= 0.001", "dimensionless"),
+        ):
+            if field in row:
+                add(family, condition, field, row[field], threshold, units, "normalized_row")
+    taper_forward = next((
+        row for row in rows if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "in" and row.get("condition") == "R22"
+    ), None)
+    taper_reverse = next((
+        row for row in rows if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "out" and int(row.get("resolution", -1)) == 22
+    ), None)
+    if isinstance(taper_forward, Mapping) and isinstance(taper_reverse, Mapping):
+        reverse_from_rows = evaluate_reverse_taper(taper_forward, taper_reverse)
+        for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
+            if field in reverse_from_rows:
+                add("s2-single-waveguide", "reverse R22", field, reverse_from_rows[field], threshold, "dimensionless", "verified reverse rows")
+    ofat_changes, _reason = _ofat_change_rows(rows)
+    for change in ofat_changes:
+        threshold = GRID_LIMITS.get(change["metric"])
+        if threshold is not None:
+            add(change["family"], f"{change['condition']}:R{change['resolution']}", f"OFAT {change['metric']} change", abs(change["change"]), f"<= {threshold}", "native metric units", "verified OFAT normalized rows")
+    reverse = candidate_decisions.get("s2-single-waveguide", {}).get("reverse_decision", {})
+    if isinstance(reverse, Mapping):
+        for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
+            if field in reverse:
+                add("s2-single-waveguide", "reverse R22", field, reverse[field], threshold, "dimensionless", "reverse_decision")
     for resolution in (18, 22):
         record = matrix_records.get(resolution)
         if not isinstance(record, Mapping):
@@ -2012,12 +2224,7 @@ def _gate_rows(
             value = _finite_number(diagnostics.get(field))
             if value is None:
                 continue
-            gates.append({
-                "candidate": "s3-2x2", "gate": f"R{resolution}:{field}",
-                "observed_value_or_change": str(value), "threshold": f"<= {threshold}",
-                "units": "dimensionless", "source_reference": f"s-matrices-R{resolution}.json",
-                "passed": str(value <= threshold).lower(),
-            })
+            add("s3-2x2", f"R{resolution}", field, value, f"<= {threshold}", "dimensionless", f"recomputed S matrix R{resolution}")
     return gates
 
 
@@ -2039,6 +2246,10 @@ def _matrix_column_rows(
                 "status": str(decision.get("status", "unavailable")),
                 "converged": str(decision.get("converged", "")),
                 "reciprocity_score": str(decision.get("reciprocity_score", "")),
+                "corrected_phase_drift_rad": str(decision.get("corrected_phase_drift_rad", "")),
+                "field_overlap": str(decision.get("field_overlap", "")),
+                "failure_reasons": json.dumps(decision.get("failure_reasons", []), sort_keys=True),
+                "evidence_resolutions": "R18,R22",
             }
             for row, physical_output in enumerate(PORT_ORDER):
                 output[f"{physical_output}_real"] = str(record["matrix_real"][row][column])
@@ -2080,6 +2291,13 @@ def _research_report(
     for candidate in ("s2-single-waveguide", "s3-2x2"):
         if candidate in labels:
             lines.append(f"- `{candidate}`: {labels[candidate]}.")
+    coupler = candidate_decisions.get("s3-2x2", {})
+    if isinstance(coupler, Mapping):
+        lines.append(
+            "- `s3-2x2` physical-port band-1 matrix status: "
+            + str(coupler.get("matrix_status", "not-qualified-physical-port-band-1-s-matrix"))
+            + "."
+        )
     lines.extend([
         "- The coupler result is not an all-column numerically-qualified S matrix.",
         "- The reported physical-port band-1 matrix is not full scattering-operator unitarity.",
@@ -2115,6 +2333,20 @@ def write_campaign_artifacts(
             "S5 reuse evidence audit failed: "
             + "; ".join(str(error) for error in evidence_audit.get("errors", []))
         )
+    verified = _verified_publication_state(output, selection, rows)
+    comparisons = (
+        ("rows", rows, verified["rows"]),
+        ("column decisions", column_decisions, verified["column_decisions"]),
+        ("matrix records", matrix_records, verified["matrix_records"]),
+        ("candidate decisions", candidate_decisions, verified["candidate_decisions"]),
+    )
+    for label, supplied, recomputed in comparisons:
+        if _canonical_json(supplied) != _canonical_json(recomputed):
+            raise RuntimeError(f"supplied {label} differ from verified recomputation")
+    rows = [dict(row) for row in verified["rows"]]
+    column_decisions = verified["column_decisions"]
+    matrix_records = verified["matrix_records"]
+    candidate_decisions = verified["candidate_decisions"]
     output.mkdir(parents=True, exist_ok=True)
     concrete_plots, unavailable_plots = _write_qualification_plots(
         output, rows=rows, column_decisions=column_decisions,
@@ -2127,6 +2359,13 @@ def write_campaign_artifacts(
         "candidate_decisions": candidate_decisions,
         "candidate_labels": {
             candidate: _candidate_label(candidate, decision)
+            for candidate, decision in candidate_decisions.items()
+        },
+        "scope_disclosures": {
+            candidate: {
+                name: value for name, value in decision.items()
+                if name in {"function_qualified", "all_column_numerically_qualified", "full_scattering_operator_unitary"}
+            }
             for candidate, decision in candidate_decisions.items()
         },
         "omitted_families": selection.get("omitted_families", {}),
@@ -2150,15 +2389,15 @@ def write_campaign_artifacts(
     write_json(output / "qualification-summary.json", summary)
     _write_csv(
         output / "qualification-gates.csv",
-        ["candidate", "gate", "observed_value_or_change", "threshold", "units", "source_reference", "passed"],
-        _gate_rows(candidate_decisions, column_decisions, matrix_records),
+        ["candidate", "condition_or_column", "gate_metric", "observed_value_or_change", "threshold", "units", "source_reference", "status"],
+        _gate_rows(rows, candidate_decisions, column_decisions, matrix_records),
     )
     coefficient_fields = [
         field for port in PORT_ORDER for field in (f"{port}_real", f"{port}_imag")
     ]
     _write_csv(
         output / "s-matrix-columns.csv",
-        ["active_input", "resolution", "status", "converged", "reciprocity_score", *coefficient_fields],
+        ["active_input", "resolution", "status", "converged", "reciprocity_score", "corrected_phase_drift_rad", "field_overlap", "failure_reasons", "evidence_resolutions", *coefficient_fields],
         _matrix_column_rows(matrix_records, column_decisions),
     )
     for resolution in (18, 22):
