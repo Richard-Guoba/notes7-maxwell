@@ -1083,9 +1083,125 @@ def test_full_cli_refuses_before_solver_when_publication_is_unavailable(
             AssertionError("solver must not be activated")
         ),
     )
+    monkeypatch.setattr(s5, "write_campaign_artifacts", None)
+    monkeypatch.setattr(s5, "verify_plot_inventory", None)
 
     with pytest.raises(RuntimeError, match="publication interfaces are unavailable"):
         s5.main(["--output", str(output)])
 
     assert not (output / "invocation-claims").exists()
     assert s5.read_json(output / "campaign-manifest.json")["solver_invocations"] == 0
+
+
+def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    decisions = {
+        "s2-single-waveguide": {
+            "status": "function-qualified",
+            "label": "function-qualified stable single-channel transmission",
+        },
+        "s3-2x2": {
+            "status": "numerically-qualified",
+            "label": "numerically-qualified intended-input response",
+            "matrix_status": "converged-physical-port-band-1-s-matrix",
+        },
+    }
+    rows = [{
+        "family_id": "s2-single-waveguide",
+        "case_id": "s2-symmetric-taper",
+        "condition": "reverse-out",
+        "active_input": "out",
+        "resolution": 22,
+        "status": "accepted",
+        "total_transmission": 0.99,
+        "reflectance": 0.001,
+        "mode_purity": 0.99,
+        "power_balance_residual": 0.009,
+        "insertion_loss_db": 0.04,
+        "corrected_phase_rad": 0.01,
+    }]
+    column_decisions = {
+        port: {"status": "accepted", "converged": True, "reciprocity_score": 0.001}
+        for port in ("a_in", "b_in", "a_out", "b_out")
+    }
+    identity_real = [[1.0 if row == column else 0.0 for column in range(4)] for row in range(4)]
+    zeros = [[0.0 for column in range(4)] for row in range(4)]
+    matrix_records = {
+        resolution: {
+            "resolution": resolution,
+            "port_order": ["a_in", "b_in", "a_out", "b_out"],
+            "matrix_real": identity_real,
+            "matrix_imag": zeros,
+            "matrix_magnitude": identity_real,
+            "matrix_phase_rad": zeros,
+            "diagnostics": {
+                "maximum_singular_value": 1.0,
+                "maximum_power_reciprocity_difference": 0.0,
+                "maximum_complex_reciprocity_difference": 0.0,
+                "passed": True,
+            },
+        }
+        for resolution in (18, 22)
+    }
+
+    inventory = s5.write_campaign_artifacts(
+        tmp_path,
+        selection=selection,
+        rows=rows,
+        column_decisions=column_decisions,
+        matrix_records=matrix_records,
+        candidate_decisions=decisions,
+        invocation_count=4,
+    )
+
+    required = {
+        "qualification-summary.json",
+        "qualification-gates.csv",
+        "s-matrix-columns.csv",
+        "research-report.md",
+        "plot-inventory.json",
+    }
+    assert required <= {path.name for path in tmp_path.iterdir()}
+    assert inventory
+    assert all(len(item["sha256"]) == 64 for item in inventory)
+    report = (tmp_path / "research-report.md").read_text()
+    assert "function-qualified stable single-channel transmission" in report
+    assert "numerically-qualified intended-input response" in report
+    assert "not an all-column numerically-qualified S matrix" in report
+    assert "not full scattering-operator unitarity" in report
+    stored_inventory = s5.read_json(tmp_path / "plot-inventory.json")
+    assert all(item["path"].startswith("plots/") for item in stored_inventory["plots"])
+    assert all("source_reuse_ledger" in item for item in stored_inventory["plots"])
+    assert all("source_reuse_ledger" in item for item in stored_inventory["unavailable"])
+
+
+def test_plot_inventory_rejects_missing_or_changed_png(tmp_path):
+    s5 = _module()
+    png = tmp_path / "plots" / "gate-utilization.png"
+    png.parent.mkdir()
+    png.write_bytes(b"png")
+    inventory = [{"path": str(png), "sha256": s5.sha256_file(png)}]
+
+    s5.verify_plot_inventory(inventory)
+
+    png.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="plot inventory hash mismatch"):
+        s5.verify_plot_inventory(inventory)
+
+
+def test_artifact_publication_refuses_unverified_reuse_evidence(tmp_path):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    selection["reuse_ledger"][0]["sha256"] = "0" * 64
+
+    with pytest.raises(RuntimeError, match="reuse evidence audit failed"):
+        s5.write_campaign_artifacts(
+            tmp_path,
+            selection=selection,
+            rows=[],
+            column_decisions={},
+            matrix_records={},
+            candidate_decisions={},
+            invocation_count=0,
+        )

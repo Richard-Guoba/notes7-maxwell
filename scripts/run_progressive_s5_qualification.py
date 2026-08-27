@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
@@ -473,6 +475,29 @@ def write_json(path: Path, value: object) -> None:
         encoding="utf-8",
     )
     os.replace(temporary, path)
+
+
+def _write_csv(path: Path, fieldnames: list[str], rows: list[Mapping[str, Any]]) -> None:
+    """Atomically publish a UTF-8 CSV with an explicit, stable schema."""
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="raise")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({field: row.get(field, "") for field in fieldnames})
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    temporary.write_text(buffer.getvalue(), encoding="utf-8", newline="")
+    os.replace(temporary, destination)
+
+
+def _write_markdown(path: Path, content: str) -> None:
+    """Atomically publish the terminal report rather than exposing a partial file."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    temporary.write_text(content, encoding="utf-8")
+    os.replace(temporary, destination)
 
 
 def sha256_file(path: Path) -> str:
@@ -1285,6 +1310,16 @@ def _upstream_qualification_rows(
     rows.append(_with_bundle_evidence(
         forward_task, _row(s2_summary, s2_case, "R22", 22)
     ))
+    for condition in ("R18", *S2_OFAT_CONDITIONS):
+        record = deepcopy(s2.build_baseline_records()[s2_case])
+        record["solver"]["resolution"] = 18
+        task = QualificationTask(
+            "s2-single-waveguide", s2_case, condition, "in", 18, record,
+            "reused taper OFAT evidence" if condition != "R18" else "reused taper grid baseline",
+        )
+        rows.append(_with_bundle_evidence(
+            task, _row(s2_summary, s2_case, condition, 18)
+        ))
 
     baseline = deepcopy(s3.build_device_records()[s3_case])
     for resolution in (18, 22):
@@ -1305,6 +1340,16 @@ def _upstream_qualification_rows(
         task = _qualification_task(
             "s3-2x2", s3_case, condition, port, 22,
             "reused complementary R22 column",
+        )
+        rows.append(_with_bundle_evidence(
+            task, _row(s3_summary, s3_case, condition, 22)
+        ))
+    for condition in S3_OFAT_CONDITIONS:
+        record = deepcopy(baseline)
+        record["solver"]["resolution"] = 22
+        task = QualificationTask(
+            "s3-2x2", s3_case, condition, "a_in", 22, record,
+            "reused coupler OFAT evidence",
         )
         rows.append(_with_bundle_evidence(
             task, _row(s3_summary, s3_case, condition, 22)
@@ -1496,6 +1541,680 @@ def _analyze_campaign(
     }
     write_json(Path(output) / "qualification-analysis.json", state)
     return state
+
+
+def _finite_matrix(values: object, *, size: int = 4) -> bool:
+    return (
+        isinstance(values, list)
+        and len(values) == size
+        and all(
+            isinstance(row, list)
+            and len(row) == size
+            and all(_finite_number(value) is not None for value in row)
+            for row in values
+        )
+    )
+
+
+def _matrix_unavailable_reason(record: object) -> str | None:
+    if not isinstance(record, Mapping):
+        return "matrix record is unavailable"
+    if record.get("port_order") != PORT_ORDER:
+        return "matrix port order is missing or differs from the frozen physical-port order"
+    for name in ("matrix_real", "matrix_imag", "matrix_magnitude", "matrix_phase_rad"):
+        if not _finite_matrix(record.get(name)):
+            return f"{name} is missing or not a finite 4 by 4 stored matrix"
+    return None
+
+
+def _row_source_references(rows: list[Mapping[str, Any]]) -> tuple[list[str], list[str]]:
+    """Return only explicit bundle paths/fingerprints retained on normalized rows."""
+    paths: set[str] = set()
+    fingerprints: set[str] = set()
+    for row in rows:
+        result_directory = row.get("result_directory")
+        if isinstance(result_directory, str) and result_directory:
+            paths.add(str(Path(result_directory) / "manifest.json"))
+        for name in ("bundle_fingerprint", "fingerprint"):
+            value = row.get(name)
+            if isinstance(value, str) and value:
+                fingerprints.add(value)
+    return sorted(paths), sorted(fingerprints)
+
+
+def _plot_entry(
+    output: Path,
+    path: Path,
+    *,
+    semantic_description: str,
+    units: str,
+    rows: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    bundle_paths, fingerprints = _row_source_references(rows)
+    return {
+        "path": str(path.relative_to(output)),
+        "output_root": str(output.resolve()),
+        "sha256": sha256_file(path),
+        "semantic_description": semantic_description,
+        "units": units,
+        "source_bundle_paths": bundle_paths,
+        "source_fingerprints": fingerprints,
+    }
+
+
+def _unavailable_plot(
+    name: str, *, semantic_description: str, units: str, reason: str,
+    rows: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    bundle_paths, fingerprints = _row_source_references(rows)
+    return {
+        "path": f"plots/{name}",
+        "semantic_description": semantic_description,
+        "units": units,
+        "source_bundle_paths": bundle_paths,
+        "source_fingerprints": fingerprints,
+        "unavailable_reason": reason,
+    }
+
+
+def _save_figure_atomic(figure: Any, path: Path) -> None:
+    """Never expose a partially encoded PNG to the inventory verifier."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.stem + ".tmp" + path.suffix)
+    try:
+        figure.savefig(temporary, dpi=160, bbox_inches="tight")
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _validated_stored_field(row: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """Load a field only when its source bundle declares and still hashes it."""
+    result_directory = row.get("result_directory")
+    if not isinstance(result_directory, str) or not result_directory:
+        return None, "normalized row has no stored result bundle"
+    bundle = Path(result_directory)
+    manifest_path = bundle / "manifest.json"
+    field_path = bundle / "fields.npz"
+    if not manifest_path.is_file() or not field_path.is_file():
+        return None, "stored field bundle or fields.npz is missing"
+    try:
+        manifest = read_json(manifest_path)
+        declared = {
+            str(item["path"]): str(item["sha256"])
+            for item in manifest["files"]
+            if isinstance(item, Mapping)
+        }
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        return None, f"stored field manifest is invalid: {type(error).__name__}"
+    expected_hash = declared.get("fields.npz")
+    if expected_hash is None or sha256_file(field_path) != expected_hash:
+        return None, "stored fields.npz is not hash-verified by its bundle manifest"
+    try:
+        import numpy as np
+
+        with np.load(field_path, allow_pickle=False) as archive:
+            required = {"x", "y", "ez"}
+            if not required <= set(archive.files):
+                return None, "stored fields.npz lacks explicit x, y, or ez arrays"
+            x = archive["x"]
+            y = archive["y"]
+            ez = archive["ez"]
+        if (
+            x.ndim != 1 or y.ndim != 1 or ez.shape != (len(x), len(y))
+            or not np.isfinite(x).all() or not np.isfinite(y).all()
+            or not np.isfinite(np.abs(ez)).all()
+        ):
+            return None, "stored field arrays have an unsupported or non-finite shape"
+        return {"x": x, "y": y, "magnitude": np.abs(ez)}, None
+    except (OSError, ValueError, KeyError) as error:
+        return None, f"stored fields.npz cannot be read safely: {type(error).__name__}"
+
+
+def _render_candidate_field_comparison(
+    output: Path, rows: list[Mapping[str, Any]], plt: Any,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    selected: list[tuple[str, Mapping[str, Any], dict[str, Any]]] = []
+    for family, active_input, resolution in (
+        ("s2-single-waveguide", "in", 22),
+        ("s3-2x2", "a_in", 22),
+    ):
+        row = next((
+            candidate for candidate in rows
+            if candidate.get("family_id") == family
+            and candidate.get("active_input") == active_input
+            and int(candidate.get("resolution", -1)) == resolution
+            and candidate.get("status") in {"accepted", "rejected-physics"}
+        ), None)
+        if row is None:
+            return None, _unavailable_plot(
+                "candidate-field-comparison.png",
+                semantic_description="Stored |Ez| comparison for the two frozen candidates",
+                units="electric-field amplitude (solver units)",
+                reason=f"no verified {family} {active_input} R{resolution} row is available",
+                rows=rows,
+            )
+        field, reason = _validated_stored_field(row)
+        if field is None:
+            return None, _unavailable_plot(
+                "candidate-field-comparison.png",
+                semantic_description="Stored |Ez| comparison for the two frozen candidates",
+                units="electric-field amplitude (solver units)",
+                reason=reason or "stored candidate field is unavailable",
+                rows=rows,
+            )
+        selected.append((family, row, field))
+    figure, axes = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)
+    for axis, (family, row, field) in zip(axes, selected):
+        image = axis.pcolormesh(field["x"], field["y"], field["magnitude"].T, shading="auto")
+        figure.colorbar(image, ax=axis, label="|Ez| (solver units)")
+        axis.set_title(f"{family}: {row['active_input']} R{row['resolution']}")
+        axis.set_xlabel("x (µm)")
+        axis.set_ylabel("y (µm)")
+    path = output / "plots" / "candidate-field-comparison.png"
+    _save_figure_atomic(figure, path)
+    plt.close(figure)
+    return _plot_entry(
+        output, path,
+        semantic_description="Hash-verified stored |Ez| field comparison for the two frozen candidates",
+        units="electric-field amplitude (solver units); axes in µm",
+        rows=rows,
+    ), None
+
+
+def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
+    metrics = ("total_transmission", "reflectance", "mode_purity", "power_balance_residual", "insertion_loss_db")
+    result: list[dict[str, Any]] = []
+    for family, baseline_condition, conditions in (
+        ("s2-single-waveguide", "R18", S2_OFAT_CONDITIONS),
+        ("s3-2x2", "grid", S3_OFAT_CONDITIONS),
+    ):
+        family_rows = [row for row in rows if row.get("family_id") == family]
+        baseline = next((
+            row for row in family_rows
+            if row.get("condition") == baseline_condition
+            and row.get("status") in {"accepted", "rejected-physics"}
+        ), None)
+        if baseline is None:
+            return [], f"{family} has no verified {baseline_condition} baseline row"
+        for condition in conditions:
+            row = next((
+                candidate for candidate in family_rows
+                if candidate.get("condition") == condition
+                and candidate.get("status") in {"accepted", "rejected-physics"}
+            ), None)
+            if row is None:
+                return [], f"{family} OFAT row {condition} is unavailable"
+            for metric in metrics:
+                baseline_value = _finite_number(baseline.get(metric))
+                observed = _finite_number(row.get(metric))
+                if baseline_value is None or observed is None:
+                    return [], f"{family} OFAT metric {metric} is missing or non-finite"
+                result.append({
+                    "family": family, "condition": condition, "metric": metric,
+                    "change": observed - baseline_value,
+                })
+    return result, None
+
+
+def _write_qualification_plots(
+    output: Path, *, rows: list[Mapping[str, Any]],
+    column_decisions: Mapping[str, Mapping[str, Any]],
+    matrix_records: Mapping[int, Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Render only from supplied normalized evidence, recording honest absences."""
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    output = Path(output).resolve()
+    plots: list[dict[str, Any]] = []
+    unavailable: list[dict[str, Any]] = []
+    if column_decisions:
+        ports = [port for port in PORT_ORDER if port in column_decisions]
+        if ports:
+            values = [1.0 if column_decisions[port].get("converged") is True else 0.0 for port in ports]
+            figure, axis = plt.subplots(figsize=(7, 4), constrained_layout=True)
+            axis.bar(ports, values, color=["#2a9d8f" if value else "#e76f51" for value in values])
+            axis.axhline(1.0, color="black", linewidth=1)
+            axis.set_ylim(-0.05, 1.15)
+            axis.set_ylabel("two-grid convergence gate passed (0/1)")
+            axis.set_title("S5 physical-port column gate utilization")
+            path = output / "plots" / "gate-utilization.png"
+            _save_figure_atomic(figure, path)
+            plt.close(figure)
+            plots.append(_plot_entry(
+                output, path,
+                semantic_description="Per physical-port two-grid convergence-gate outcome",
+                units="dimensionless gate outcome (0=failed, 1=passed)", rows=rows,
+            ))
+        else:
+            unavailable.append(_unavailable_plot(
+                "gate-utilization.png", semantic_description="Per physical-port two-grid convergence-gate outcome",
+                units="dimensionless gate outcome", reason="no frozen physical-port decisions are available", rows=rows,
+            ))
+    else:
+        unavailable.append(_unavailable_plot(
+            "gate-utilization.png", semantic_description="Per physical-port two-grid convergence-gate outcome",
+            units="dimensionless gate outcome", reason="column decisions are unavailable", rows=rows,
+        ))
+
+    ofat_rows, ofat_reason = _ofat_change_rows(rows)
+    if ofat_reason is None:
+        figure, axis = plt.subplots(figsize=(11, 4), constrained_layout=True)
+        labels = [f"{item['family']}\n{item['condition']}\n{item['metric']}" for item in ofat_rows]
+        axis.bar(range(len(ofat_rows)), [item["change"] for item in ofat_rows], color="#457b9d")
+        axis.axhline(0.0, color="black", linewidth=1)
+        axis.set_xticks(range(len(ofat_rows)), labels, rotation=90, fontsize=7)
+        axis.set_ylabel("observed change (native metric units)")
+        axis.set_title("OFAT metric changes from verified central rows")
+        path = output / "plots" / "ofat-metric-changes.png"
+        _save_figure_atomic(figure, path)
+        plt.close(figure)
+        plots.append(_plot_entry(
+            output, path, semantic_description="OFAT metric changes from central evidence",
+            units="native metric units; metric identity encoded on x axis", rows=rows,
+        ))
+    else:
+        unavailable.append(_unavailable_plot(
+            "ofat-metric-changes.png", semantic_description="OFAT metric changes from central evidence",
+            units="native metric units", reason=ofat_reason, rows=rows,
+        ))
+
+    field_plot, field_unavailable = _render_candidate_field_comparison(output, rows, plt)
+    if field_plot is not None:
+        plots.append(field_plot)
+    if field_unavailable is not None:
+        unavailable.append(field_unavailable)
+
+    valid_matrices: dict[int, Mapping[str, Any]] = {}
+    for resolution in (18, 22):
+        record = matrix_records.get(resolution)
+        reason = _matrix_unavailable_reason(record)
+        if reason is not None:
+            unavailable.extend([
+                _unavailable_plot(
+                    f"s-matrix-R{resolution}-magnitude.png",
+                    semantic_description=f"R{resolution} physical-port band-1 S-matrix magnitude",
+                    units="complex-amplitude magnitude", reason=reason, rows=rows,
+                ),
+                _unavailable_plot(
+                    f"s-matrix-R{resolution}-phase.png",
+                    semantic_description=f"R{resolution} physical-port band-1 S-matrix phase",
+                    units="rad", reason=reason, rows=rows,
+                ),
+            ])
+            continue
+        valid_matrices[resolution] = record
+        for field, suffix, title, units, cmap in (
+            ("matrix_magnitude", "magnitude", "magnitude", "complex-amplitude magnitude", "viridis"),
+            ("matrix_phase_rad", "phase", "phase", "rad", "twilight"),
+        ):
+            figure, axis = plt.subplots(figsize=(5, 4), constrained_layout=True)
+            image = axis.imshow(record[field], cmap=cmap, aspect="equal")
+            figure.colorbar(image, ax=axis, label=units)
+            axis.set_xticks(range(4), PORT_ORDER, rotation=45, ha="right")
+            axis.set_yticks(range(4), PORT_ORDER)
+            axis.set_xlabel("active input (source column)")
+            axis.set_ylabel("physical output (row)")
+            axis.set_title(f"R{resolution} physical-port band-1 S {title}")
+            path = output / "plots" / f"s-matrix-R{resolution}-{suffix}.png"
+            _save_figure_atomic(figure, path)
+            plt.close(figure)
+            plots.append(_plot_entry(
+                output, path,
+                semantic_description=f"R{resolution} physical-port band-1 common-gauge S-matrix {title}",
+                units=units, rows=rows,
+            ))
+
+    if valid_matrices:
+        resolutions = sorted(valid_matrices)
+        singular_values = [
+            _finite_number(valid_matrices[resolution].get("diagnostics", {}).get("maximum_singular_value"))
+            for resolution in resolutions
+        ]
+        if all(value is not None for value in singular_values):
+            figure, axis = plt.subplots(figsize=(6, 4), constrained_layout=True)
+            axis.bar([f"R{resolution}" for resolution in resolutions], singular_values, color="#6a4c93")
+            axis.axhline(PHYSICAL_LIMITS["maximum_singular_value"], color="black", linestyle="--", label="gate 1.02")
+            axis.set_ylabel("maximum singular value (dimensionless)")
+            axis.set_title("Passivity diagnostic by stored S-matrix grid")
+            axis.legend()
+            path = output / "plots" / "passivity-diagnostics.png"
+            _save_figure_atomic(figure, path)
+            plt.close(figure)
+            plots.append(_plot_entry(
+                output, path, semantic_description="Maximum singular-value passivity diagnostic",
+                units="dimensionless", rows=rows,
+            ))
+        else:
+            unavailable.append(_unavailable_plot(
+                "passivity-diagnostics.png", semantic_description="Maximum singular-value passivity diagnostic",
+                units="dimensionless", reason="stored matrix diagnostics lack finite maximum singular values", rows=rows,
+            ))
+        diagnostic_keys = (
+            ("maximum_power_reciprocity_difference", "power reciprocity"),
+            ("maximum_complex_reciprocity_difference", "complex reciprocity"),
+        )
+        reciprocal_values = [
+            [
+                _finite_number(valid_matrices[resolution].get("diagnostics", {}).get(key))
+                for resolution in resolutions
+            ]
+            for key, _label in diagnostic_keys
+        ]
+        if all(value is not None for values in reciprocal_values for value in values):
+            figure, axis = plt.subplots(figsize=(7, 4), constrained_layout=True)
+            locations = list(range(len(resolutions)))
+            width = 0.35
+            for index, (values, (_key, label)) in enumerate(zip(reciprocal_values, diagnostic_keys)):
+                axis.bar([location + (index - 0.5) * width for location in locations], values, width, label=label)
+            axis.axhline(PHYSICAL_LIMITS["power_reciprocity_difference"], color="black", linestyle="--", label="power gate 0.02")
+            axis.axhline(PHYSICAL_LIMITS["complex_reciprocity_difference"], color="black", linestyle=":", label="complex gate 0.02")
+            axis.set_xticks(locations, [f"R{resolution}" for resolution in resolutions])
+            axis.set_ylabel("maximum reciprocity difference (dimensionless)")
+            axis.set_title("Reciprocity diagnostics by stored S-matrix grid")
+            axis.legend()
+            path = output / "plots" / "reciprocity-diagnostics.png"
+            _save_figure_atomic(figure, path)
+            plt.close(figure)
+            plots.append(_plot_entry(
+                output, path, semantic_description="Power and common-gauge complex reciprocity diagnostics",
+                units="dimensionless", rows=rows,
+            ))
+        else:
+            unavailable.append(_unavailable_plot(
+                "reciprocity-diagnostics.png", semantic_description="Power and common-gauge complex reciprocity diagnostics",
+                units="dimensionless", reason="stored matrix diagnostics lack finite reciprocity differences", rows=rows,
+            ))
+    else:
+        unavailable.extend([
+            _unavailable_plot(
+                "passivity-diagnostics.png", semantic_description="Maximum singular-value passivity diagnostic",
+                units="dimensionless", reason="no finite stored S matrix is available", rows=rows,
+            ),
+            _unavailable_plot(
+                "reciprocity-diagnostics.png", semantic_description="Power and common-gauge complex reciprocity diagnostics",
+                units="dimensionless", reason="no finite stored S matrix is available", rows=rows,
+            ),
+        ])
+    return plots, unavailable
+
+
+def write_qualification_plots(
+    output: Path, *, rows: list[Mapping[str, Any]],
+    column_decisions: Mapping[str, Mapping[str, Any]],
+    matrix_records: Mapping[int, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Render hashable S5 plots and return only concrete, verifiable PNG records."""
+    plots, _unavailable = _write_qualification_plots(
+        output, rows=rows, column_decisions=column_decisions,
+        matrix_records=matrix_records,
+    )
+    return plots
+
+
+def _gate_rows(
+    candidate_decisions: Mapping[str, Mapping[str, Any]],
+    column_decisions: Mapping[str, Mapping[str, Any]],
+    matrix_records: Mapping[int, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    gates: list[dict[str, Any]] = []
+    for candidate, decision in sorted(candidate_decisions.items()):
+        for name, value in sorted(decision.items()):
+            if isinstance(value, bool):
+                gates.append({
+                    "candidate": candidate, "gate": name,
+                    "observed_value_or_change": str(value).lower(),
+                    "threshold": "required true", "units": "boolean",
+                    "source_reference": "candidate_decisions", "passed": str(value).lower(),
+                })
+    for port in PORT_ORDER:
+        decision = column_decisions.get(port)
+        if not isinstance(decision, Mapping):
+            continue
+        for field, threshold, units in (
+            ("converged", "required true", "boolean"),
+            ("corrected_phase_drift_rad", "<= 0.05", "rad"),
+            ("field_overlap", ">= 0.98", "dimensionless"),
+            ("reciprocity_score", "<= 0.02", "dimensionless"),
+        ):
+            value = decision.get(field)
+            if value is None:
+                continue
+            numeric = _finite_number(value)
+            if isinstance(value, bool):
+                passed = value
+            elif field == "field_overlap":
+                passed = numeric is not None and numeric >= 0.98
+            else:
+                passed = numeric is not None and numeric <= float(threshold.split()[-1])
+            gates.append({
+                "candidate": "s3-2x2", "gate": f"{port}:{field}",
+                "observed_value_or_change": str(value), "threshold": threshold,
+                "units": units, "source_reference": f"column_decisions.{port}",
+                "passed": str(passed).lower(),
+            })
+    for resolution in (18, 22):
+        record = matrix_records.get(resolution)
+        if not isinstance(record, Mapping):
+            continue
+        diagnostics = record.get("diagnostics", {})
+        if not isinstance(diagnostics, Mapping):
+            continue
+        for field, threshold in (
+            ("maximum_singular_value", PHYSICAL_LIMITS["maximum_singular_value"]),
+            ("maximum_power_reciprocity_difference", PHYSICAL_LIMITS["power_reciprocity_difference"]),
+            ("maximum_complex_reciprocity_difference", PHYSICAL_LIMITS["complex_reciprocity_difference"]),
+        ):
+            value = _finite_number(diagnostics.get(field))
+            if value is None:
+                continue
+            gates.append({
+                "candidate": "s3-2x2", "gate": f"R{resolution}:{field}",
+                "observed_value_or_change": str(value), "threshold": f"<= {threshold}",
+                "units": "dimensionless", "source_reference": f"s-matrices-R{resolution}.json",
+                "passed": str(value <= threshold).lower(),
+            })
+    return gates
+
+
+def _matrix_column_rows(
+    matrix_records: Mapping[int, Mapping[str, Any]],
+    column_decisions: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for resolution in (18, 22):
+        record = matrix_records.get(resolution)
+        if _matrix_unavailable_reason(record) is not None:
+            continue
+        assert isinstance(record, Mapping)
+        for column, active_input in enumerate(PORT_ORDER):
+            decision = column_decisions.get(active_input, {})
+            output = {
+                "active_input": active_input,
+                "resolution": str(resolution),
+                "status": str(decision.get("status", "unavailable")),
+                "converged": str(decision.get("converged", "")),
+                "reciprocity_score": str(decision.get("reciprocity_score", "")),
+            }
+            for row, physical_output in enumerate(PORT_ORDER):
+                output[f"{physical_output}_real"] = str(record["matrix_real"][row][column])
+                output[f"{physical_output}_imag"] = str(record["matrix_imag"][row][column])
+            rows.append(output)
+    return rows
+
+
+def _candidate_label(candidate: str, decision: Mapping[str, Any]) -> str:
+    explicit = decision.get("label")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    if candidate == "s2-single-waveguide" and decision.get("function_qualified") is True:
+        return "function-qualified stable single-channel transmission"
+    if candidate == "s3-2x2" and decision.get("intended_input_status") == "numerically-qualified":
+        return "numerically-qualified intended-input response"
+    return str(decision.get("status", "not-qualified"))
+
+
+def _research_report(
+    selection: Mapping[str, Any], candidate_decisions: Mapping[str, Mapping[str, Any]],
+    matrix_records: Mapping[int, Mapping[str, Any]], invocation_count: int,
+    plot_count: int, unavailable_plots: list[Mapping[str, Any]],
+) -> str:
+    labels = {
+        candidate: _candidate_label(candidate, decision)
+        for candidate, decision in candidate_decisions.items()
+    }
+    lines = [
+        "# S5 numerical-qualification research report",
+        "",
+        "## Scope",
+        "",
+        "This report is limited to the frozen central taper and 2×2 coupler, normalized stored evidence, and physical-port band-1 common-gauge matrices. It does not optimize geometry or infer a coupler target.",
+        "",
+        "## Qualification statements",
+        "",
+    ]
+    for candidate in ("s2-single-waveguide", "s3-2x2"):
+        if candidate in labels:
+            lines.append(f"- `{candidate}`: {labels[candidate]}.")
+    lines.extend([
+        "- The coupler result is not an all-column numerically-qualified S matrix.",
+        "- The reported physical-port band-1 matrix is not full scattering-operator unitarity.",
+        "",
+        "## Evidence and limits",
+        "",
+        f"- Durable S5 solver invocations: {invocation_count} (hard limit {HARD_INVOCATION_LIMIT}).",
+        f"- Frozen omitted families: {json.dumps(selection.get('omitted_families', {}), sort_keys=True)}.",
+        f"- Stored R18/R22 matrix records: {', '.join(f'R{resolution}' for resolution in sorted(matrix_records)) or 'none'}.",
+        f"- Concrete plot files: {plot_count}; unavailable plot requests: {len(unavailable_plots)}.",
+        "- Unavailable plots are explicitly recorded in `plot-inventory.json`; no placeholder image is used.",
+        "",
+        "## Upstream provenance",
+        "",
+        f"- Frozen source commit: `{selection.get('stable_source_commit', 'unavailable')}`.",
+        f"- Reuse-ledger entries: {len(selection.get('reuse_ledger', []))} hash-pinned files or bundles.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def write_campaign_artifacts(
+    output: Path, *, selection: Mapping[str, Any], rows: list[Mapping[str, Any]],
+    column_decisions: Mapping[str, Mapping[str, Any]],
+    matrix_records: Mapping[int, Mapping[str, Any]],
+    candidate_decisions: Mapping[str, Mapping[str, Any]], invocation_count: int,
+) -> list[dict[str, Any]]:
+    """Atomically publish S5 evidence tables/report plus hash-verifiable plots."""
+    output = Path(output).resolve()
+    evidence_audit = verify_reuse_ledger(selection)
+    if evidence_audit.get("passed") is not True:
+        raise RuntimeError(
+            "S5 reuse evidence audit failed: "
+            + "; ".join(str(error) for error in evidence_audit.get("errors", []))
+        )
+    output.mkdir(parents=True, exist_ok=True)
+    concrete_plots, unavailable_plots = _write_qualification_plots(
+        output, rows=rows, column_decisions=column_decisions,
+        matrix_records=matrix_records,
+    )
+    ledger = list(selection.get("reuse_ledger", []))
+    summary = {
+        "schema_version": 1,
+        "study_id": selection.get("study_id", STUDY_ID),
+        "candidate_decisions": candidate_decisions,
+        "candidate_labels": {
+            candidate: _candidate_label(candidate, decision)
+            for candidate, decision in candidate_decisions.items()
+        },
+        "omitted_families": selection.get("omitted_families", {}),
+        "gates": {"grid_limits": GRID_LIMITS, "physical_limits": PHYSICAL_LIMITS},
+        "matrix_scopes": {
+            f"R{resolution}": record.get("scope", "unavailable")
+            for resolution, record in sorted(matrix_records.items())
+            if isinstance(record, Mapping)
+        },
+        "task_counts": {
+            "solver_invocations": invocation_count,
+            "normalized_rows": len(rows),
+            "column_decisions": len(column_decisions),
+            "matrix_records": len(matrix_records),
+        },
+        "upstream_hashes": [
+            {key: entry.get(key) for key in ("stage", "role", "path", "sha256", "expected_fingerprint")}
+            for entry in ledger if isinstance(entry, Mapping)
+        ],
+    }
+    write_json(output / "qualification-summary.json", summary)
+    _write_csv(
+        output / "qualification-gates.csv",
+        ["candidate", "gate", "observed_value_or_change", "threshold", "units", "source_reference", "passed"],
+        _gate_rows(candidate_decisions, column_decisions, matrix_records),
+    )
+    coefficient_fields = [
+        field for port in PORT_ORDER for field in (f"{port}_real", f"{port}_imag")
+    ]
+    _write_csv(
+        output / "s-matrix-columns.csv",
+        ["active_input", "resolution", "status", "converged", "reciprocity_score", *coefficient_fields],
+        _matrix_column_rows(matrix_records, column_decisions),
+    )
+    for resolution in (18, 22):
+        record = matrix_records.get(resolution)
+        reason = _matrix_unavailable_reason(record)
+        if reason is None:
+            matrix_output = dict(record)  # type: ignore[arg-type]
+            matrix_output.setdefault("scope", "physical-port band-1 common-gauge S matrix")
+        else:
+            matrix_output = {
+                "resolution": resolution,
+                "port_order": list(PORT_ORDER),
+                "scope": "physical-port band-1 common-gauge S matrix",
+                "status": "unavailable",
+                "unavailable_reason": reason,
+            }
+        write_json(output / f"s-matrices-R{resolution}.json", matrix_output)
+    for entry in [*concrete_plots, *unavailable_plots]:
+        entry["source_reuse_ledger"] = [
+            {key: item.get(key) for key in ("path", "sha256", "expected_fingerprint")}
+            for item in ledger if isinstance(item, Mapping)
+        ]
+    write_json(output / "plot-inventory.json", {
+        "schema_version": 1,
+        "plots": concrete_plots,
+        "unavailable": unavailable_plots,
+    })
+    _write_markdown(
+        output / "research-report.md",
+        _research_report(
+            selection, candidate_decisions, matrix_records, invocation_count,
+            len(concrete_plots), unavailable_plots,
+        ),
+    )
+    return concrete_plots
+
+
+def verify_plot_inventory(inventory: list[Mapping[str, Any]]) -> None:
+    """Fail terminal finalization if any published PNG is missing or has changed."""
+    for entry in inventory:
+        if entry.get("unavailable_reason"):
+            continue
+        raw_path = entry.get("path")
+        expected_hash = entry.get("sha256")
+        if not isinstance(raw_path, str) or not isinstance(expected_hash, str):
+            raise RuntimeError("plot inventory entry lacks path or SHA-256")
+        path = Path(raw_path)
+        if not path.is_absolute():
+            root = entry.get("output_root")
+            if not isinstance(root, str) or not root:
+                raise RuntimeError("relative plot inventory path lacks output_root")
+            path = Path(root) / path
+        if not path.is_file():
+            raise RuntimeError(f"plot inventory file is missing: {path}")
+        if sha256_file(path) != expected_hash:
+            raise RuntimeError(f"plot inventory hash mismatch: {path}")
 
 
 def _selection_sha256(selection: Mapping[str, Any]) -> str:
