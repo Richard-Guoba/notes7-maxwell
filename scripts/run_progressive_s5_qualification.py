@@ -873,6 +873,7 @@ def claim_invocation(
     manifest = read_json(manifest_path)
     if count >= hard_limit:
         raise RuntimeError("hard invocation limit has been reached")
+    _claim_attempt(_task_key(task))
     write_json(claim_path, {
         "schema_version": 1,
         "family_id": task.family_id,
@@ -895,30 +896,37 @@ def complete_invocation_claim(
     claim_path = _invocation_claim_path(output, task)
     claim = read_json(claim_path)
     normalized_row = json.loads(json.dumps(dict(row), sort_keys=True, allow_nan=False))
-    claim.update({"state": "completed", "completed_unix": time.time(), "row": normalized_row})
-    write_json(claim_path, claim)
     logical_key = (
         task.family_id, task.case_id, task.active_input, task.resolution,
     )
     retry_attempt = _strict_retry_attempt(task.condition, task.active_input)
     claim_root = claim_path.parent
+    interrupted: dict[int, tuple[Path, dict[str, Any]]] = {}
     for path in sorted(claim_root.glob("*.json")):
         if path == claim_path:
             continue
         prior = read_json(path)
-        prior_attempt = _strict_retry_attempt(
-            str(prior.get("condition", "")), task.active_input,
-        )
+        if not isinstance(prior, Mapping):
+            raise RuntimeError(f"malformed invocation claim: {path}")
         if (
-            retry_attempt is not None
-            and prior.get("state") == "started"
+            prior.get("state") == "started"
             and (str(prior.get("family_id")), str(prior.get("case_id")),
                  str(prior.get("active_input")), int(prior.get("resolution", -1)))
             == logical_key
-            and retry_attempt == (prior_attempt if prior_attempt is not None else 0) + 1
         ):
-            prior.update({"state": "superseded", "superseded_by": claim_path.name})
-            write_json(path, prior)
+            prior_identity = _validated_claim_identity(path, prior)
+            interrupted[_claim_attempt(prior_identity)] = (path, dict(prior))
+    claim.update({"state": "completed", "completed_unix": time.time(), "row": normalized_row})
+    write_json(claim_path, claim)
+    if retry_attempt is None or set(interrupted) != set(range(retry_attempt)):
+        return
+    links = {
+        attempt: interrupted[attempt + 1][0].name if attempt + 1 < retry_attempt else claim_path.name
+        for attempt in range(retry_attempt)
+    }
+    for attempt, (path, prior) in interrupted.items():
+        prior.update({"state": "superseded", "superseded_by": links[attempt]})
+        write_json(path, prior)
 
 
 def _claim_row_key(row: Mapping[str, Any]) -> tuple[str, str, str, str, int]:
@@ -978,49 +986,71 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
         raise RuntimeError("publication requires durable invocation claims")
     claims: dict[str, tuple[Mapping[str, Any], tuple[str, str, str, str, int]]] = {}
     identities: set[tuple[str, str, str, str, int]] = set()
+    attempts_by_task: dict[tuple[str, str, str, int], set[int]] = {}
     unresolved: list[str] = []
     for path in sorted(root.glob("*.json")):
         claim = read_json(path)
         if not isinstance(claim, Mapping):
             raise RuntimeError(f"malformed invocation claim: {path}")
         identity = _validated_claim_identity(path, claim)
+        _claim_attempt(identity)
         if identity in identities:
             raise RuntimeError(f"duplicate invocation claim identity: {identity}")
         identities.add(identity)
+        attempt = _claim_attempt(identity)
+        attempts_by_task.setdefault(
+            (identity[0], identity[1], identity[3], identity[4]), set()
+        ).add(attempt)
         claims[path.name] = (claim, identity)
         if claim.get("state") == "started":
             unresolved.append(path.name)
         elif claim.get("state") not in {"completed", "superseded"}:
             unresolved.append(path.name)
+    for logical_task, attempts in attempts_by_task.items():
+        for attempt in attempts:
+            if attempt > 0 and attempt - 1 not in attempts:
+                raise RuntimeError(
+                    "retry claim has no immediate predecessor: "
+                    f"{logical_task} retry attempt {attempt}"
+                )
     if unresolved:
         raise RuntimeError("publication has unresolved active durable claim: " + ", ".join(unresolved))
     for name, (claim, identity) in claims.items():
         if claim.get("state") != "superseded":
             continue
-        retry_name = claim.get("superseded_by")
-        retry = claims.get(retry_name) if isinstance(retry_name, str) else None
-        if retry is None or retry[0].get("state") != "completed":
+        current_name, current_claim, current_identity = name, claim, identity
+        visited: set[str] = set()
+        while current_claim.get("state") == "superseded":
+            if current_name in visited:
+                raise RuntimeError("supersession chain contains a cycle: " + name)
+            visited.add(current_name)
+            retry_name = current_claim.get("superseded_by")
+            retry = claims.get(retry_name) if isinstance(retry_name, str) else None
+            if retry is None:
+                raise RuntimeError(
+                    "superseded claim does not reference a completed retry chain: " + current_name
+                )
+            retry_claim, retry_identity = retry
+            if (current_identity[0], current_identity[1], current_identity[3], current_identity[4]) != (
+                retry_identity[0], retry_identity[1], retry_identity[3], retry_identity[4]
+            ):
+                raise RuntimeError(
+                    "superseded claim retry identity differs from the original claim: " + current_name
+                )
+            if _claim_attempt(retry_identity) != _claim_attempt(current_identity) + 1:
+                raise RuntimeError(
+                    "superseded claim does not reference a correctly named later retry: " + current_name
+                )
+            source_time = _finite_number(current_claim.get("claimed_unix"))
+            retry_time = _finite_number(retry_claim.get("claimed_unix"))
+            if source_time is None or retry_time is None or retry_time <= source_time:
+                raise RuntimeError(
+                    "superseded claim retry was not claimed later than the original claim: " + current_name
+                )
+            current_name, current_claim, current_identity = retry_name, retry_claim, retry_identity
+        if current_claim.get("state") != "completed":
             raise RuntimeError(
-                "superseded claim does not reference a completed retry: " + name
-            )
-        retry_identity = retry[1]
-        if (identity[0], identity[1], identity[3], identity[4]) != (
-            retry_identity[0], retry_identity[1], retry_identity[3], retry_identity[4]
-        ):
-            raise RuntimeError(
-                "superseded claim retry identity differs from the original claim: " + name
-            )
-        source_attempt = _strict_retry_attempt(identity[2], identity[3])
-        retry_attempt = _strict_retry_attempt(retry_identity[2], retry_identity[3])
-        if retry_attempt is None or retry_attempt != (source_attempt or 0) + 1:
-            raise RuntimeError(
-                "superseded claim does not reference a correctly named later retry: " + name
-            )
-        source_time = _finite_number(claim.get("claimed_unix"))
-        retry_time = _finite_number(retry[0].get("claimed_unix"))
-        if source_time is None or retry_time is None or retry_time <= source_time:
-            raise RuntimeError(
-                "superseded claim retry was not claimed later than the original claim: " + name
+                "supersession chain has no completed terminal retry: " + name
             )
     return reconcile_claim_rows(Path(output), _campaign_rows(Path(output)))
 
@@ -1037,6 +1067,36 @@ def _strict_retry_attempt(condition: str, active_input: str) -> int | None:
         return None
     attempt = int(suffix)
     return attempt if attempt > 0 and condition == _retry_condition(active_input, attempt) else None
+
+
+def _canonical_original_condition(
+    family_id: str, active_input: str, resolution: int,
+) -> str | None:
+    if family_id == "s2-single-waveguide" and active_input == "out" and resolution == 22:
+        return "reverse-out"
+    if family_id != "s3-2x2":
+        return None
+    if resolution == 18:
+        if active_input == "b_in":
+            return "source-b_in"
+        if active_input in {"a_out", "b_out"}:
+            return f"source-reflected-{active_input}"
+    if resolution == 14 and active_input in {"b_in", "a_out", "b_out"}:
+        return f"third-grid-{active_input}"
+    return None
+
+
+def _claim_attempt(identity: tuple[str, str, str, str, int]) -> int:
+    family_id, _case_id, condition, active_input, resolution = identity
+    retry_attempt = _strict_retry_attempt(condition, active_input)
+    if retry_attempt is not None:
+        return retry_attempt
+    if condition == _canonical_original_condition(family_id, active_input, resolution):
+        return 0
+    raise RuntimeError(
+        "noncanonical original claim condition: "
+        f"{family_id} {condition} for {active_input} R{resolution}"
+    )
 
 
 def _retry_condition_attempt(
@@ -2392,7 +2452,7 @@ def _gate_rows(
             threshold, units = (0.01 if sampling else 0.02), "dB"
         elif metric == "corrected_phase_drift_rad":
             threshold, units = 0.05, "rad"
-        elif metric in {"field_decay_ratio", "total_transmission", "reflectance", "mode_purity", "power_balance_residual", "normalized_imbalance"} or metric.startswith("split_fraction:"):
+        elif metric in {"field_decay_ratio", "total_transmission", "reflectance", "mode_purity", "power_balance_residual", "normalized_imbalance", "split_fraction"} or metric.startswith("split_fraction:"):
             threshold, units = (0.01 if sampling else 0.02), "dimensionless"
         else:
             continue

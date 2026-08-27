@@ -1462,16 +1462,9 @@ def test_publication_rejects_supersession_to_arbitrary_same_key_claim(tmp_path):
     s5.write_json(manifest, {"solver_invocations": 0})
     s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
     arbitrary = task._replace(condition="other-completed-attempt")
-    s5.claim_invocation(tmp_path, manifest, arbitrary, hard_limit=24)
-    row = s5._normalize_task_row(arbitrary, {"status": "accepted"})
-    s5.complete_invocation_claim(tmp_path, arbitrary, row)
-    original = s5._invocation_claim_path(tmp_path, task)
-    forged = s5.read_json(original)
-    forged.update({"state": "superseded", "superseded_by": s5._invocation_claim_path(tmp_path, arbitrary).name})
-    s5.write_json(original, forged)
 
-    with pytest.raises(RuntimeError, match="correctly named later retry"):
-        s5._publication_claim_rows(tmp_path)
+    with pytest.raises(RuntimeError, match="noncanonical original claim condition"):
+        s5.claim_invocation(tmp_path, manifest, arbitrary, hard_limit=24)
 
 
 def test_publication_rejects_skipped_retry_attempt_in_supersession_chain(tmp_path):
@@ -1489,5 +1482,96 @@ def test_publication_rejects_skipped_retry_attempt_in_supersession_chain(tmp_pat
     forged.update({"state": "superseded", "superseded_by": s5._invocation_claim_path(tmp_path, skipped).name})
     s5.write_json(original, forged)
 
+    with pytest.raises(RuntimeError, match="retry claim has no immediate predecessor"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_ofat_missing_coupler_fractions_are_exported_as_unavailable(monkeypatch):
+    s5 = _module()
+    rows = [{
+        "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+        "condition": condition, "active_input": "a_in", "resolution": 22,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "field_decay_ratio": 0.0001, "insertion_loss_db": 0.1,
+        "normalized_imbalance": 0.5,
+    } for condition in ("grid", *s5.S3_OFAT_CONDITIONS)]
+    monkeypatch.setattr(s5, "_ofat_authoritative_checks", lambda *_args: {})
+
+    gates = s5._gate_rows(rows, {}, {}, {})
+    fraction = next(gate for gate in gates if gate["condition_or_column"] == "pml-low:R22" and gate["gate_metric"] == "OFAT split_fraction change")
+
+    assert fraction["status"] == "unavailable"
+    assert fraction["observed_value_or_change"] == "unavailable"
+
+
+def test_publication_rejects_noncanonical_original_claim_condition(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    claim_path = s5._invocation_claim_path(tmp_path, task)
+    forged = s5.read_json(claim_path)
+    forged["condition"] = "other-attempt"
+    s5.write_json(claim_path, forged)
+
+    with pytest.raises(RuntimeError, match="noncanonical original claim condition"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_accepts_two_interrupted_retries_before_completed_terminal(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    retry_one = task._replace(condition=f"retry-{task.active_input}-1")
+    retry_two = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, retry_one, hard_limit=24)
+    s5.claim_invocation(tmp_path, manifest, retry_two, hard_limit=24)
+    row = s5._normalize_task_row(retry_two, {"status": "accepted"})
+    s5.complete_invocation_claim(tmp_path, retry_two, row)
+
+    claims = {
+        path.name: s5.read_json(path)
+        for path in (tmp_path / "invocation-claims").glob("*.json")
+    }
+    assert [item["condition"] for item in s5._publication_claim_rows(tmp_path)] == [retry_two.condition]
+    assert claims[s5._invocation_claim_path(tmp_path, task).name]["superseded_by"] == s5._invocation_claim_path(tmp_path, retry_one).name
+    assert claims[s5._invocation_claim_path(tmp_path, retry_one).name]["superseded_by"] == s5._invocation_claim_path(tmp_path, retry_two).name
+
+
+def test_publication_rejects_branched_supersession_chain(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    retry_one = task._replace(condition=f"retry-{task.active_input}-1")
+    retry_two = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, retry_one, hard_limit=24)
+    s5.claim_invocation(tmp_path, manifest, retry_two, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, retry_two, s5._normalize_task_row(retry_two, {"status": "accepted"}))
+    original_path = s5._invocation_claim_path(tmp_path, task)
+    forged = s5.read_json(original_path)
+    forged["superseded_by"] = s5._invocation_claim_path(tmp_path, retry_two).name
+    s5.write_json(original_path, forged)
+
     with pytest.raises(RuntimeError, match="correctly named later retry"):
+        s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_rejects_retry_gap_even_after_completed_original(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, task, s5._normalize_task_row(task, {"status": "failed"}))
+    skipped = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, skipped, s5._normalize_task_row(skipped, {"status": "accepted"}))
+
+    with pytest.raises(RuntimeError, match="retry claim has no immediate predecessor"):
         s5._publication_claim_rows(tmp_path)
