@@ -127,3 +127,82 @@ def test_freeze_selection_rejects_a_different_second_write(tmp_path):
         assert str(error) == "qualification selection is immutable"
     else:
         raise AssertionError("changed selection must be rejected")
+
+
+def test_initial_schedule_is_exact_four_solve_contract():
+    s5 = _module()
+    tasks = s5.build_initial_tasks(s5.build_qualification_selection())
+
+    assert [(t.family_id, t.active_input, t.resolution) for t in tasks] == [
+        ("s2-single-waveguide", "out", 22),
+        ("s3-2x2", "b_in", 18),
+        ("s3-2x2", "a_out", 18),
+        ("s3-2x2", "b_out", 18),
+    ]
+    assert all(t.record["geometry"] == tasks[1].record["geometry"] for t in tasks[1:])
+
+
+def test_third_grid_ranking_is_bounded_and_tie_breaks_by_port_order():
+    s5 = _module()
+    decisions = {
+        "b_in": {"converged": True, "reciprocity_score": 0.004},
+        "a_out": {"converged": True, "reciprocity_score": 0.009},
+        "b_out": {"converged": True, "reciprocity_score": 0.009},
+    }
+
+    tasks = s5.rank_third_grid_tasks(decisions, s5.build_qualification_selection())
+
+    assert [(t.active_input, t.resolution) for t in tasks] == [
+        ("a_out", 14), ("b_out", 14),
+    ]
+
+
+def test_claims_enforce_24_run_limit_and_reconcile_interruption(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 23})
+
+    assert s5.claim_invocation(tmp_path, manifest, task, hard_limit=24) == 24
+    rows = s5.reconcile_claim_rows(tmp_path, [])
+    assert rows[0]["status"] == "failed"
+    with pytest.raises(RuntimeError, match="hard invocation limit"):
+        s5.claim_invocation(tmp_path, manifest, task._replace(condition="retry-1"), hard_limit=24)
+
+
+def test_retry_tasks_only_retry_solver_invocation_failures_twice():
+    s5 = _module()
+    rows = [
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "source-b_in", "active_input": "b_in", "resolution": 18,
+            "failure_class": "solver-invocation-failure", "retry_count": 0,
+        },
+        {
+            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+            "condition": "source-a_out", "active_input": "a_out", "resolution": 18,
+            "failure_class": "grid-sensitive", "retry_count": 0,
+        },
+        {
+            "family_id": "s2-single-waveguide", "case_id": "s2-symmetric-taper",
+            "condition": "reverse-out", "active_input": "out", "resolution": 22,
+            "failure_class": "solver-invocation-failure", "retry_count": 2,
+        },
+    ]
+
+    tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
+
+    assert [(task.active_input, task.condition) for task in tasks] == [("b_in", "retry-1")]
+
+
+def test_retry_tasks_resume_the_second_and_final_identical_attempt():
+    s5 = _module()
+    rows = [{
+        "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+        "condition": "retry-1", "active_input": "b_in", "resolution": 18,
+        "failure_class": "solver-invocation-failure",
+    }]
+
+    tasks = s5.build_retry_tasks(rows, s5.build_qualification_selection())
+
+    assert [(task.active_input, task.condition) for task in tasks] == [("b_in", "retry-2")]
