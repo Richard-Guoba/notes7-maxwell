@@ -727,3 +727,130 @@ def test_any_ofat_failure_stops_candidate_upgrade():
     assert decision["s2-single-waveguide"]["status"] == "ofat-failed"
     assert decision["s2-single-waveguide"]["function_qualified"] is False
     assert decision["s3-2x2"]["intended_input_status"] == "ofat-failed"
+
+
+def test_preflight_freezes_selection_and_four_inputs_without_claims(tmp_path):
+    s5 = _module()
+    output = tmp_path / "s5"
+
+    assert s5.main(["--output", str(output), "--preflight-only"]) == 0
+
+    manifest = json.loads((output / "campaign-manifest.json").read_text())
+    frozen = json.loads((output / "qualification-selection.json").read_text())
+    assert manifest["status"] == "preflight_passed"
+    assert manifest["solver_invocations"] == 0
+    assert manifest["planned_initial_solves"] == 4
+    assert frozen == s5.build_qualification_selection()
+    assert len(list((output / "inputs" / "initial").glob("*.json"))) == 4
+    assert not (output / "invocation-claims").exists()
+
+
+def test_preflight_refuses_changed_frozen_selection(tmp_path):
+    s5 = _module()
+    output = tmp_path / "s5"
+    assert s5.main(["--output", str(output), "--preflight-only"]) == 0
+    path = output / "qualification-selection.json"
+    changed = json.loads(path.read_text())
+    changed["hard_invocation_limit"] = 25
+    path.write_text(json.dumps(changed), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="immutable"):
+        s5.main(["--output", str(output), "--preflight-only"])
+
+
+def test_execute_tasks_resumes_and_uses_frozen_record_ports(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[1]
+    manifest_path = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest_path, {
+        "campaign_id": s5.STUDY_ID,
+        "solver_invocations": 0,
+        "hard_invocation_limit": 24,
+    })
+    calls = 0
+
+    def solve(_task):
+        nonlocal calls
+        calls += 1
+        return {
+            "status": "accepted",
+            "expected_physical_ports": ["observed-only"],
+            "port_modal_ledgers": {"observed-only": {}},
+        }
+
+    first = s5.execute_tasks(tmp_path, manifest_path, [task], solve)
+    resumed = s5.execute_tasks(
+        tmp_path,
+        manifest_path,
+        [task],
+        lambda _task: (_ for _ in ()).throw(AssertionError("must resume")),
+    )
+
+    expected_ports = [port["name"] for port in task.record["ports"]]
+    assert first == resumed
+    assert first[0]["expected_physical_ports"] == expected_ports
+    assert calls == 1
+    assert s5.read_json(manifest_path)["solver_invocations"] == 1
+
+
+def test_full_campaign_completes_only_after_publication_inventory_verification(
+    tmp_path, monkeypatch
+):
+    s5 = _module()
+    output = tmp_path / "s5"
+    events = []
+
+    monkeypatch.setattr(
+        s5,
+        "_solver_adapter",
+        lambda _output: lambda _task: {"status": "accepted"},
+        raising=False,
+    )
+
+    def analyze(_output, _manifest_path, _selection, _solve_task):
+        events.append("analyzed")
+        return {
+            "rows": [],
+            "column_decisions": {},
+            "matrix_records": {},
+            "candidate_decisions": {},
+        }
+
+    def publish(_output, **_kwargs):
+        events.append("published")
+        return []
+
+    def verify(_inventory):
+        events.append("verified")
+
+    monkeypatch.setattr(s5, "_analyze_campaign", analyze, raising=False)
+    monkeypatch.setattr(s5, "write_campaign_artifacts", publish, raising=False)
+    monkeypatch.setattr(s5, "verify_plot_inventory", verify, raising=False)
+
+    assert s5.main(["--output", str(output)]) == 0
+
+    manifest = s5.read_json(output / "campaign-manifest.json")
+    assert events == ["analyzed", "published", "verified"]
+    assert manifest["status"] == "completed"
+    assert manifest["solver_invocations"] == 4
+    assert len(list((output / "invocation-claims").glob("*.json"))) == 4
+
+
+def test_full_cli_refuses_before_solver_when_publication_is_unavailable(
+    tmp_path, monkeypatch
+):
+    s5 = _module()
+    output = tmp_path / "s5"
+    monkeypatch.setattr(
+        s5,
+        "_solver_adapter",
+        lambda _output: (_ for _ in ()).throw(
+            AssertionError("solver must not be activated")
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="publication interfaces are unavailable"):
+        s5.main(["--output", str(output)])
+
+    assert not (output / "invocation-claims").exists()
+    assert s5.read_json(output / "campaign-manifest.json")["solver_invocations"] == 0

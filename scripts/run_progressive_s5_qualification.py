@@ -3,15 +3,17 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 from copy import deepcopy
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Callable, Mapping, NamedTuple
 
 
 RESULTS_ROOT = Path("/home/guoba/projects/summer-research/maxwell-results")
@@ -808,10 +810,11 @@ def complete_invocation_claim(
     write_json(claim_path, claim)
 
 
-def _claim_row_key(row: Mapping[str, Any]) -> tuple[str, str, str, int]:
+def _claim_row_key(row: Mapping[str, Any]) -> tuple[str, str, str, str, int]:
     return (
         str(row.get("family_id", "")), str(row["case_id"]),
-        str(row["condition"]), int(row["resolution"]),
+        str(row["condition"]), str(row.get("active_input", "")),
+        int(row["resolution"]),
     )
 
 
@@ -877,3 +880,835 @@ def build_retry_tasks(
             task,
         ))
     return [task for _key, task in sorted(candidates)[:MAXIMUM_IDENTICAL_RETRIES]]
+
+
+def _task_key(task: QualificationTask) -> tuple[str, str, str, str, int]:
+    return (
+        task.family_id, task.case_id, task.condition, task.active_input,
+        task.resolution,
+    )
+
+
+def _normalize_task_row(
+    task: QualificationTask, row: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Attach frozen task identity without trusting solver-observed port keys."""
+    normalized = dict(row)
+    normalized.update({
+        "family_id": task.family_id,
+        "case_id": task.case_id,
+        "condition": task.condition,
+        "active_input": task.active_input,
+        "resolution": task.resolution,
+        "purpose": task.purpose,
+        "expected_physical_ports": [
+            str(port["name"]) for port in task.record["ports"]
+        ],
+    })
+    status = str(normalized.get("status", "failed"))
+    normalized["status"] = status
+    if status == "failed":
+        normalized["failure_class"] = "solver-invocation-failure"
+    elif status in {
+        "measurement-invalid", "grid-sensitive", "rejected-physics",
+        "blocked-upstream-evidence",
+    }:
+        normalized.setdefault("failure_class", status)
+    condition = task.condition
+    retry_count = 0
+    if condition.startswith("retry-"):
+        try:
+            retry_count = int(condition.removeprefix("retry-"))
+        except ValueError:
+            retry_count = 0
+    normalized["retry_count"] = retry_count
+    return json.loads(json.dumps(normalized, sort_keys=True, allow_nan=False))
+
+
+def _campaign_rows(output: Path) -> list[dict[str, Any]]:
+    path = Path(output) / "summary.json"
+    if not path.is_file():
+        return []
+    summary = read_json(path)
+    if summary.get("campaign_id") != STUDY_ID:
+        raise RuntimeError("existing summary is not an S5 campaign summary")
+    runs = summary.get("runs")
+    if not isinstance(runs, list) or any(not isinstance(row, Mapping) for row in runs):
+        raise RuntimeError("existing S5 summary has malformed runs")
+    return [dict(row) for row in runs]
+
+
+def _persist_campaign_rows(output: Path, rows: list[Mapping[str, Any]]) -> None:
+    ordered = sorted(
+        (dict(row) for row in rows),
+        key=lambda row: _claim_row_key(row),
+    )
+    write_json(Path(output) / "summary.json", {
+        "schema_version": 1,
+        "campaign_id": STUDY_ID,
+        "runs": ordered,
+    })
+
+
+def execute_tasks(
+    output: Path,
+    manifest_path: Path,
+    tasks: list[QualificationTask],
+    solve_task: Callable[[QualificationTask], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Durably execute each missing frozen task exactly once and resume safely."""
+    output = Path(output)
+    manifest_path = Path(manifest_path)
+    rows = reconcile_claim_rows(output, _campaign_rows(output))
+    indexed = {_claim_row_key(row): dict(row) for row in rows}
+    missing = [task for task in tasks if _task_key(task) not in indexed]
+    manifest = read_json(manifest_path)
+    hard_limit = min(
+        int(manifest.get("hard_invocation_limit", HARD_INVOCATION_LIMIT)),
+        HARD_INVOCATION_LIMIT,
+    )
+    invocation_count = int(manifest.get("solver_invocations", 0))
+    if invocation_count + len(missing) > hard_limit:
+        raise RuntimeError("hard invocation limit would be exceeded")
+    if rows:
+        _persist_campaign_rows(output, list(indexed.values()))
+    for task in missing:
+        claim_invocation(output, manifest_path, task, hard_limit=hard_limit)
+        raw_row = solve_task(task)
+        if not isinstance(raw_row, Mapping):
+            raise TypeError("qualification solve adapter must return a result row")
+        row = _normalize_task_row(task, raw_row)
+        complete_invocation_claim(output, task, row)
+        indexed[_task_key(task)] = row
+        _persist_campaign_rows(output, list(indexed.values()))
+    return [indexed[_task_key(task)] for task in tasks]
+
+
+def _s_parameter_phase(
+    parameters: Mapping[str, Any], key: str
+) -> float | None:
+    value = parameters.get(key)
+    if not isinstance(value, Mapping):
+        return None
+    phase = _finite_number(value.get("phase_rad"))
+    if phase is not None:
+        return phase
+    real = _finite_number(value.get("real"))
+    imaginary = _finite_number(value.get("imag"))
+    if real is None or imaginary is None:
+        return None
+    return math.atan2(imaginary, real)
+
+
+def _channel_signature(
+    expected_ports: list[str], ledgers: object
+) -> str:
+    source = ledgers if isinstance(ledgers, Mapping) else {}
+    signature: dict[str, Any] = {}
+    for port in expected_ports:
+        ledger = source.get(port) if isinstance(source, Mapping) else None
+        records = ledger.get("band_records") if isinstance(ledger, Mapping) else None
+        signature[port] = {
+            "configured_bands": (
+                ledger.get("configured_bands") if isinstance(ledger, Mapping) else None
+            ),
+            "bands": [
+                {
+                    "band_index": record.get("band_index"),
+                    "classification": record.get("classification"),
+                    "incoming_direction_index": record.get("incoming_direction_index"),
+                    "outgoing_direction_index": record.get("outgoing_direction_index"),
+                }
+                for record in records
+                if isinstance(record, Mapping)
+            ] if isinstance(records, list) else None,
+        }
+    return hashlib.sha256(
+        json.dumps(signature, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _with_bundle_evidence(
+    task: QualificationTask, row: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Normalize one adapter/upstream row from its immutable published bundle."""
+    normalized = _normalize_task_row(task, row)
+    bundle_value = normalized.get("result_directory")
+    if normalized.get("status") == "failed" or not isinstance(bundle_value, str):
+        return normalized
+    result_path = Path(bundle_value) / "result.json"
+    if not result_path.is_file():
+        normalized["status"] = "measurement-invalid"
+        normalized["failure_class"] = "measurement-invalid"
+        normalized["failure_reasons"] = "published result.json is missing"
+        return normalized
+    result = read_json(result_path)
+    metrics = result.get("metrics")
+    metrics = metrics if isinstance(metrics, Mapping) else {}
+    multi = result.get("multiport_metrics")
+    multi = multi if isinstance(multi, Mapping) else {}
+    parameters = result.get("s_parameters")
+    parameters = parameters if isinstance(parameters, Mapping) else {}
+    expected_ports = [str(port["name"]) for port in task.record["ports"]]
+    for field in (
+        "total_transmission", "reflectance", "power_balance_residual",
+        "power_overshoot", "mode_purity", "insertion_loss_db",
+        "field_decay_ratio", "mode_purity_usable",
+        "nonnegative_reflection_accepted",
+        "nonnegative_output_fluxes_accepted", "modal_search_complete",
+        "modal_coverage_consistent", "port_modal_ledgers",
+    ):
+        normalized[field] = metrics.get(field)
+    splits = multi.get("splitting_ratio", multi.get("splitting_fractions"))
+    normalized["split_fractions"] = (
+        dict(splits) if isinstance(splits, Mapping) else None
+    )
+    normalized["normalized_imbalance"] = multi.get(
+        "imbalance", multi.get("normalized_imbalance")
+    )
+    normalized["physical_port_band1_s_parameters"] = dict(parameters)
+    normalized["s_parameters"] = dict(parameters)
+    normalized["expected_physical_ports"] = expected_ports
+    normalized["channel_signature"] = _channel_signature(
+        expected_ports, metrics.get("port_modal_ledgers")
+    )
+    normalized["measurement_valid"] = normalized.get("status") in {
+        "accepted", "rejected-physics",
+    }
+    if task.family_id == "s2-single-waveguide":
+        other = next(port for port in expected_ports if port != task.active_input)
+        normalized["corrected_phase_rad"] = _s_parameter_phase(
+            parameters, f"{other}:1,{task.active_input}:1"
+        )
+    else:
+        normalized["corrected_phase_rad"] = multi.get(
+            "output_phase_difference_rad"
+        )
+    return json.loads(json.dumps(normalized, sort_keys=True, allow_nan=False))
+
+
+def _solver_adapter(
+    output: Path,
+) -> Callable[[QualificationTask], dict[str, Any]]:
+    """Reuse the frozen S2/S3 solve and publication adapters for S5 tasks."""
+    s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    s3._activate_frozen_device_imports()
+    import meep as mp
+    from experiments.maxwell_device.artifacts import producer_identity
+    from experiments.maxwell_device.meep_backend import solver_versions
+
+    if mp.count_processors() != 1:
+        raise RuntimeError("S5 requires exactly one Meep process")
+    source_identity = producer_identity(require_clean=True)
+    versions = solver_versions()
+    solve_s2 = s2._solve_task_factory(output, source_identity, versions)
+    solve_s3 = s3._solve_task_factory(output, source_identity, versions)
+
+    def solve(task: QualificationTask) -> dict[str, Any]:
+        if task.family_id == "s2-single-waveguide":
+            stage_task = s2.SolveTask(
+                task.case_id, task.condition, task.resolution, task.record
+            )
+            row = solve_s2(stage_task)
+        elif task.family_id == "s3-2x2":
+            stage_task = s3.SolveTask(
+                task.case_id, task.condition, task.resolution, task.record
+            )
+            row = solve_s3(stage_task)
+        else:
+            raise ValueError(f"unsupported qualification family: {task.family_id}")
+        return _with_bundle_evidence(task, row)
+
+    return solve
+
+
+def _retry_attempt(row: Mapping[str, Any]) -> int:
+    condition = str(row.get("condition", ""))
+    if condition.startswith("retry-"):
+        try:
+            return int(condition.removeprefix("retry-"))
+        except ValueError:
+            return int(row.get("retry_count", 0))
+    return int(row.get("retry_count", 0))
+
+
+def _latest_rows(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    indexed: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+    for source in rows:
+        row = dict(source)
+        key = (
+            str(row.get("family_id", "")), str(row.get("case_id", "")),
+            str(row.get("active_input", "")), int(row.get("resolution", -1)),
+        )
+        existing = indexed.get(key)
+        if existing is None or _retry_attempt(row) > _retry_attempt(existing):
+            indexed[key] = row
+    return list(indexed.values())
+
+
+def _retry_claim_count(output: Path) -> int:
+    claim_root = Path(output) / "invocation-claims"
+    if not claim_root.is_dir():
+        return 0
+    return sum(
+        str(read_json(path).get("condition", "")).startswith("retry-")
+        for path in claim_root.glob("*.json")
+    )
+
+
+def _execute_eligible_retries(
+    output: Path,
+    manifest_path: Path,
+    selection: Mapping[str, Any],
+    solve_task: Callable[[QualificationTask], dict[str, Any]],
+) -> None:
+    """Spend at most the frozen campaign-wide allowance on identical retries."""
+    remaining = MAXIMUM_IDENTICAL_RETRIES - _retry_claim_count(output)
+    while remaining > 0:
+        latest = _latest_rows(
+            reconcile_claim_rows(output, _campaign_rows(output))
+        )
+        retry_tasks = build_retry_tasks(latest, selection)[:remaining]
+        if not retry_tasks:
+            return
+        for task in retry_tasks:
+            write_json(
+                Path(output) / "inputs" / "retries" /
+                f"{task.active_input}-{task.condition}-R{task.resolution}.json",
+                task.record,
+            )
+        execute_tasks(output, manifest_path, retry_tasks, solve_task)
+        remaining -= len(retry_tasks)
+
+
+def _upstream_qualification_rows(
+    selection: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    s2_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
+    s3_case = str(selection["candidates"]["s3-2x2"]["case_id"])
+    s2_summary = read_json(S2_SUMMARY)
+    s3_summary = read_json(S3_SUMMARY)
+    rows: list[dict[str, Any]] = []
+
+    forward_record = deepcopy(s2.build_baseline_records()[s2_case])
+    forward_record["solver"]["resolution"] = 22
+    forward_task = QualificationTask(
+        "s2-single-waveguide", s2_case, "R22", "in", 22,
+        forward_record, "reused forward qualification",
+    )
+    rows.append(_with_bundle_evidence(
+        forward_task, _row(s2_summary, s2_case, "R22", 22)
+    ))
+
+    baseline = deepcopy(s3.build_device_records()[s3_case])
+    for resolution in (18, 22):
+        record = deepcopy(baseline)
+        record["solver"]["resolution"] = resolution
+        task = QualificationTask(
+            "s3-2x2", s3_case, "grid", "a_in", resolution, record,
+            "reused intended-input grid",
+        )
+        rows.append(_with_bundle_evidence(
+            task, _row(s3_summary, s3_case, "grid", resolution)
+        ))
+    for port in ("b_in", "a_out", "b_out"):
+        condition = (
+            f"source-reflected-{port}" if port in {"a_out", "b_out"}
+            else f"source-{port}"
+        )
+        task = _qualification_task(
+            "s3-2x2", s3_case, condition, port, 22,
+            "reused complementary R22 column",
+        )
+        rows.append(_with_bundle_evidence(
+            task, _row(s3_summary, s3_case, condition, 22)
+        ))
+    return rows
+
+
+def _apply_s3_pair_evidence(
+    low: Mapping[str, Any], high: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    left, right = dict(low), dict(high)
+    if left.get("status") == "failed" or right.get("status") == "failed":
+        return left, right, {
+            "status": "measurement-invalid", "converged": False,
+            "measurement_valid": False,
+            "failure_reasons": ["one or more solver rows failed"],
+            "physical_rejection_reasons": [],
+        }
+    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    audit = s3._grid_field_audit(
+        "s3-varying-gap-coupler", left, right
+    )
+    overlap = float(audit["active_field_overlap"])
+    left["field_overlap"] = overlap
+    right["field_overlap"] = overlap
+    left["corrected_phase_rad"] = 0.0
+    right["corrected_phase_rad"] = float(audit["corrected_phase_drift_rad"])
+    decision = evaluate_s_column(left, right)
+    decision["phase_gauge_audit"] = audit
+    return left, right, decision
+
+
+def _serializable_matrix_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    matrix = record["matrix"]
+    return {
+        "resolution": int(record["resolution"]),
+        "port_order": list(record["port_order"]),
+        "matrix_real": [[float(value.real) for value in row] for row in matrix],
+        "matrix_imag": [[float(value.imag) for value in row] for row in matrix],
+        "matrix_magnitude": [[float(abs(value)) for value in row] for row in matrix],
+        "matrix_phase_rad": [[float(math.atan2(value.imag, value.real)) for value in row] for row in matrix],
+        "diagnostics": dict(record["diagnostics"]),
+        "scope": record["scope"],
+    }
+
+
+def _ofat_passed(summary: Mapping[str, Any], case_id: str) -> bool:
+    decision = summary.get("final_cases", {}).get(case_id, {})
+    checks = decision.get("checks") if isinstance(decision, Mapping) else None
+    return (
+        isinstance(checks, list)
+        and bool(checks)
+        and all(isinstance(check, Mapping) and check.get("passed") is True for check in checks)
+        and decision.get("numerically_qualified") is True
+    )
+
+
+def _analyze_campaign(
+    output: Path,
+    manifest_path: Path,
+    selection: Mapping[str, Any],
+    solve_task: Callable[[QualificationTask], dict[str, Any]],
+) -> dict[str, Any]:
+    """Reconcile, adaptively schedule, and apply the frozen S5 decisions."""
+    _execute_eligible_retries(output, manifest_path, selection, solve_task)
+    campaign_rows = reconcile_claim_rows(output, _campaign_rows(output))
+    latest = _latest_rows(campaign_rows)
+    reused = _upstream_qualification_rows(selection)
+    s3_rows = [
+        row for row in reused + latest if row.get("family_id") == "s3-2x2"
+    ]
+    pair_rows: dict[int, list[dict[str, Any]]] = {18: [], 22: []}
+    column_decisions: dict[str, dict[str, Any]] = {}
+    for port in PORT_ORDER:
+        low = next(
+            row for row in s3_rows
+            if row.get("active_input") == port and int(row.get("resolution", -1)) == 18
+        )
+        high = next(
+            row for row in s3_rows
+            if row.get("active_input") == port and int(row.get("resolution", -1)) == 22
+        )
+        low, high, decision = _apply_s3_pair_evidence(low, high)
+        pair_rows[18].append(low)
+        pair_rows[22].append(high)
+        column_decisions[port] = decision
+
+    raw_matrices: dict[int, dict[str, Any]] = {}
+    for resolution in (18, 22):
+        try:
+            raw_matrices[resolution] = assemble_grid_s_matrix(
+                pair_rows[resolution], resolution
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            for decision in column_decisions.values():
+                decision.setdefault("failure_reasons", []).append(
+                    f"R{resolution} matrix assembly failed: {error}"
+                )
+                decision["converged"] = False
+                if decision.get("status") == "accepted":
+                    decision["status"] = "measurement-invalid"
+    if 22 in raw_matrices:
+        for port, score in reciprocity_contributions(raw_matrices[22]).items():
+            column_decisions[port]["reciprocity_score"] = score
+
+    matrices_passed = (
+        set(raw_matrices) == {18, 22}
+        and all(record["diagnostics"].get("passed") is True for record in raw_matrices.values())
+    )
+    initial_columns_passed = (
+        matrices_passed
+        and all(
+            decision.get("status") == "accepted"
+            and decision.get("converged") is True
+            for decision in column_decisions.values()
+        )
+    )
+    third_tasks = (
+        rank_third_grid_tasks(column_decisions, selection)
+        if initial_columns_passed else []
+    )
+    for task in third_tasks:
+        write_json(
+            Path(output) / "inputs" / "third-grid" /
+            f"{task.active_input}-R{task.resolution}.json",
+            task.record,
+        )
+    if third_tasks:
+        execute_tasks(output, manifest_path, third_tasks, solve_task)
+        _execute_eligible_retries(output, manifest_path, selection, solve_task)
+        campaign_rows = reconcile_claim_rows(output, _campaign_rows(output))
+        latest = _latest_rows(campaign_rows)
+        for task in third_tasks:
+            third = next(
+                row for row in latest
+                if row.get("family_id") == "s3-2x2"
+                and row.get("active_input") == task.active_input
+                and int(row.get("resolution", -1)) == 14
+            )
+            r18 = next(
+                row for row in pair_rows[18]
+                if row.get("active_input") == task.active_input
+            )
+            _low, _high, third_decision = _apply_s3_pair_evidence(third, r18)
+            column_decisions[task.active_input]["third_grid_decision"] = third_decision
+
+    taper_forward = next(
+        row for row in reused if row.get("family_id") == "s2-single-waveguide"
+    )
+    taper_reverse = next(
+        row for row in latest
+        if row.get("family_id") == "s2-single-waveguide"
+        and row.get("active_input") == "out"
+        and int(row.get("resolution", -1)) == 22
+    )
+    if taper_reverse.get("status") != "failed":
+        s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+        try:
+            taper_reverse["internal_field_overlap"] = s2._row_overlap(
+                taper_forward, taper_reverse
+            )
+        except (OSError, TypeError, ValueError):
+            taper_reverse["internal_field_overlap"] = None
+    reverse_decision = evaluate_reverse_taper(taper_forward, taper_reverse)
+    third_grids_passed = all(
+        decision.get("third_grid_decision", {}).get("status", "accepted")
+        == "accepted"
+        for decision in column_decisions.values()
+    )
+    taper_case = str(selection["candidates"]["s2-single-waveguide"]["case_id"])
+    coupler_case = str(selection["candidates"]["s3-2x2"]["case_id"])
+    candidate_decisions = evaluate_qualification(
+        taper_ofat_passed=_ofat_passed(read_json(S2_SUMMARY), taper_case),
+        taper_reverse_passed=reverse_decision.get("passed") is True,
+        coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
+        coupler_columns_converged=initial_columns_passed and third_grids_passed,
+        matrix_diagnostics_passed=matrices_passed,
+    )
+    candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
+    matrix_records = {
+        resolution: _serializable_matrix_record(record)
+        for resolution, record in raw_matrices.items()
+    }
+    state = {
+        "rows": reused + campaign_rows,
+        "column_decisions": column_decisions,
+        "matrix_records": matrix_records,
+        "candidate_decisions": candidate_decisions,
+    }
+    write_json(Path(output) / "qualification-analysis.json", state)
+    return state
+
+
+def _selection_sha256(selection: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            selection, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _require_resumable_output(output: Path) -> dict[str, Any] | None:
+    """Reject every existing path except this exact frozen S5 campaign root."""
+    if not output.exists():
+        return None
+    manifest_path = output / "campaign-manifest.json"
+    selection_path = output / "qualification-selection.json"
+    if not output.is_dir() or not manifest_path.is_file() or not selection_path.is_file():
+        raise RuntimeError(f"output exists without an exact resumable S5 campaign: {output}")
+    manifest = read_json(manifest_path)
+    if (
+        manifest.get("campaign_id") != STUDY_ID
+        or manifest.get("stable_source_commit") != STABLE_SOURCE_COMMIT
+        or int(manifest.get("hard_invocation_limit", -1)) != HARD_INVOCATION_LIMIT
+    ):
+        raise RuntimeError(f"output is not the exact resumable S5 campaign: {output}")
+    return dict(manifest)
+
+
+def _upstream_status_audit(selection: Mapping[str, Any]) -> dict[str, Any]:
+    """Fail closed on incomplete campaigns or unusable frozen result rows."""
+    stage_contracts = (
+        ("S2", S2_MANIFEST, S2_SUMMARY, "progressive-s2-single-waveguide"),
+        ("S3", S3_MANIFEST, S3_SUMMARY, "progressive-s3-two-waveguide"),
+        ("S4", S4_MANIFEST, S4_SUMMARY, "progressive-s4-parameter-laws"),
+    )
+    errors: list[str] = []
+    stage_statuses: dict[str, dict[str, Any]] = {}
+    summaries = {"S2": read_json(S2_SUMMARY), "S3": read_json(S3_SUMMARY)}
+    for stage, manifest_path, summary_path, campaign_id in stage_contracts:
+        manifest = read_json(manifest_path)
+        summary = read_json(summary_path)
+        stage_statuses[stage] = {
+            "manifest_status": manifest.get("status"),
+            "manifest_campaign_id": manifest.get("campaign_id"),
+            "summary_campaign_id": summary.get("campaign_id"),
+        }
+        if manifest.get("status") != "completed":
+            errors.append(f"{stage} campaign manifest is not completed")
+        if manifest.get("campaign_id") != campaign_id:
+            errors.append(f"{stage} campaign manifest identity differs")
+        if summary.get("campaign_id") != campaign_id:
+            errors.append(f"{stage} summary identity differs")
+
+    reused_statuses: list[dict[str, Any]] = []
+    for entry in selection["reuse_ledger"]:
+        stage = str(entry["stage"])
+        if stage not in summaries or entry.get("case_id") is None:
+            continue
+        try:
+            row = _row(
+                summaries[stage], str(entry["case_id"]),
+                str(entry["condition"]), int(entry["resolution"]),
+            )
+        except (KeyError, StopIteration, TypeError, ValueError):
+            errors.append(
+                f"{stage} reused result row is missing: "
+                f"{entry.get('case_id')} {entry.get('condition')} R{entry.get('resolution')}"
+            )
+            continue
+        status = str(row.get("status", ""))
+        reused_statuses.append({
+            "stage": stage,
+            "role": entry["role"],
+            "case_id": entry["case_id"],
+            "condition": entry["condition"],
+            "resolution": entry["resolution"],
+            "status": status,
+        })
+        if status not in {"accepted", "rejected-physics"}:
+            errors.append(
+                f"{stage} reused result has disallowed status {status!r}: "
+                f"{entry['condition']} R{entry['resolution']}"
+            )
+    return {
+        "passed": not errors,
+        "errors": errors,
+        "stages": stage_statuses,
+        "reused_result_statuses": reused_statuses,
+    }
+
+
+def _task_record_audit(tasks: list[QualificationTask]) -> dict[str, Any]:
+    """Validate frozen geometry identity and the physical port directions."""
+    s2 = _stage_module("run_progressive_s2_single_waveguide.py")
+    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    stable = s3._stable_source_audit()
+    errors: list[str] = []
+    if Path(sys.executable).resolve() != Path(s3.ENV_PYTHON).resolve():
+        errors.append(f"campaign must use {s3.ENV_PYTHON}, got {sys.executable}")
+    if stable.get("passed") is not True:
+        errors.append("stable finite-device solver source lineage is not clean and frozen")
+
+    frozen_s2 = s2.build_baseline_records()["s2-symmetric-taper"]
+    frozen_s3 = s3.build_device_records()["s3-varying-gap-coupler"]
+    expected_by_family = {
+        "s2-single-waveguide": frozen_s2,
+        "s3-2x2": frozen_s3,
+    }
+    task_checks: list[dict[str, Any]] = []
+    with s3._isolated_frozen_device_imports() as (DeviceCase, _build_path_layout):
+        for task in tasks:
+            try:
+                DeviceCase.model_validate(task.record)
+                schema_valid = True
+            except Exception as error:
+                schema_valid = False
+                errors.append(f"{task.condition}: frozen device schema invalid: {error}")
+            frozen = expected_by_family[task.family_id]
+            expected_ports = [str(port["name"]) for port in frozen["ports"]]
+            observed_ports = [str(port["name"]) for port in task.record["ports"]]
+            active_ports = [
+                port for port in task.record["ports"]
+                if port.get("role") == "active_input" and port.get("kind") == "input"
+            ]
+            directions_valid = (
+                len(active_ports) == 1
+                and active_ports[0].get("name") == task.active_input
+                and active_ports[0].get("direction") == "toward_device"
+                and all(
+                    port.get("direction") == "away_from_device"
+                    for port in task.record["ports"]
+                    if port.get("name") != task.active_input
+                )
+            )
+            ports_valid = observed_ports == expected_ports
+            if not ports_valid:
+                errors.append(f"{task.condition}: physical port identity differs from frozen device")
+            if not directions_valid:
+                errors.append(f"{task.condition}: physical port directions are invalid")
+            task_checks.append({
+                "family_id": task.family_id,
+                "condition": task.condition,
+                "expected_physical_ports": expected_ports,
+                "schema_valid": schema_valid,
+                "ports_valid": ports_valid,
+                "directions_valid": directions_valid,
+            })
+
+    s2_task = next(task for task in tasks if task.family_id == "s2-single-waveguide")
+    if s2_task.record["geometry"] != frozen_s2["geometry"]:
+        errors.append("reverse taper geometry differs from the frozen S2 device")
+    s3_tasks = [task for task in tasks if task.family_id == "s3-2x2"]
+    s3_geometry = s3.preflight_s_matrix_columns(
+        {"s3-varying-gap-coupler": frozen_s3}, s3_tasks
+    )
+    if s3_geometry.get("passed") is not True:
+        errors.append("S3 qualification source geometry or port preflight failed")
+    return {
+        "passed": not errors,
+        "errors": errors,
+        "stable_source": stable,
+        "tasks": task_checks,
+        "s3_source_columns": s3_geometry,
+    }
+
+
+def preflight_campaign(output: Path) -> dict[str, Any]:
+    """Freeze an audited four-task campaign without spending a solver claim."""
+    output = Path(output).resolve()
+    existing = _require_resumable_output(output)
+    selection = build_qualification_selection()
+    tasks = build_initial_tasks(selection)
+    if len(tasks) != 4 or int(selection["planned_initial_solves"]) != len(tasks):
+        raise RuntimeError("S5 initial solve schedule differs from the frozen four-task plan")
+    evidence = verify_reuse_ledger(selection)
+    statuses = _upstream_status_audit(selection)
+    task_records = _task_record_audit(tasks)
+    if evidence.get("passed") is not True:
+        raise RuntimeError("S5 reuse evidence audit failed: " + "; ".join(evidence["errors"]))
+    if statuses.get("passed") is not True:
+        raise RuntimeError("S5 upstream status audit failed: " + "; ".join(statuses["errors"]))
+    if task_records.get("passed") is not True:
+        raise RuntimeError("S5 task-record preflight failed: " + "; ".join(task_records["errors"]))
+
+    selection_path = output / "qualification-selection.json"
+    freeze_selection(selection_path, selection)
+    selection_hash = _selection_sha256(selection)
+    for index, task in enumerate(tasks, start=1):
+        write_json(
+            output / "inputs" / "initial" /
+            f"{index:02d}-{task.family_id}-{task.condition}-R{task.resolution}.json",
+            task.record,
+        )
+
+    manifest = existing or {
+        "schema_version": 1,
+        "campaign_id": STUDY_ID,
+        "created_unix": time.time(),
+        "stable_source_commit": STABLE_SOURCE_COMMIT,
+        "solver_invocations": 0,
+    }
+    if manifest.get("selection_sha256") not in (None, selection_hash):
+        raise RuntimeError("qualification selection is immutable")
+    invocation_count = int(manifest.get("solver_invocations", 0))
+    if invocation_count < 0 or invocation_count > HARD_INVOCATION_LIMIT:
+        raise RuntimeError("recorded solver invocations exceed the hard limit")
+    manifest.update({
+        "status": (
+            "preflight_passed"
+            if invocation_count == 0
+            else str(manifest.get("status", "running"))
+        ),
+        "solver_invocations": invocation_count,
+        "planned_initial_solves": len(tasks),
+        "maximum_third_grid_checks": MAXIMUM_THIRD_GRID_CHECKS,
+        "maximum_identical_retries": MAXIMUM_IDENTICAL_RETRIES,
+        "hard_invocation_limit": HARD_INVOCATION_LIMIT,
+        "selection_sha256": selection_hash,
+        "preflight": {
+            "passed": True,
+            "solver_invocations": 0,
+            "evidence_audit": evidence,
+            "upstream_status_audit": statuses,
+            "task_record_audit": task_records,
+        },
+    })
+    write_json(output / "campaign-manifest.json", manifest)
+    return manifest
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--preflight-only", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    output = args.output.resolve()
+    manifest = preflight_campaign(output)
+    if args.preflight_only:
+        if (output / "invocation-claims").exists():
+            raise RuntimeError("preflight-only mode cannot contain invocation claims")
+        print(json.dumps({
+            "status": manifest["status"],
+            "solver_invocations": manifest["solver_invocations"],
+            "planned_initial_solves": manifest["planned_initial_solves"],
+            "hard_invocation_limit": manifest["hard_invocation_limit"],
+            "output": str(output),
+        }, sort_keys=True))
+        return 0
+
+    publisher = globals().get("write_campaign_artifacts")
+    inventory_verifier = globals().get("verify_plot_inventory")
+    if not callable(publisher) or not callable(inventory_verifier):
+        raise RuntimeError("S5 campaign publication interfaces are unavailable")
+    selection = read_json(output / "qualification-selection.json")
+    manifest_path = output / "campaign-manifest.json"
+    manifest["status"] = "running"
+    manifest["started_unix"] = manifest.get("started_unix", time.time())
+    write_json(manifest_path, manifest)
+    solve_task = _solver_adapter(output)
+    execute_tasks(
+        output, manifest_path, build_initial_tasks(selection), solve_task
+    )
+    analysis = _analyze_campaign(
+        output, manifest_path, selection, solve_task
+    )
+    invocation_count = int(read_json(manifest_path)["solver_invocations"])
+    inventory = publisher(
+        output,
+        selection=selection,
+        rows=analysis["rows"],
+        column_decisions=analysis["column_decisions"],
+        matrix_records=analysis["matrix_records"],
+        candidate_decisions=analysis["candidate_decisions"],
+        invocation_count=invocation_count,
+    )
+    inventory_verifier(inventory)
+    manifest = read_json(manifest_path)
+    manifest.update({
+        "status": "completed",
+        "completed_unix": time.time(),
+        "solver_invocations": invocation_count,
+        "recorded_runs": len(_campaign_rows(output)),
+    })
+    write_json(manifest_path, manifest)
+    print(json.dumps({
+        "status": "completed",
+        "solver_invocations": invocation_count,
+        "output": str(output),
+        "candidate_decisions": analysis["candidate_decisions"],
+    }, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
