@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 
@@ -278,13 +280,42 @@ def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
     ]
 
 
+def _modal_ledger(name: str):
+    return {
+        "port_name": name,
+        "configured_bands": [1, 2, 3, 4],
+        "band_records": [
+            {
+                "band_index": band,
+                "classification": "propagating",
+                "incoming_direction_index": 0,
+                "outgoing_direction_index": 1,
+                "forward_power": 1.0 if band == 1 else 0.0,
+            }
+            for band in (1, 2, 3, 4)
+        ],
+        "search_complete": True,
+        "coverage_consistent": True,
+        "forward_modal_total": 1.0,
+    }
+
+
 def _column_row(*, transmission: float, phase: float, overlap: float):
     return {
+        "measurement_valid": True,
         "total_transmission": transmission,
         "reflectance": 0.001,
         "mode_purity": 0.99,
         "power_balance_residual": 0.009,
+        "power_overshoot": 0.0,
         "insertion_loss_db": 0.03,
+        "field_decay_ratio": 0.0005,
+        "mode_purity_usable": True,
+        "nonnegative_reflection_accepted": True,
+        "nonnegative_output_fluxes_accepted": True,
+        "modal_search_complete": True,
+        "modal_coverage_consistent": True,
+        "port_modal_ledgers": {"in": _modal_ledger("in")},
         "corrected_phase_rad": phase,
         "split_fractions": {"a_out": 0.8, "b_out": 0.2},
         "normalized_imbalance": 0.6,
@@ -309,6 +340,264 @@ def test_two_grid_columns_gate_every_declared_metric():
     assert "field overlap below 0.98" in rejected["failure_reasons"]
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("measurement_valid", False),
+        ("power_overshoot", 0.01),
+        ("field_decay_ratio", 0.002),
+        ("mode_purity_usable", False),
+        ("nonnegative_reflection_accepted", False),
+        ("nonnegative_output_fluxes_accepted", False),
+        ("modal_search_complete", False),
+        ("modal_coverage_consistent", False),
+        ("port_modal_ledgers", {}),
+    ],
+)
+def test_s_column_fails_closed_on_invalid_mandatory_measurement_evidence(field, value):
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    low[field] = high[field] = value
+
+    decision = s5.evaluate_s_column(low, high)
+
+    assert decision["status"] == "measurement-invalid"
+    assert decision["measurement_valid"] is False
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("power_balance_residual", "mode_purity", "power_overshoot", "field_decay_ratio"),
+)
+def test_s_column_fails_closed_when_an_absolute_observable_is_missing(field):
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    high.pop(field)
+
+    decision = s5.evaluate_s_column(low, high)
+
+    assert decision["status"] == "measurement-invalid"
+    assert decision["measurement_valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("power_balance_residual", 0.03),
+        ("mode_purity", 0.94),
+    ],
+)
+def test_s_column_rejects_failed_absolute_physical_metrics(field, value):
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    low[field] = high[field] = value
+
+    decision = s5.evaluate_s_column(low, high)
+
+    assert decision["status"] == "rejected-physics"
+    assert decision["converged"] is True
+
+
+def test_s_column_rejects_incomplete_or_directionally_invalid_modal_ledger():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    incomplete = deepcopy(low)
+    incomplete["port_modal_ledgers"]["in"]["band_records"].pop()
+    invalid_direction = deepcopy(low)
+    invalid_direction["port_modal_ledgers"]["in"]["band_records"][0]["outgoing_direction_index"] = 0
+
+    assert s5.evaluate_s_column(low, incomplete)["status"] == "measurement-invalid"
+    assert s5.evaluate_s_column(low, invalid_direction)["status"] == "measurement-invalid"
+
+
+@pytest.mark.parametrize(
+    ("field", "low_value", "high_value", "reason"),
+    [
+        ("total_transmission", 0.99, 0.96, "transmission drift exceeds 0.02"),
+        ("reflectance", 0.001, 0.03, "reflectance drift exceeds 0.02"),
+        ("mode_purity", 0.99, 0.96, "mode purity drift exceeds 0.02"),
+        ("power_balance_residual", 0.009, 0.035, "power balance residual drift exceeds 0.02"),
+        ("insertion_loss_db", 0.03, 0.09, "insertion loss drift exceeds 0.05"),
+        ("corrected_phase_rad", 0.10, 0.17, "corrected phase drift exceeds 0.05 rad"),
+        ("split_fractions", {"a_out": 0.8, "b_out": 0.2}, {"a_out": 0.77, "b_out": 0.23}, "split fraction drift exceeds 0.02"),
+        ("normalized_imbalance", 0.6, 0.63, "normalized imbalance drift exceeds 0.02"),
+    ],
+)
+def test_s_column_gates_every_declared_grid_metric(field, low_value, high_value, reason):
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    low[field], high[field] = low_value, high_value
+
+    decision = s5.evaluate_s_column(low, high)
+
+    assert decision["status"] == "grid-sensitive"
+    assert reason in decision["failure_reasons"]
+
+
+def test_s_column_gates_overlap_and_nonempty_identical_channel_signatures():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    for field, value, status in (
+        ("field_overlap", 0.97, "grid-sensitive"),
+        ("channel_signature", "", "measurement-invalid"),
+        ("channel_signature", "other-bands", "grid-sensitive"),
+    ):
+        high = deepcopy(low)
+        high[field] = value
+        decision = s5.evaluate_s_column(low, high)
+        assert decision["status"] == status
+
+
+def test_s_column_wraps_phase_differences_before_gating():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=3.13, overlap=0.995)
+    high = _column_row(transmission=0.990, phase=-3.14, overlap=0.995)
+
+    decision = s5.evaluate_s_column(low, high)
+
+    assert decision["status"] == "accepted"
+    assert decision["corrected_phase_drift_rad"] == pytest.approx(0.013185307, abs=1e-7)
+
+
+def _taper_row(*, active_input: str, resolution: int = 22):
+    row = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    row.update({
+        "active_input": active_input,
+        "resolution": resolution,
+        "internal_field_overlap": 0.0,
+    })
+    return row
+
+
+def _taper_pair():
+    forward = _taper_row(active_input="in")
+    reverse = _taper_row(active_input="out")
+    forward["s_parameters"] = {"out:1,in:1": {"real": 0.8, "imag": 0.1}}
+    reverse["s_parameters"] = {"in:1,out:1": {"real": 0.8, "imag": 0.1}}
+    return forward, reverse
+
+
+def test_reverse_taper_accepts_exact_r22_mapped_reciprocal_propagation():
+    s5 = _module()
+    forward, reverse = _taper_pair()
+
+    decision = s5.evaluate_reverse_taper(forward, reverse)
+
+    assert decision["status"] == "accepted"
+    assert decision["passed"] is True
+    assert decision["port_mapping"] == {"in": "out", "out": "in"}
+    assert decision["reciprocal_propagation_error"] == pytest.approx(0.0)
+    assert decision["internal_field_overlap"] == 0.0
+    assert decision["scope"] == "R22 mapped-port reciprocal single-waveguide propagation"
+
+
+@pytest.mark.parametrize(
+    ("row_name", "field", "value"),
+    [
+        ("forward", "resolution", 18),
+        ("reverse", "resolution", 18),
+        ("forward", "active_input", "out"),
+        ("reverse", "active_input", "in"),
+        ("forward", "active_input", None),
+        ("reverse", "power_overshoot", 0.01),
+        ("forward", "field_decay_ratio", 0.002),
+        ("reverse", "mode_purity_usable", False),
+    ],
+)
+def test_reverse_taper_rejects_wrong_mapping_or_missing_measurement_evidence(row_name, field, value):
+    s5 = _module()
+    forward, reverse = _taper_pair()
+    target = forward if row_name == "forward" else reverse
+    if value is None:
+        target.pop(field)
+    else:
+        target[field] = value
+
+    decision = s5.evaluate_reverse_taper(forward, reverse)
+
+    assert decision["status"] == "measurement-invalid"
+    assert decision["passed"] is False
+
+
+def test_reverse_taper_rejects_nonphysical_rows_even_when_their_values_match():
+    s5 = _module()
+    forward, reverse = _taper_pair()
+    forward["power_balance_residual"] = reverse["power_balance_residual"] = 0.03
+
+    decision = s5.evaluate_reverse_taper(forward, reverse)
+
+    assert decision["status"] == "rejected-physics"
+    assert decision["passed"] is False
+
+
+def _matrix_rows():
+    ports = ["a_in", "b_in", "a_out", "b_out"]
+    matrix = np.asarray([
+        [0.1, 0.2, 0.2, 0.2],
+        [0.2, 0.1, 0.2, 0.2],
+        [0.2, 0.2, 0.1, 0.2],
+        [0.2, 0.2, 0.2, 0.1],
+    ], dtype=complex)
+    rows = []
+    for column, source in enumerate(ports):
+        rows.append({
+            "active_input": source,
+            "resolution": 22,
+            "s_parameters": {
+                f"{output}:1,{source}:1": {
+                    "real": float(matrix[row, column].real),
+                    "imag": float(matrix[row, column].imag),
+                }
+                for row, output in enumerate(ports)
+            },
+        })
+    return rows, matrix
+
+
+def test_grid_s_matrix_reuses_s3_port_order_diagnostics_and_scope():
+    s5 = _module()
+    rows, expected = _matrix_rows()
+
+    record = s5.assemble_grid_s_matrix(rows, 22)
+
+    assert record["resolution"] == 22
+    assert record["port_order"] == ["a_in", "b_in", "a_out", "b_out"]
+    assert np.allclose(record["matrix"], expected)
+    assert record["diagnostics"]["passed"] is True
+    assert record["diagnostics"]["scope"] == "physical-port band-1 single-grid screening submatrix"
+    assert record["scope"] == "physical-port band-1 common-gauge S matrix"
+
+
+def test_grid_s_matrix_rejects_missing_or_duplicate_columns():
+    s5 = _module()
+    rows, _matrix = _matrix_rows()
+
+    with pytest.raises(ValueError, match="requires exactly one column per physical port"):
+        s5.assemble_grid_s_matrix(rows[:-1], 22)
+    with pytest.raises(ValueError, match="multiple S-matrix columns for a_in"):
+        s5.assemble_grid_s_matrix(rows + [deepcopy(rows[0])], 22)
+
+
+def test_reciprocity_contributions_return_each_complementary_column_worst_pair_error():
+    s5 = _module()
+    rows, _matrix = _matrix_rows()
+    record = s5.assemble_grid_s_matrix(rows, 22)
+    record["matrix"][2, 1] = 0.6
+    record["matrix"][1, 2] = 0.5
+
+    contributions = s5.reciprocity_contributions(record)
+
+    assert contributions == {
+        "b_in": pytest.approx(0.11),
+        "a_out": pytest.approx(0.11),
+        "b_out": pytest.approx(0.0),
+    }
+
+
 def test_labels_never_upgrade_coupler_to_function_or_all_column_qualification():
     s5 = _module()
     decision = s5.evaluate_qualification(
@@ -324,6 +613,44 @@ def test_labels_never_upgrade_coupler_to_function_or_all_column_qualification():
     assert decision["s3-2x2"]["matrix_status"] == "converged-physical-port-band-1-s-matrix"
     assert decision["s3-2x2"]["all_column_numerically_qualified"] is False
     assert decision["s3-2x2"]["full_scattering_operator_unitary"] is False
+
+
+def test_coupler_intended_input_and_matrix_labels_are_independent():
+    s5 = _module()
+    intended_only = s5.evaluate_qualification(
+        taper_ofat_passed=True,
+        taper_reverse_passed=True,
+        coupler_ofat_passed=True,
+        coupler_columns_converged=False,
+        matrix_diagnostics_passed=False,
+    )
+    ofat_stopped = s5.evaluate_qualification(
+        taper_ofat_passed=True,
+        taper_reverse_passed=True,
+        coupler_ofat_passed=False,
+        coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+    )
+
+    assert intended_only["s3-2x2"]["intended_input_status"] == "numerically-qualified"
+    assert intended_only["s3-2x2"]["matrix_status"] == "not-qualified-physical-port-band-1-s-matrix"
+    assert ofat_stopped["s3-2x2"]["intended_input_status"] == "ofat-failed"
+    assert ofat_stopped["s3-2x2"]["matrix_status"] == "ofat-failed"
+
+
+@pytest.mark.parametrize("taper_ofat_passed,taper_reverse_passed", [(False, True), (True, False), (False, False)])
+def test_taper_function_label_requires_both_ofat_and_reverse_evidence(taper_ofat_passed, taper_reverse_passed):
+    s5 = _module()
+
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=taper_ofat_passed,
+        taper_reverse_passed=taper_reverse_passed,
+        coupler_ofat_passed=True,
+        coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+    )
+
+    assert decision["s2-single-waveguide"]["function_qualified"] is False
 
 
 def test_any_ofat_failure_stops_candidate_upgrade():

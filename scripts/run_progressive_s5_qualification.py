@@ -101,11 +101,93 @@ def _s_parameter(
     return complex(real, imaginary)
 
 
-def evaluate_s_column(low: Mapping[str, Any], high: Mapping[str, Any]) -> dict[str, Any]:
-    """Apply the frozen two-grid and physical gates to one S-matrix column."""
-    measurement_reasons: list[str] = []
-    convergence_reasons: list[str] = []
-    physical_rejection_reasons: list[str] = []
+def _measurement_and_physical_reasons(row: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """Fail closed unless the normalized row retains S3's measurement evidence."""
+    measurement: list[str] = []
+    physical: list[str] = []
+    if row.get("measurement_valid") is not True:
+        measurement.append("row is not measurement-valid")
+    for name in (
+        "total_transmission",
+        "reflectance",
+        "power_balance_residual",
+        "power_overshoot",
+        "mode_purity",
+        "insertion_loss_db",
+        "field_decay_ratio",
+    ):
+        if _finite_number(row.get(name)) is None:
+            measurement.append(f"{name} is non-finite or missing")
+    if _finite_number(row.get("power_overshoot")) not in (None, 0.0):
+        measurement.append("raw transmission overshoot is present")
+    decay = _finite_number(row.get("field_decay_ratio"))
+    if decay is not None and decay > PHYSICAL_LIMITS["field_decay_ratio_max"]:
+        measurement.append("field decay ratio exceeds 0.001")
+    for name, reason in (
+        ("mode_purity_usable", "corrected mode purity is unusable"),
+        ("nonnegative_reflection_accepted", "reflection sign audit failed"),
+        ("nonnegative_output_fluxes_accepted", "output flux sign audit failed"),
+        ("modal_search_complete", "modal search is incomplete"),
+        ("modal_coverage_consistent", "modal coverage is inconsistent"),
+    ):
+        if row.get(name) is not True:
+            measurement.append(reason)
+    ledgers = row.get("port_modal_ledgers")
+    if not isinstance(ledgers, Mapping) or not ledgers:
+        measurement.append("port band 1-4 ledgers are missing")
+    else:
+        for name, ledger in ledgers.items():
+            if not isinstance(ledger, Mapping):
+                measurement.append(f"{name}: malformed modal ledger")
+                continue
+            records = ledger.get("band_records")
+            if not isinstance(records, list) or {
+                item.get("band_index")
+                for item in records
+                if isinstance(item, Mapping)
+            } != {1, 2, 3, 4}:
+                measurement.append(f"{name}: band 1-4 ledger is incomplete")
+                continue
+            if set(ledger.get("configured_bands", [])) != {1, 2, 3, 4}:
+                measurement.append(f"{name}: configured band ledger is incomplete")
+            if ledger.get("search_complete") is not True:
+                measurement.append(f"{name}: modal search is incomplete")
+            if ledger.get("coverage_consistent") is not True:
+                measurement.append(f"{name}: modal coverage is inconsistent")
+            for record in records:
+                if not isinstance(record, Mapping):
+                    continue
+                incoming = record.get("incoming_direction_index")
+                outgoing = record.get("outgoing_direction_index")
+                direction_valid = (
+                    isinstance(incoming, int)
+                    and not isinstance(incoming, bool)
+                    and isinstance(outgoing, int)
+                    and not isinstance(outgoing, bool)
+                    and incoming >= 0
+                    and outgoing >= 0
+                    and incoming != outgoing
+                )
+                if record.get("classification") != "propagating" or not direction_valid:
+                    measurement.append(f"{name}: propagation-direction audit failed")
+                    break
+                power = _finite_number(record.get("forward_power"))
+                if power is None or power < 0.0:
+                    measurement.append(f"{name}: modal forward power is invalid")
+                    break
+    residual = _finite_number(row.get("power_balance_residual"))
+    purity = _finite_number(row.get("mode_purity"))
+    if residual is not None and residual > PHYSICAL_LIMITS["power_balance_residual_max"]:
+        physical.append("power residual exceeds 0.02")
+    if purity is not None and purity < PHYSICAL_LIMITS["mode_purity_min"]:
+        physical.append("corrected desired-mode purity is below 0.95")
+    return measurement, physical
+
+
+def _grid_metric_reasons(low: Mapping[str, Any], high: Mapping[str, Any]) -> tuple[list[str], list[str], float]:
+    """Compare every frozen grid observable without bypassing missing evidence."""
+    measurement: list[str] = []
+    convergence: list[str] = []
     metric_labels = {
         "total_transmission": "transmission",
         "reflectance": "reflectance",
@@ -116,59 +198,59 @@ def evaluate_s_column(low: Mapping[str, Any], high: Mapping[str, Any]) -> dict[s
     for name, label in metric_labels.items():
         low_value, high_value = _finite_number(low.get(name)), _finite_number(high.get(name))
         if low_value is None or high_value is None:
-            measurement_reasons.append(f"{name} is non-finite or missing")
+            measurement.append(f"{name} is non-finite or missing")
         elif abs(high_value - low_value) > GRID_LIMITS[name]:
-            convergence_reasons.append(f"{label} drift exceeds {GRID_LIMITS[name]}")
-
+            convergence.append(f"{label} drift exceeds {GRID_LIMITS[name]}")
     low_phase = _finite_number(low.get("corrected_phase_rad"))
     high_phase = _finite_number(high.get("corrected_phase_rad"))
     phase_drift = math.inf
     if low_phase is None or high_phase is None:
-        measurement_reasons.append("corrected_phase_rad is non-finite or missing")
+        measurement.append("corrected_phase_rad is non-finite or missing")
     else:
         phase_drift = abs(_wrapped_phase_difference(low_phase, high_phase))
         if phase_drift > GRID_LIMITS["corrected_phase_rad"]:
-            convergence_reasons.append("corrected phase drift exceeds 0.05 rad")
-
+            convergence.append("corrected phase drift exceeds 0.05 rad")
     low_splits = low.get("split_fractions")
     high_splits = high.get("split_fractions")
     if not isinstance(low_splits, Mapping) or not isinstance(high_splits, Mapping):
-        measurement_reasons.append("split_fractions is missing")
+        measurement.append("split_fractions is missing")
     elif set(low_splits) != set(high_splits):
-        convergence_reasons.append("split fraction channels differ")
+        convergence.append("split fraction channels differ")
     else:
         for channel in sorted(low_splits):
             left, right = _finite_number(low_splits[channel]), _finite_number(high_splits[channel])
             if left is None or right is None:
-                measurement_reasons.append(f"split fraction {channel} is non-finite or missing")
+                measurement.append(f"split fraction {channel} is non-finite or missing")
             elif abs(right - left) > GRID_LIMITS["split_fraction"]:
-                convergence_reasons.append("split fraction drift exceeds 0.02")
+                convergence.append("split fraction drift exceeds 0.02")
                 break
-
     low_imbalance = _finite_number(low.get("normalized_imbalance"))
     high_imbalance = _finite_number(high.get("normalized_imbalance"))
     if low_imbalance is None or high_imbalance is None:
-        measurement_reasons.append("normalized_imbalance is non-finite or missing")
+        measurement.append("normalized_imbalance is non-finite or missing")
     elif abs(high_imbalance - low_imbalance) > GRID_LIMITS["normalized_imbalance"]:
-        convergence_reasons.append("normalized imbalance drift exceeds 0.02")
+        convergence.append("normalized imbalance drift exceeds 0.02")
+    return measurement, convergence, phase_drift
 
-    if low.get("channel_signature") != high.get("channel_signature"):
+
+def evaluate_s_column(low: Mapping[str, Any], high: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply the frozen two-grid and physical gates to one S-matrix column."""
+    low_measurement, low_physical = _measurement_and_physical_reasons(low)
+    high_measurement, high_physical = _measurement_and_physical_reasons(high)
+    grid_measurement, convergence_reasons, phase_drift = _grid_metric_reasons(low, high)
+    measurement_reasons = low_measurement + high_measurement + grid_measurement
+    physical_rejection_reasons = low_physical + high_physical
+    signatures = (low.get("channel_signature"), high.get("channel_signature"))
+    if not all(isinstance(signature, str) and signature for signature in signatures):
+        measurement_reasons.append("channel signature is missing")
+    elif signatures[0] != signatures[1]:
         convergence_reasons.append("channel signatures differ")
     overlaps = [_finite_number(row.get("field_overlap")) for row in (low, high)]
     field_overlap = min((value for value in overlaps if value is not None), default=math.nan)
-    if not math.isfinite(field_overlap) or field_overlap < 0.98:
+    if any(value is None for value in overlaps):
+        measurement_reasons.append("phase-aligned field overlap is missing")
+    elif field_overlap < 0.98:
         convergence_reasons.append("field overlap below 0.98")
-
-    for row in (low, high):
-        residual = _finite_number(row.get("power_balance_residual"))
-        purity = _finite_number(row.get("mode_purity"))
-        decay = _finite_number(row.get("field_decay_ratio"))
-        if residual is not None and residual > PHYSICAL_LIMITS["power_balance_residual_max"]:
-            physical_rejection_reasons.append("power residual exceeds 0.02")
-        if purity is not None and purity < PHYSICAL_LIMITS["mode_purity_min"]:
-            physical_rejection_reasons.append("corrected desired-mode purity is below 0.95")
-        if decay is not None and decay > PHYSICAL_LIMITS["field_decay_ratio_max"]:
-            physical_rejection_reasons.append("field decay ratio exceeds 0.001")
 
     if measurement_reasons:
         status = "measurement-invalid"
@@ -240,24 +322,20 @@ def evaluate_reverse_taper(
     forward: Mapping[str, Any], reverse: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Compare the taper's mapped-port forward and reverse propagation observables."""
-    forward_input = str(forward.get("active_input", "in"))
-    reverse_input = str(reverse.get("active_input", "out"))
-    measurement_reasons: list[str] = []
-    failure_reasons: list[str] = []
-    for metric, label, limit in (
-        ("total_transmission", "transmission", 0.02),
-        ("reflectance", "reflectance", 0.02),
-        ("mode_purity", "mode purity", 0.02),
-        ("power_balance_residual", "power balance residual", 0.02),
-        ("insertion_loss_db", "insertion loss", 0.05),
-    ):
-        left, right = _finite_number(forward.get(metric)), _finite_number(reverse.get(metric))
-        if left is None or right is None:
-            measurement_reasons.append(f"{metric} is non-finite or missing")
-        elif abs(right - left) > limit:
-            failure_reasons.append(f"reverse {label} difference exceeds {limit}")
-    forward_amplitude = _s_parameter(forward, output=reverse_input, source=forward_input)
-    reverse_amplitude = _s_parameter(reverse, output=forward_input, source=reverse_input)
+    measurement_reasons, forward_physical = _measurement_and_physical_reasons(forward)
+    reverse_measurement, reverse_physical = _measurement_and_physical_reasons(reverse)
+    measurement_reasons.extend(reverse_measurement)
+    physical_rejection_reasons = forward_physical + reverse_physical
+    grid_measurement, failure_reasons, _phase_drift = _grid_metric_reasons(forward, reverse)
+    measurement_reasons.extend(grid_measurement)
+    forward_input = forward.get("active_input")
+    reverse_input = reverse.get("active_input")
+    if forward.get("resolution") != 22 or reverse.get("resolution") != 22:
+        measurement_reasons.append("reverse taper comparison requires exact R22 rows")
+    if forward_input != "in" or reverse_input != "out":
+        measurement_reasons.append("reverse taper rows must map in to out at the reciprocal ports")
+    forward_amplitude = _s_parameter(forward, output="out", source="in")
+    reverse_amplitude = _s_parameter(reverse, output="in", source="out")
     reciprocal_error = math.inf
     if forward_amplitude is None or reverse_amplitude is None:
         measurement_reasons.append("mapped-port reciprocal propagation coefficient is missing")
@@ -266,14 +344,23 @@ def evaluate_reverse_taper(
         if reciprocal_error > PHYSICAL_LIMITS["complex_reciprocity_difference"]:
             failure_reasons.append("mapped-port reciprocal propagation difference exceeds 0.02")
     diagnostic_overlap = _finite_number(reverse.get("internal_field_overlap", forward.get("internal_field_overlap")))
-    status = "measurement-invalid" if measurement_reasons else ("grid-sensitive" if failure_reasons else "accepted")
+    if measurement_reasons:
+        status = "measurement-invalid"
+    elif failure_reasons:
+        status = "grid-sensitive"
+    elif physical_rejection_reasons:
+        status = "rejected-physics"
+    else:
+        status = "accepted"
     return {
         "status": status,
-        "passed": not measurement_reasons and not failure_reasons,
-        "port_mapping": {forward_input: reverse_input, reverse_input: forward_input},
+        "passed": not measurement_reasons and not failure_reasons and not physical_rejection_reasons,
+        "port_mapping": {"in": "out", "out": "in"},
         "reciprocal_propagation_error": reciprocal_error,
         "internal_field_overlap": diagnostic_overlap,
         "failure_reasons": measurement_reasons + failure_reasons,
+        "physical_rejection_reasons": physical_rejection_reasons,
+        "scope": "R22 mapped-port reciprocal single-waveguide propagation",
     }
 
 
@@ -293,19 +380,13 @@ def evaluate_qualification(
         taper_status = "reverse-reciprocity-failed"
     else:
         taper_status = "numerically-qualified"
+    intended_status = "numerically-qualified" if coupler_ofat_passed else "ofat-failed"
     if not coupler_ofat_passed:
-        intended_status = "ofat-failed"
-    elif not coupler_columns_converged:
-        intended_status = "column-grid-sensitive"
-    elif not matrix_diagnostics_passed:
-        intended_status = "matrix-diagnostics-failed"
+        matrix_status = "ofat-failed"
+    elif coupler_columns_converged and matrix_diagnostics_passed:
+        matrix_status = "converged-physical-port-band-1-s-matrix"
     else:
-        intended_status = "numerically-qualified"
-    matrix_status = (
-        "converged-physical-port-band-1-s-matrix"
-        if coupler_columns_converged and matrix_diagnostics_passed
-        else "not-qualified-physical-port-band-1-s-matrix"
-    )
+        matrix_status = "not-qualified-physical-port-band-1-s-matrix"
     return {
         "s2-single-waveguide": {
             "status": taper_status,
