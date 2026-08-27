@@ -936,11 +936,19 @@ def complete_invocation_claim(
             interrupted[_claim_attempt(prior_identity)] = (path, dict(prior))
     claim.update({"state": "completed", "completed_unix": time.time(), "row": normalized_row})
     write_json(claim_path, claim)
-    if retry_attempt is None or set(interrupted) != set(range(retry_attempt)):
+    if retry_attempt is None or not interrupted:
+        return
+    interrupted_attempts = sorted(interrupted)
+    if (
+        interrupted_attempts[-1] != retry_attempt - 1
+        or interrupted_attempts
+        != list(range(interrupted_attempts[0], retry_attempt))
+    ):
         return
     links = {
-        attempt: interrupted[attempt + 1][0].name if attempt + 1 < retry_attempt else claim_path.name
-        for attempt in range(retry_attempt)
+        attempt: interrupted[attempt + 1][0].name
+        if attempt + 1 in interrupted else claim_path.name
+        for attempt in interrupted_attempts
     }
     for attempt, (path, prior) in interrupted.items():
         prior.update({"state": "superseded", "superseded_by": links[attempt]})
@@ -1096,7 +1104,16 @@ def _canonical_original_condition(
 
 
 def _claim_attempt(identity: tuple[str, str, str, str, int]) -> int:
-    family_id, _case_id, condition, active_input, resolution = identity
+    family_id, case_id, condition, active_input, resolution = identity
+    expected_case_id = {
+        "s2-single-waveguide": "s2-symmetric-taper",
+        "s3-2x2": "s3-varying-gap-coupler",
+    }.get(family_id)
+    if case_id != expected_case_id:
+        raise RuntimeError(
+            "noncanonical claim case: "
+            f"{family_id} requires {expected_case_id}, received {case_id}"
+        )
     retry_attempt = _strict_retry_attempt(condition, active_input)
     if retry_attempt is not None:
         if retry_attempt > MAXIMUM_IDENTICAL_RETRIES:

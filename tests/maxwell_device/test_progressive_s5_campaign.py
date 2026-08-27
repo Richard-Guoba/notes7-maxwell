@@ -1660,3 +1660,47 @@ def test_publication_accepts_ordered_completed_retry_sequence(tmp_path):
     assert {row["condition"] for row in s5._publication_claim_rows(tmp_path)} == {
         task.condition, retry_one.condition, retry_two.condition,
     }
+
+
+def test_publication_accepts_completed_failed_original_interrupted_retry_then_completed_retry(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    s5.complete_invocation_claim(
+        tmp_path, task, s5._normalize_task_row(task, {"status": "failed"})
+    )
+    retry_one = task._replace(condition=f"retry-{task.active_input}-1")
+    retry_two = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, retry_one, hard_limit=24)
+    s5.claim_invocation(tmp_path, manifest, retry_two, hard_limit=24)
+    s5.complete_invocation_claim(
+        tmp_path, retry_two,
+        s5._normalize_task_row(retry_two, {"status": "accepted"}),
+    )
+
+    original_claim = s5.read_json(s5._invocation_claim_path(tmp_path, task))
+    retry_one_claim = s5.read_json(s5._invocation_claim_path(tmp_path, retry_one))
+    published = s5._publication_claim_rows(tmp_path)
+
+    assert original_claim["state"] == "completed"
+    assert "superseded_by" not in original_claim
+    assert retry_one_claim["state"] == "superseded"
+    assert retry_one_claim["superseded_by"] == s5._invocation_claim_path(tmp_path, retry_two).name
+    assert {row["condition"] for row in published} == {task.condition, retry_two.condition}
+
+
+@pytest.mark.parametrize("attempt", [0, 1])
+def test_claim_invocation_rejects_wrong_case_for_canonical_original_and_retry(tmp_path, attempt):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    if attempt:
+        s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+        task = task._replace(condition=f"retry-{task.active_input}-1")
+    forged = task._replace(case_id="s2-another-taper")
+
+    with pytest.raises(RuntimeError, match="noncanonical claim case"):
+        s5.claim_invocation(tmp_path, manifest, forged, hard_limit=24)
