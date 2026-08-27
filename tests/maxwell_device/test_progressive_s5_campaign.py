@@ -276,3 +276,65 @@ def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
     assert [(task.active_input, task.condition) for task in tasks] == [
         ("b_in", "retry-1"), ("a_out", "retry-2"),
     ]
+
+
+def _column_row(*, transmission: float, phase: float, overlap: float):
+    return {
+        "total_transmission": transmission,
+        "reflectance": 0.001,
+        "mode_purity": 0.99,
+        "power_balance_residual": 0.009,
+        "insertion_loss_db": 0.03,
+        "corrected_phase_rad": phase,
+        "split_fractions": {"a_out": 0.8, "b_out": 0.2},
+        "normalized_imbalance": 0.6,
+        "field_overlap": overlap,
+        "channel_signature": "bands-1-4",
+    }
+
+
+def test_two_grid_columns_gate_every_declared_metric():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=1.0)
+    high = _column_row(transmission=0.995, phase=0.12, overlap=0.995)
+    accepted = s5.evaluate_s_column(low, high)
+    assert accepted["status"] == "accepted"
+    assert accepted["converged"] is True
+
+    bad = _column_row(transmission=0.950, phase=0.30, overlap=0.95)
+    rejected = s5.evaluate_s_column(low, bad)
+    assert rejected["status"] == "grid-sensitive"
+    assert "transmission drift exceeds 0.02" in rejected["failure_reasons"]
+    assert "corrected phase drift exceeds 0.05 rad" in rejected["failure_reasons"]
+    assert "field overlap below 0.98" in rejected["failure_reasons"]
+
+
+def test_labels_never_upgrade_coupler_to_function_or_all_column_qualification():
+    s5 = _module()
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=True,
+        taper_reverse_passed=True,
+        coupler_ofat_passed=True,
+        coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+    )
+    assert decision["s2-single-waveguide"]["function_qualified"] is True
+    assert decision["s3-2x2"]["function_qualified"] is False
+    assert decision["s3-2x2"]["intended_input_status"] == "numerically-qualified"
+    assert decision["s3-2x2"]["matrix_status"] == "converged-physical-port-band-1-s-matrix"
+    assert decision["s3-2x2"]["all_column_numerically_qualified"] is False
+    assert decision["s3-2x2"]["full_scattering_operator_unitary"] is False
+
+
+def test_any_ofat_failure_stops_candidate_upgrade():
+    s5 = _module()
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=False,
+        taper_reverse_passed=True,
+        coupler_ofat_passed=False,
+        coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+    )
+    assert decision["s2-single-waveguide"]["status"] == "ofat-failed"
+    assert decision["s2-single-waveguide"]["function_qualified"] is False
+    assert decision["s3-2x2"]["intended_input_status"] == "ofat-failed"
