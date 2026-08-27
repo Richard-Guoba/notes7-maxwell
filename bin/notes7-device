@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+ENVIRONMENT_ROOT="$PROJECT_ROOT/.environments/maxwell-device"
+ENVIRONMENT_PYTHON="$ENVIRONMENT_ROOT/bin/python"
+NOTES_ROOT="$PROJECT_ROOT/notes/07_photon_modes_waveguides_and_loss"
+
+if [[ ! -x "$ENVIRONMENT_PYTHON" ]]; then
+    echo "Missing maxwell-device environment: $ENVIRONMENT_ROOT" >&2
+    echo "See environments/README.md for reconstruction commands." >&2
+    exit 1
+fi
+
+export PYTHONPATH="$NOTES_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$ENVIRONMENT_PYTHON" -m experiments.maxwell_device "$@"
