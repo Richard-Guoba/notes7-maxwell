@@ -422,23 +422,23 @@ def test_active_input_retry_condition_resumes_the_next_attempt():
 def test_retry_orchestration_creates_unique_durable_port_evidence(tmp_path):
     s5 = _module()
     selection = s5.build_qualification_selection()
-    failed = [
-        {
-            "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
-            "condition": f"source-{port}", "active_input": port,
-            "resolution": 18, "status": "failed",
-            "failure_class": "solver-invocation-failure",
-        }
-        for port in ("b_in", "a_out")
-    ]
-    s5.write_json(tmp_path / "summary.json", {
-        "schema_version": 1, "campaign_id": s5.STUDY_ID, "runs": failed,
-    })
     manifest_path = tmp_path / "campaign-manifest.json"
     s5.write_json(manifest_path, {
         "campaign_id": s5.STUDY_ID,
         "solver_invocations": 0,
         "hard_invocation_limit": 24,
+    })
+    failed = []
+    for task in [
+        task for task in s5.build_initial_tasks(selection)
+        if task.active_input in {"b_in", "a_out"}
+    ]:
+        s5.claim_invocation(tmp_path, manifest_path, task, hard_limit=24)
+        row = s5._normalize_task_row(task, {"status": "failed"})
+        s5.complete_invocation_claim(tmp_path, task, row)
+        failed.append(row)
+    s5.write_json(tmp_path / "summary.json", {
+        "schema_version": 1, "campaign_id": s5.STUDY_ID, "runs": failed,
     })
 
     s5._execute_eligible_retries(
@@ -450,10 +450,10 @@ def test_retry_orchestration_creates_unique_durable_port_evidence(tmp_path):
         s5.read_json(path)
         for path in sorted((tmp_path / "invocation-claims").glob("*.json"))
     ]
-    assert {claim["condition"] for claim in claims} == {
+    assert {claim["condition"] for claim in claims if claim["condition"].startswith("retry-")} == {
         "retry-b_in-1", "retry-a_out-1",
     }
-    assert len({claim["active_input"] for claim in claims}) == 2
+    assert len({claim["active_input"] for claim in claims if claim["condition"].startswith("retry-")}) == 2
 
 
 def _modal_ledger(name: str, *, evanescent_band: int | None = None):
@@ -1474,16 +1474,9 @@ def test_publication_rejects_skipped_retry_attempt_in_supersession_chain(tmp_pat
     s5.write_json(manifest, {"solver_invocations": 0})
     s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
     skipped = task._replace(condition=f"retry-{task.active_input}-2")
-    s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
-    row = s5._normalize_task_row(skipped, {"status": "accepted"})
-    s5.complete_invocation_claim(tmp_path, skipped, row)
-    original = s5._invocation_claim_path(tmp_path, task)
-    forged = s5.read_json(original)
-    forged.update({"state": "superseded", "superseded_by": s5._invocation_claim_path(tmp_path, skipped).name})
-    s5.write_json(original, forged)
 
     with pytest.raises(RuntimeError, match="retry claim has no immediate predecessor"):
-        s5._publication_claim_rows(tmp_path)
+        s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
 
 
 def test_ofat_missing_coupler_fractions_are_exported_as_unavailable(monkeypatch):
@@ -1499,10 +1492,18 @@ def test_ofat_missing_coupler_fractions_are_exported_as_unavailable(monkeypatch)
     monkeypatch.setattr(s5, "_ofat_authoritative_checks", lambda *_args: {})
 
     gates = s5._gate_rows(rows, {}, {}, {})
-    fraction = next(gate for gate in gates if gate["condition_or_column"] == "pml-low:R22" and gate["gate_metric"] == "OFAT split_fraction change")
+    fractions = [
+        gate for gate in gates
+        if gate["condition_or_column"] == "pml-low:R22"
+        and gate["gate_metric"].startswith("OFAT split_fraction:")
+    ]
 
-    assert fraction["status"] == "unavailable"
-    assert fraction["observed_value_or_change"] == "unavailable"
+    assert {gate["gate_metric"] for gate in fractions} == {
+        f"OFAT split_fraction:{channel} change"
+        for channel in s5._coupler_split_fraction_channels()
+    }
+    assert all(gate["status"] == "unavailable" for gate in fractions)
+    assert all(gate["observed_value_or_change"] == "unavailable" for gate in fractions)
 
 
 def test_publication_rejects_noncanonical_original_claim_condition(tmp_path):
@@ -1570,8 +1571,92 @@ def test_publication_rejects_retry_gap_even_after_completed_original(tmp_path):
     s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
     s5.complete_invocation_claim(tmp_path, task, s5._normalize_task_row(task, {"status": "failed"}))
     skipped = task._replace(condition=f"retry-{task.active_input}-2")
-    s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
-    s5.complete_invocation_claim(tmp_path, skipped, s5._normalize_task_row(skipped, {"status": "accepted"}))
 
     with pytest.raises(RuntimeError, match="retry claim has no immediate predecessor"):
+        s5.claim_invocation(tmp_path, manifest, skipped, hard_limit=24)
+
+
+def test_ofat_partial_shared_coupler_fraction_omission_is_unavailable_per_contract_channel(monkeypatch):
+    s5 = _module()
+    shared = {"a_out": 0.6, "b_in": 0.1}
+    rows = [{
+        "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+        "condition": condition, "active_input": "a_in", "resolution": 22,
+        "status": "accepted", "total_transmission": 0.99, "reflectance": 0.01,
+        "mode_purity": 0.99, "power_balance_residual": 0.01,
+        "field_decay_ratio": 0.0001, "insertion_loss_db": 0.1,
+        "normalized_imbalance": 0.5, "splitting_fractions": shared,
+    } for condition in ("grid", *s5.S3_OFAT_CONDITIONS)]
+    monkeypatch.setattr(s5, "_ofat_authoritative_checks", lambda *_args: {})
+
+    gates = s5._gate_rows(rows, {}, {}, {})
+    missing = next(gate for gate in gates if gate["condition_or_column"] == "pml-low:R22" and gate["gate_metric"] == "OFAT split_fraction:b_out change")
+
+    assert missing["status"] == "unavailable"
+    assert missing["observed_value_or_change"] == "unavailable"
+
+
+def test_claim_invocation_refuses_retry_three_and_out_of_order_retry(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+
+    with pytest.raises(RuntimeError, match="immediate predecessor"):
+        s5.claim_invocation(tmp_path, manifest, task._replace(condition=f"retry-{task.active_input}-1"), hard_limit=24)
+    with pytest.raises(RuntimeError, match="exceeds the maximum"):
+        s5.claim_invocation(tmp_path, manifest, task._replace(condition=f"retry-{task.active_input}-3"), hard_limit=24)
+
+
+def test_claim_invocation_enforces_the_global_two_retry_budget(tmp_path):
+    s5 = _module()
+    tasks = s5.build_initial_tasks(s5.build_qualification_selection())
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    for task in tasks[:3]:
+        s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+        s5.complete_invocation_claim(tmp_path, task, s5._normalize_task_row(task, {"status": "failed"}))
+    for task in tasks[:2]:
+        s5.claim_invocation(tmp_path, manifest, task._replace(condition=f"retry-{task.active_input}-1"), hard_limit=24)
+
+    with pytest.raises(RuntimeError, match="global maximum"):
+        s5.claim_invocation(tmp_path, manifest, tasks[2]._replace(condition=f"retry-{tasks[2].active_input}-1"), hard_limit=24)
+
+
+def test_publication_rejects_completed_retry_timestamp_forgery(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, task, s5._normalize_task_row(task, {"status": "failed"}))
+    retry = task._replace(condition=f"retry-{task.active_input}-1")
+    s5.claim_invocation(tmp_path, manifest, retry, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, retry, s5._normalize_task_row(retry, {"status": "accepted"}))
+    original = s5.read_json(s5._invocation_claim_path(tmp_path, task))
+    retry_path = s5._invocation_claim_path(tmp_path, retry)
+    forged = s5.read_json(retry_path)
+    forged["claimed_unix"] = original["claimed_unix"] - 1.0
+    s5.write_json(retry_path, forged)
+
+    with pytest.raises(RuntimeError, match="not claimed after its immediate predecessor"):
         s5._publication_claim_rows(tmp_path)
+
+
+def test_publication_accepts_ordered_completed_retry_sequence(tmp_path):
+    s5 = _module()
+    task = s5.build_initial_tasks(s5.build_qualification_selection())[0]
+    manifest = tmp_path / "campaign-manifest.json"
+    s5.write_json(manifest, {"solver_invocations": 0})
+    s5.claim_invocation(tmp_path, manifest, task, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, task, s5._normalize_task_row(task, {"status": "failed"}))
+    retry_one = task._replace(condition=f"retry-{task.active_input}-1")
+    s5.claim_invocation(tmp_path, manifest, retry_one, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, retry_one, s5._normalize_task_row(retry_one, {"status": "failed"}))
+    retry_two = task._replace(condition=f"retry-{task.active_input}-2")
+    s5.claim_invocation(tmp_path, manifest, retry_two, hard_limit=24)
+    s5.complete_invocation_claim(tmp_path, retry_two, s5._normalize_task_row(retry_two, {"status": "accepted"}))
+
+    assert {row["condition"] for row in s5._publication_claim_rows(tmp_path)} == {
+        task.condition, retry_one.condition, retry_two.condition,
+    }

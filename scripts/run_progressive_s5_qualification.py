@@ -873,7 +873,25 @@ def claim_invocation(
     manifest = read_json(manifest_path)
     if count >= hard_limit:
         raise RuntimeError("hard invocation limit has been reached")
-    _claim_attempt(_task_key(task))
+    identity = _task_key(task)
+    _claim_attempt(identity)
+    claimed_unix = time.time()
+    topology: list[tuple[str, Mapping[str, Any], tuple[str, str, str, str, int]]] = []
+    claim_root = Path(output) / "invocation-claims"
+    for path in sorted(claim_root.glob("*.json")):
+        existing = read_json(path)
+        if not isinstance(existing, Mapping):
+            raise RuntimeError(f"malformed invocation claim: {path}")
+        existing_identity = _validated_claim_identity(path, existing)
+        try:
+            _claim_attempt(existing_identity)
+        except RuntimeError:
+            if _claim_logical_task(existing_identity) == _claim_logical_task(identity):
+                raise
+            continue
+        topology.append((path.name, existing, existing_identity))
+    topology.append((claim_path.name, {"claimed_unix": claimed_unix}, identity))
+    _validate_retry_topology(topology)
     write_json(claim_path, {
         "schema_version": 1,
         "family_id": task.family_id,
@@ -881,7 +899,7 @@ def claim_invocation(
         "condition": task.condition,
         "active_input": task.active_input,
         "resolution": task.resolution,
-        "claimed_unix": time.time(),
+        "claimed_unix": claimed_unix,
         "state": "started",
     })
     count += 1
@@ -986,7 +1004,7 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
         raise RuntimeError("publication requires durable invocation claims")
     claims: dict[str, tuple[Mapping[str, Any], tuple[str, str, str, str, int]]] = {}
     identities: set[tuple[str, str, str, str, int]] = set()
-    attempts_by_task: dict[tuple[str, str, str, int], set[int]] = {}
+    topology: list[tuple[str, Mapping[str, Any], tuple[str, str, str, str, int]]] = []
     unresolved: list[str] = []
     for path in sorted(root.glob("*.json")):
         claim = read_json(path)
@@ -997,22 +1015,13 @@ def _publication_claim_rows(output: Path) -> list[dict[str, Any]]:
         if identity in identities:
             raise RuntimeError(f"duplicate invocation claim identity: {identity}")
         identities.add(identity)
-        attempt = _claim_attempt(identity)
-        attempts_by_task.setdefault(
-            (identity[0], identity[1], identity[3], identity[4]), set()
-        ).add(attempt)
+        topology.append((path.name, claim, identity))
         claims[path.name] = (claim, identity)
         if claim.get("state") == "started":
             unresolved.append(path.name)
         elif claim.get("state") not in {"completed", "superseded"}:
             unresolved.append(path.name)
-    for logical_task, attempts in attempts_by_task.items():
-        for attempt in attempts:
-            if attempt > 0 and attempt - 1 not in attempts:
-                raise RuntimeError(
-                    "retry claim has no immediate predecessor: "
-                    f"{logical_task} retry attempt {attempt}"
-                )
+    _validate_retry_topology(topology)
     if unresolved:
         raise RuntimeError("publication has unresolved active durable claim: " + ", ".join(unresolved))
     for name, (claim, identity) in claims.items():
@@ -1090,6 +1099,11 @@ def _claim_attempt(identity: tuple[str, str, str, str, int]) -> int:
     family_id, _case_id, condition, active_input, resolution = identity
     retry_attempt = _strict_retry_attempt(condition, active_input)
     if retry_attempt is not None:
+        if retry_attempt > MAXIMUM_IDENTICAL_RETRIES:
+            raise RuntimeError(
+                f"retry attempt {retry_attempt} exceeds the maximum "
+                f"of {MAXIMUM_IDENTICAL_RETRIES}"
+            )
         return retry_attempt
     if condition == _canonical_original_condition(family_id, active_input, resolution):
         return 0
@@ -1097,6 +1111,48 @@ def _claim_attempt(identity: tuple[str, str, str, str, int]) -> int:
         "noncanonical original claim condition: "
         f"{family_id} {condition} for {active_input} R{resolution}"
     )
+
+
+def _claim_logical_task(
+    identity: tuple[str, str, str, str, int],
+) -> tuple[str, str, str, int]:
+    return identity[0], identity[1], identity[3], identity[4]
+
+
+def _validate_retry_topology(
+    claims: list[tuple[str, Mapping[str, Any], tuple[str, str, str, str, int]]],
+) -> None:
+    """Require a bounded, ordered retry sequence for every durable claim state."""
+    by_task: dict[tuple[str, str, str, int], dict[int, tuple[str, Mapping[str, Any]]]] = {}
+    retries = 0
+    for name, claim, identity in claims:
+        attempt = _claim_attempt(identity)
+        task = _claim_logical_task(identity)
+        attempts = by_task.setdefault(task, {})
+        if attempt in attempts:
+            raise RuntimeError(f"duplicate retry attempt for logical task: {task} attempt {attempt}")
+        attempts[attempt] = (name, claim)
+        retries += int(attempt > 0)
+    if retries > MAXIMUM_IDENTICAL_RETRIES:
+        raise RuntimeError(
+            f"retry claims exceed the global maximum of {MAXIMUM_IDENTICAL_RETRIES}"
+        )
+    for task, attempts in by_task.items():
+        for attempt, (name, claim) in attempts.items():
+            if attempt == 0:
+                continue
+            predecessor = attempts.get(attempt - 1)
+            if predecessor is None:
+                raise RuntimeError(
+                    "retry claim has no immediate predecessor: "
+                    f"{task} retry attempt {attempt}"
+                )
+            predecessor_time = _finite_number(predecessor[1].get("claimed_unix"))
+            claim_time = _finite_number(claim.get("claimed_unix"))
+            if predecessor_time is None or claim_time is None or claim_time <= predecessor_time:
+                raise RuntimeError(
+                    "retry claim was not claimed after its immediate predecessor: " + name
+                )
 
 
 def _retry_condition_attempt(
@@ -1580,6 +1636,21 @@ def _ofat_authoritative_checks(*_unused: object) -> dict[tuple[str, str], Mappin
                 if isinstance(check, Mapping) and isinstance(check.get("condition"), str):
                     result[(family, str(check["condition"]))] = check
     return result
+
+
+def _coupler_split_fraction_channels() -> tuple[str, ...]:
+    """Read the required outgoing coupler channels from its frozen port record."""
+    s3 = _stage_module("run_progressive_s3_two_waveguide.py")
+    record = s3._source_column_record(
+        s3.build_device_records()["s3-varying-gap-coupler"], "a_in"
+    )
+    channels = tuple(
+        str(port["name"]) for port in record["ports"]
+        if port.get("kind") == "output"
+    )
+    if not channels:
+        raise RuntimeError("frozen coupler physical-port contract has no output channels")
+    return channels
 
 
 def _taper_reverse_decision_with_overlap(
@@ -2115,18 +2186,14 @@ def _ofat_change_rows(rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any
             if family != "s3-2x2":
                 continue
             left_splits, right_splits = fractions(baseline), fractions(row)
+            channels = _coupler_split_fraction_channels()
             if left_splits is None or right_splits is None:
-                unavailable(
-                    family, condition, "split_fraction", resolution,
-                    "required coupler splitting fractions are missing or malformed",
-                )
+                for channel in channels:
+                    unavailable(
+                        family, condition, f"split_fraction:{channel}", resolution,
+                        f"required coupler split fraction {channel} is missing or malformed",
+                    )
                 continue
-            channels = sorted(set(left_splits) | set(right_splits))
-            if not channels:
-                unavailable(
-                    family, condition, "split_fraction", resolution,
-                    "required coupler splitting fractions are empty",
-                )
             for channel in channels:
                 left, right = _finite_number(left_splits.get(channel)), _finite_number(right_splits.get(channel))
                 if left is None or right is None:
