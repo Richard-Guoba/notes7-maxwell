@@ -132,31 +132,65 @@ def _measurement_and_physical_reasons(row: Mapping[str, Any]) -> tuple[list[str]
     ):
         if row.get(name) is not True:
             measurement.append(reason)
-    ledgers = row.get("port_modal_ledgers")
-    if not isinstance(ledgers, Mapping) or not ledgers:
-        measurement.append("port band 1-4 ledgers are missing")
+    expected_ports = row.get("expected_physical_ports")
+    if (
+        not isinstance(expected_ports, (list, tuple, set))
+        or isinstance(expected_ports, (str, bytes))
+        or not expected_ports
+        or any(not isinstance(port, str) or not port for port in expected_ports)
+        or len(set(expected_ports)) != len(expected_ports)
+    ):
+        measurement.append("expected physical-port set is missing or malformed")
+        expected_port_set: set[str] = set()
     else:
-        for name, ledger in ledgers.items():
+        expected_port_set = set(expected_ports)
+    ledgers = row.get("port_modal_ledgers")
+    if not isinstance(ledgers, Mapping):
+        measurement.append("port band 1-4 ledgers are missing")
+    elif expected_port_set and set(ledgers) != expected_port_set:
+        measurement.append("port modal ledgers do not exactly cover expected physical ports")
+    elif expected_port_set:
+        for name in sorted(expected_port_set):
+            ledger = ledgers.get(name)
             if not isinstance(ledger, Mapping):
                 measurement.append(f"{name}: malformed modal ledger")
                 continue
+            configured_bands = ledger.get("configured_bands")
+            configured_valid = False
+            if isinstance(configured_bands, (list, tuple, set)) and not isinstance(configured_bands, (str, bytes)):
+                try:
+                    configured_valid = (
+                        len(configured_bands) == 4
+                        and all(isinstance(band, int) and not isinstance(band, bool) for band in configured_bands)
+                        and set(configured_bands) == {1, 2, 3, 4}
+                    )
+                except TypeError:
+                    configured_valid = False
+            if not configured_valid:
+                measurement.append(f"{name}: configured band ledger is incomplete")
             records = ledger.get("band_records")
-            if not isinstance(records, list) or {
-                item.get("band_index")
-                for item in records
-                if isinstance(item, Mapping)
-            } != {1, 2, 3, 4}:
+            by_band: dict[int, Mapping[str, Any]] = {}
+            if isinstance(records, list):
+                for record in records:
+                    band = record.get("band_index") if isinstance(record, Mapping) else None
+                    if (
+                        not isinstance(band, int)
+                        or isinstance(band, bool)
+                        or band not in {1, 2, 3, 4}
+                        or band in by_band
+                        or not isinstance(record, Mapping)
+                    ):
+                        by_band = {}
+                        break
+                    by_band[band] = record
+            if set(by_band) != {1, 2, 3, 4}:
                 measurement.append(f"{name}: band 1-4 ledger is incomplete")
                 continue
-            if set(ledger.get("configured_bands", [])) != {1, 2, 3, 4}:
-                measurement.append(f"{name}: configured band ledger is incomplete")
             if ledger.get("search_complete") is not True:
                 measurement.append(f"{name}: modal search is incomplete")
             if ledger.get("coverage_consistent") is not True:
                 measurement.append(f"{name}: modal coverage is inconsistent")
-            for record in records:
-                if not isinstance(record, Mapping):
-                    continue
+            for record in by_band.values():
                 incoming = record.get("incoming_direction_index")
                 outgoing = record.get("outgoing_direction_index")
                 direction_valid = (
@@ -168,7 +202,7 @@ def _measurement_and_physical_reasons(row: Mapping[str, Any]) -> tuple[list[str]
                     and outgoing >= 0
                     and incoming != outgoing
                 )
-                if record.get("classification") != "propagating" or not direction_valid:
+                if record.get("classification") not in {"propagating", "evanescent"} or not direction_valid:
                     measurement.append(f"{name}: propagation-direction audit failed")
                     break
                 power = _finite_number(record.get("forward_power"))
@@ -184,7 +218,9 @@ def _measurement_and_physical_reasons(row: Mapping[str, Any]) -> tuple[list[str]
     return measurement, physical
 
 
-def _grid_metric_reasons(low: Mapping[str, Any], high: Mapping[str, Any]) -> tuple[list[str], list[str], float]:
+def _grid_metric_reasons(
+    low: Mapping[str, Any], high: Mapping[str, Any], *, splitter_metrics: bool
+) -> tuple[list[str], list[str], float]:
     """Compare every frozen grid observable without bypassing missing evidence."""
     measurement: list[str] = []
     convergence: list[str] = []
@@ -210,26 +246,27 @@ def _grid_metric_reasons(low: Mapping[str, Any], high: Mapping[str, Any]) -> tup
         phase_drift = abs(_wrapped_phase_difference(low_phase, high_phase))
         if phase_drift > GRID_LIMITS["corrected_phase_rad"]:
             convergence.append("corrected phase drift exceeds 0.05 rad")
-    low_splits = low.get("split_fractions")
-    high_splits = high.get("split_fractions")
-    if not isinstance(low_splits, Mapping) or not isinstance(high_splits, Mapping):
-        measurement.append("split_fractions is missing")
-    elif set(low_splits) != set(high_splits):
-        convergence.append("split fraction channels differ")
-    else:
-        for channel in sorted(low_splits):
-            left, right = _finite_number(low_splits[channel]), _finite_number(high_splits[channel])
-            if left is None or right is None:
-                measurement.append(f"split fraction {channel} is non-finite or missing")
-            elif abs(right - left) > GRID_LIMITS["split_fraction"]:
-                convergence.append("split fraction drift exceeds 0.02")
-                break
-    low_imbalance = _finite_number(low.get("normalized_imbalance"))
-    high_imbalance = _finite_number(high.get("normalized_imbalance"))
-    if low_imbalance is None or high_imbalance is None:
-        measurement.append("normalized_imbalance is non-finite or missing")
-    elif abs(high_imbalance - low_imbalance) > GRID_LIMITS["normalized_imbalance"]:
-        convergence.append("normalized imbalance drift exceeds 0.02")
+    if splitter_metrics:
+        low_splits = low.get("split_fractions")
+        high_splits = high.get("split_fractions")
+        if not isinstance(low_splits, Mapping) or not isinstance(high_splits, Mapping):
+            measurement.append("split_fractions is missing")
+        elif set(low_splits) != set(high_splits):
+            convergence.append("split fraction channels differ")
+        else:
+            for channel in sorted(low_splits):
+                left, right = _finite_number(low_splits[channel]), _finite_number(high_splits[channel])
+                if left is None or right is None:
+                    measurement.append(f"split fraction {channel} is non-finite or missing")
+                elif abs(right - left) > GRID_LIMITS["split_fraction"]:
+                    convergence.append("split fraction drift exceeds 0.02")
+                    break
+        low_imbalance = _finite_number(low.get("normalized_imbalance"))
+        high_imbalance = _finite_number(high.get("normalized_imbalance"))
+        if low_imbalance is None or high_imbalance is None:
+            measurement.append("normalized_imbalance is non-finite or missing")
+        elif abs(high_imbalance - low_imbalance) > GRID_LIMITS["normalized_imbalance"]:
+            convergence.append("normalized imbalance drift exceeds 0.02")
     return measurement, convergence, phase_drift
 
 
@@ -237,7 +274,9 @@ def evaluate_s_column(low: Mapping[str, Any], high: Mapping[str, Any]) -> dict[s
     """Apply the frozen two-grid and physical gates to one S-matrix column."""
     low_measurement, low_physical = _measurement_and_physical_reasons(low)
     high_measurement, high_physical = _measurement_and_physical_reasons(high)
-    grid_measurement, convergence_reasons, phase_drift = _grid_metric_reasons(low, high)
+    grid_measurement, convergence_reasons, phase_drift = _grid_metric_reasons(
+        low, high, splitter_metrics=True
+    )
     measurement_reasons = low_measurement + high_measurement + grid_measurement
     physical_rejection_reasons = low_physical + high_physical
     signatures = (low.get("channel_signature"), high.get("channel_signature"))
@@ -326,7 +365,9 @@ def evaluate_reverse_taper(
     reverse_measurement, reverse_physical = _measurement_and_physical_reasons(reverse)
     measurement_reasons.extend(reverse_measurement)
     physical_rejection_reasons = forward_physical + reverse_physical
-    grid_measurement, failure_reasons, _phase_drift = _grid_metric_reasons(forward, reverse)
+    grid_measurement, failure_reasons, _phase_drift = _grid_metric_reasons(
+        forward, reverse, splitter_metrics=False
+    )
     measurement_reasons.extend(grid_measurement)
     forward_input = forward.get("active_input")
     reverse_input = reverse.get("active_input")
@@ -341,6 +382,11 @@ def evaluate_reverse_taper(
         measurement_reasons.append("mapped-port reciprocal propagation coefficient is missing")
     else:
         reciprocal_error = abs(forward_amplitude - reverse_amplitude)
+        power_reciprocity_difference = abs(
+            abs(forward_amplitude) ** 2 - abs(reverse_amplitude) ** 2
+        )
+        if power_reciprocity_difference > PHYSICAL_LIMITS["power_reciprocity_difference"]:
+            failure_reasons.append("mapped-port power reciprocity difference exceeds 0.02")
         if reciprocal_error > PHYSICAL_LIMITS["complex_reciprocity_difference"]:
             failure_reasons.append("mapped-port reciprocal propagation difference exceeds 0.02")
     diagnostic_overlap = _finite_number(reverse.get("internal_field_overlap", forward.get("internal_field_overlap")))
@@ -357,6 +403,11 @@ def evaluate_reverse_taper(
         "passed": not measurement_reasons and not failure_reasons and not physical_rejection_reasons,
         "port_mapping": {"in": "out", "out": "in"},
         "reciprocal_propagation_error": reciprocal_error,
+        "power_reciprocity_difference": (
+            abs(abs(forward_amplitude) ** 2 - abs(reverse_amplitude) ** 2)
+            if forward_amplitude is not None and reverse_amplitude is not None
+            else math.inf
+        ),
         "internal_field_overlap": diagnostic_overlap,
         "failure_reasons": measurement_reasons + failure_reasons,
         "physical_rejection_reasons": physical_rejection_reasons,

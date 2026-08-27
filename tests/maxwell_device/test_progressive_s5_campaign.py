@@ -280,14 +280,14 @@ def test_retry_tasks_apply_frozen_per_task_and_campaign_wide_caps():
     ]
 
 
-def _modal_ledger(name: str):
+def _modal_ledger(name: str, *, evanescent_band: int | None = None):
     return {
         "port_name": name,
         "configured_bands": [1, 2, 3, 4],
         "band_records": [
             {
                 "band_index": band,
-                "classification": "propagating",
+                "classification": "evanescent" if band == evanescent_band else "propagating",
                 "incoming_direction_index": 0,
                 "outgoing_direction_index": 1,
                 "forward_power": 1.0 if band == 1 else 0.0,
@@ -301,6 +301,7 @@ def _modal_ledger(name: str):
 
 
 def _column_row(*, transmission: float, phase: float, overlap: float):
+    ports = ["a_in", "b_in", "a_out", "b_out"]
     return {
         "measurement_valid": True,
         "total_transmission": transmission,
@@ -315,7 +316,8 @@ def _column_row(*, transmission: float, phase: float, overlap: float):
         "nonnegative_output_fluxes_accepted": True,
         "modal_search_complete": True,
         "modal_coverage_consistent": True,
-        "port_modal_ledgers": {"in": _modal_ledger("in")},
+        "expected_physical_ports": ports,
+        "port_modal_ledgers": {port: _modal_ledger(port) for port in ports},
         "corrected_phase_rad": phase,
         "split_fractions": {"a_out": 0.8, "b_out": 0.2},
         "normalized_imbalance": 0.6,
@@ -405,9 +407,9 @@ def test_s_column_rejects_incomplete_or_directionally_invalid_modal_ledger():
     s5 = _module()
     low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
     incomplete = deepcopy(low)
-    incomplete["port_modal_ledgers"]["in"]["band_records"].pop()
+    incomplete["port_modal_ledgers"]["a_in"]["band_records"].pop()
     invalid_direction = deepcopy(low)
-    invalid_direction["port_modal_ledgers"]["in"]["band_records"][0]["outgoing_direction_index"] = 0
+    invalid_direction["port_modal_ledgers"]["a_in"]["band_records"][0]["outgoing_direction_index"] = 0
 
     assert s5.evaluate_s_column(low, incomplete)["status"] == "measurement-invalid"
     assert s5.evaluate_s_column(low, invalid_direction)["status"] == "measurement-invalid"
@@ -465,6 +467,13 @@ def test_s_column_wraps_phase_differences_before_gating():
 
 def _taper_row(*, active_input: str, resolution: int = 22):
     row = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    row.pop("split_fractions")
+    row.pop("normalized_imbalance")
+    row["expected_physical_ports"] = ["in", "out"]
+    row["port_modal_ledgers"] = {
+        "in": _modal_ledger("in"),
+        "out": _modal_ledger("out"),
+    }
     row.update({
         "active_input": active_input,
         "resolution": resolution,
@@ -532,6 +541,59 @@ def test_reverse_taper_rejects_nonphysical_rows_even_when_their_values_match():
 
     assert decision["status"] == "rejected-physics"
     assert decision["passed"] is False
+
+
+@pytest.mark.parametrize(
+    ("forward_amplitude", "reverse_amplitude", "reason"),
+    [
+        ((0.8, 0.1), (0.8125, 0.1), "mapped-port power reciprocity difference exceeds 0.02"),
+        ((0.8, 0.1), (0.8, -0.1), "mapped-port reciprocal propagation difference exceeds 0.02"),
+    ],
+)
+def test_reverse_taper_gates_power_and_complex_reciprocity_independently(forward_amplitude, reverse_amplitude, reason):
+    s5 = _module()
+    forward, reverse = _taper_pair()
+    forward["s_parameters"]["out:1,in:1"] = {"real": forward_amplitude[0], "imag": forward_amplitude[1]}
+    reverse["s_parameters"]["in:1,out:1"] = {"real": reverse_amplitude[0], "imag": reverse_amplitude[1]}
+
+    decision = s5.evaluate_reverse_taper(forward, reverse)
+
+    assert decision["status"] == "grid-sensitive"
+    assert reason in decision["failure_reasons"]
+
+
+def test_s_column_requires_exact_explicit_physical_port_ledger_coverage():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    missing_port = deepcopy(low)
+    missing_port["port_modal_ledgers"].pop("b_out")
+    extra_port = deepcopy(low)
+    extra_port["port_modal_ledgers"]["unexpected"] = _modal_ledger("unexpected")
+    no_expected_ports = deepcopy(low)
+    no_expected_ports.pop("expected_physical_ports")
+
+    for invalid in (missing_port, extra_port, no_expected_ports):
+        decision = s5.evaluate_s_column(low, invalid)
+        assert decision["status"] == "measurement-invalid"
+
+
+def test_s_column_accepts_evanescent_requested_bands_and_rejects_malformed_ledger_values():
+    s5 = _module()
+    low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+    high = deepcopy(low)
+    high["port_modal_ledgers"]["a_out"] = _modal_ledger("a_out", evanescent_band=4)
+    assert s5.evaluate_s_column(low, high)["status"] == "accepted"
+
+    configured_none = deepcopy(low)
+    configured_none["port_modal_ledgers"]["a_in"]["configured_bands"] = None
+    duplicated_band = deepcopy(low)
+    duplicated_band["port_modal_ledgers"]["a_in"]["configured_bands"] = [1, 1, 2, 3, 4]
+    non_mapping = deepcopy(low)
+    non_mapping["port_modal_ledgers"]["a_in"] = None
+    invalid_classification = deepcopy(low)
+    invalid_classification["port_modal_ledgers"]["a_in"]["band_records"][0]["classification"] = "unknown"
+    for invalid in (configured_none, duplicated_band, non_mapping, invalid_classification):
+        assert s5.evaluate_s_column(low, invalid)["status"] == "measurement-invalid"
 
 
 def _matrix_rows():
