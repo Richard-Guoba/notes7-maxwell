@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from copy import deepcopy
 import importlib.util
 import json
@@ -891,6 +892,55 @@ def test_taper_function_label_requires_both_ofat_and_reverse_evidence(taper_ofat
     assert decision["s2-single-waveguide"]["function_qualified"] is False
 
 
+@pytest.mark.parametrize("taper_ofat_passed", [True, False])
+def test_taper_measurement_invalid_label_precedes_reciprocity_and_ofat_labels(taper_ofat_passed):
+    s5 = _module()
+
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=taper_ofat_passed,
+        taper_reverse_passed=False,
+        taper_reverse_status="measurement-invalid",
+        coupler_ofat_passed=True,
+        coupler_columns_converged=False,
+        matrix_diagnostics_passed=True,
+    )
+
+    assert decision["s2-single-waveguide"]["status"] == "measurement-invalid"
+    assert decision["s2-single-waveguide"]["function_qualified"] is False
+
+
+def test_taper_valid_but_nonreciprocal_evidence_keeps_reciprocity_failure_label():
+    s5 = _module()
+
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=True,
+        taper_reverse_passed=False,
+        taper_reverse_status="grid-sensitive",
+        coupler_ofat_passed=True,
+        coupler_columns_converged=False,
+        matrix_diagnostics_passed=True,
+    )
+
+    assert decision["s2-single-waveguide"]["status"] == "reverse-reciprocity-failed"
+
+
+def test_taper_measurement_invalid_status_blocks_upgrade_even_if_pass_bit_is_inconsistent():
+    s5 = _module()
+
+    decision = s5.evaluate_qualification(
+        taper_ofat_passed=True,
+        taper_reverse_passed=True,
+        taper_reverse_status="measurement-invalid",
+        coupler_ofat_passed=True,
+        coupler_columns_converged=True,
+        matrix_diagnostics_passed=True,
+    )
+
+    assert decision["s2-single-waveguide"]["status"] == "measurement-invalid"
+    assert decision["s2-single-waveguide"]["function_qualified"] is False
+    assert decision["s2-single-waveguide"]["numerically_qualified"] is False
+
+
 def test_any_ofat_failure_stops_candidate_upgrade():
     s5 = _module()
     decision = s5.evaluate_qualification(
@@ -1182,6 +1232,92 @@ def test_artifacts_disclose_gates_scope_and_plot_hashes(tmp_path, monkeypatch):
     assert all(item["path"].startswith("plots/") for item in stored_inventory["plots"])
     assert all("source_reuse_ledger" in item for item in stored_inventory["plots"])
     assert all("source_reuse_ledger" in item for item in stored_inventory["unavailable"])
+
+
+def test_artifact_gate_csv_explains_measurement_invalid_matrix_columns(tmp_path, monkeypatch):
+    s5 = _module()
+    selection = s5.build_qualification_selection()
+    rows = []
+    column_decisions = {}
+    conditions = {
+        "a_in": "grid", "b_in": "source-b_in",
+        "a_out": "source-reflected-a_out", "b_out": "source-reflected-b_out",
+    }
+    for port in s5.PORT_ORDER:
+        low = _column_row(transmission=0.990, phase=0.10, overlap=0.995)
+        high = deepcopy(low)
+        high["port_modal_ledgers"][port]["coverage_consistent"] = False
+        for resolution, row in ((18, low), (22, high)):
+            row.update({
+                "family_id": "s3-2x2", "case_id": "s3-varying-gap-coupler",
+                "condition": conditions[port], "active_input": port,
+                "resolution": resolution,
+            })
+            rows.append(row)
+        column_decisions[port] = s5.evaluate_s_column(low, high)
+        assert column_decisions[port]["status"] == "measurement-invalid"
+    matrix = [[1.0 if row == column else 0.0 for column in range(4)] for row in range(4)]
+    zeros = [[0.0 for _column in range(4)] for _row in range(4)]
+    matrix_records = {
+        resolution: {
+            "resolution": resolution, "port_order": list(s5.PORT_ORDER),
+            "matrix_real": matrix, "matrix_imag": zeros,
+            "matrix_magnitude": matrix, "matrix_phase_rad": zeros,
+            "diagnostics": {
+                "maximum_singular_value": 1.0,
+                "maximum_power_reciprocity_difference": 0.0,
+                "maximum_complex_reciprocity_difference": 0.0,
+                "passed": True,
+            },
+            "scope": "physical-port band-1 common-gauge S matrix",
+        }
+        for resolution in (18, 22)
+    }
+    candidate_decisions = {
+        "s2-single-waveguide": {"status": "measurement-invalid", "function_qualified": False},
+        "s3-2x2": {
+            "status": "numerically-qualified",
+            "intended_input_status": "numerically-qualified",
+            "matrix_status": "not-qualified-physical-port-band-1-s-matrix",
+            "function_qualified": False,
+            "all_column_numerically_qualified": False,
+            "full_scattering_operator_unitary": False,
+        },
+    }
+    trusted = {
+        "rows": rows, "column_decisions": column_decisions,
+        "matrix_records": matrix_records, "candidate_decisions": candidate_decisions,
+    }
+    monkeypatch.setattr(
+        s5, "_verified_publication_state",
+        lambda _output, _selection, _rows: trusted,
+    )
+
+    s5.write_campaign_artifacts(
+        tmp_path, selection=selection, rows=rows,
+        column_decisions=column_decisions, matrix_records=matrix_records,
+        candidate_decisions=candidate_decisions, invocation_count=4,
+    )
+
+    with (tmp_path / "qualification-gates.csv").open(newline="") as stream:
+        gates = list(csv.DictReader(stream))
+    for port in s5.PORT_ORDER:
+        by_metric = {
+            gate["gate_metric"]: gate
+            for gate in gates if gate["condition_or_column"] == port
+        }
+        assert by_metric["measurement validity"]["status"] == "failed"
+        assert by_metric["R22 modal coverage"]["status"] == "failed"
+        assert by_metric["R18/R22 channel identity"]["status"] == "passed"
+        assert by_metric["corrected mode-purity usability"]["status"] == "passed"
+        assert by_metric["nonnegative flux"]["status"] == "passed"
+    assert not any(
+        gate["gate_metric"] in {
+            "function_qualified", "all_column_numerically_qualified",
+            "full_scattering_operator_unitary",
+        }
+        for gate in gates
+    )
 
 
 def test_plot_inventory_rejects_missing_or_changed_png(tmp_path):

@@ -426,10 +426,17 @@ def evaluate_qualification(
     coupler_ofat_passed: bool,
     coupler_columns_converged: bool,
     matrix_diagnostics_passed: bool,
+    taper_reverse_status: str | None = None,
 ) -> dict[str, Any]:
     """Emit deliberately narrow S5 numerical-qualification labels."""
-    taper_passed = taper_ofat_passed and taper_reverse_passed
-    if not taper_ofat_passed:
+    taper_passed = (
+        taper_ofat_passed
+        and taper_reverse_passed
+        and taper_reverse_status != "measurement-invalid"
+    )
+    if taper_reverse_status == "measurement-invalid":
+        taper_status = "measurement-invalid"
+    elif not taper_ofat_passed:
         taper_status = "ofat-failed"
     elif not taper_reverse_passed:
         taper_status = "reverse-reciprocity-failed"
@@ -1796,6 +1803,7 @@ def _analyze_campaign(
         coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
         coupler_columns_converged=initial_columns_passed and third_grids_passed,
         matrix_diagnostics_passed=matrices_passed,
+        taper_reverse_status=str(reverse_decision.get("status", "")),
     )
     candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
     matrix_records = {
@@ -1893,6 +1901,7 @@ def _recomputed_qualification_state(
         coupler_ofat_passed=_ofat_passed(read_json(S3_SUMMARY), coupler_case),
         coupler_columns_converged=columns_passed and third_grids_passed,
         matrix_diagnostics_passed=matrices_passed,
+        taper_reverse_status=str(reverse_decision.get("status", "")),
     )
     candidate_decisions["s2-single-waveguide"]["reverse_decision"] = reverse_decision
     return {
@@ -2468,10 +2477,47 @@ def _gate_rows(
             "threshold": threshold, "units": units, "source_reference": source,
             "status": "passed" if passed is True else "failed" if passed is False else "unavailable",
         })
+    def add_status(
+        candidate: str, condition: str, metric: str, observed: object,
+        threshold: str, units: str, source: str, passed: bool | None,
+    ) -> None:
+        gates.append({
+            "candidate": candidate, "condition_or_column": condition,
+            "gate_metric": metric,
+            "observed_value_or_change": str(observed),
+            "threshold": threshold, "units": units,
+            "source_reference": source,
+            "status": "passed" if passed is True else "failed" if passed is False else "unavailable",
+        })
+    def all_true(values: list[object]) -> bool | None:
+        return all(value is True for value in values) if all(
+            isinstance(value, bool) for value in values
+        ) else None
+    def modal_coverage(row: Mapping[str, Any]) -> bool | None:
+        expected = row.get("expected_physical_ports")
+        ledgers = row.get("port_modal_ledgers")
+        if (
+            not isinstance(expected, (list, tuple))
+            or not expected
+            or not isinstance(ledgers, Mapping)
+        ):
+            return None
+        values = [
+            ledgers.get(port, {}).get("coverage_consistent")
+            if isinstance(ledgers.get(port), Mapping) else None
+            for port in expected
+        ]
+        return all_true(values)
     for port in PORT_ORDER:
         decision = column_decisions.get(port)
         if not isinstance(decision, Mapping):
             continue
+        measurement_valid = decision.get("measurement_valid")
+        add_status(
+            "s3-2x2", port, "measurement validity", measurement_valid,
+            "== true", "boolean", f"column_decisions.{port}.measurement_valid",
+            measurement_valid if isinstance(measurement_valid, bool) else None,
+        )
         for field, threshold, units in (
             ("corrected_phase_drift_rad", "<= 0.05", "rad"),
             ("field_overlap", ">= 0.98", "dimensionless"),
@@ -2491,6 +2537,45 @@ def _gate_rows(
             and (port != "a_in" or row.get("condition") == "grid")
         ), None)
         if isinstance(low, Mapping) and isinstance(high, Mapping):
+            low_coverage, high_coverage = modal_coverage(low), modal_coverage(high)
+            for resolution, coverage in ((18, low_coverage), (22, high_coverage)):
+                add_status(
+                    "s3-2x2", port, f"R{resolution} modal coverage", coverage,
+                    "== true for every frozen physical-port ledger", "boolean",
+                    f"verified R{resolution} normalized row port_modal_ledgers",
+                    coverage,
+                )
+            signatures = (low.get("channel_signature"), high.get("channel_signature"))
+            identity_valid = (
+                signatures[0] == signatures[1]
+                if all(isinstance(value, str) and value for value in signatures)
+                else None
+            )
+            add_status(
+                "s3-2x2", port, "R18/R22 channel identity",
+                "matching" if identity_valid is True else "different" if identity_valid is False else "unavailable",
+                "identical nonempty R18/R22 channel signatures", "sha256 identity",
+                "verified R18/R22 normalized row channel_signature", identity_valid,
+            )
+            purity_usable = all_true([
+                low.get("mode_purity_usable"), high.get("mode_purity_usable"),
+            ])
+            add_status(
+                "s3-2x2", port, "corrected mode-purity usability", purity_usable,
+                "== true at R18 and R22", "boolean",
+                "verified R18/R22 normalized rows mode_purity_usable", purity_usable,
+            )
+            nonnegative_flux = all_true([
+                low.get("nonnegative_reflection_accepted"),
+                low.get("nonnegative_output_fluxes_accepted"),
+                high.get("nonnegative_reflection_accepted"),
+                high.get("nonnegative_output_fluxes_accepted"),
+            ])
+            add_status(
+                "s3-2x2", port, "nonnegative flux", nonnegative_flux,
+                "reflection and output-flux audits true at R18 and R22", "boolean",
+                "verified R18/R22 normalized row flux-sign audits", nonnegative_flux,
+            )
             for field, threshold in GRID_LIMITS.items():
                 if field == "split_fraction":
                     left, right = low.get("split_fractions"), high.get("split_fractions")
@@ -2525,6 +2610,42 @@ def _gate_rows(
     ), None)
     if isinstance(taper_forward, Mapping) and isinstance(taper_reverse, Mapping):
         reverse_from_rows = evaluate_reverse_taper(taper_forward, taper_reverse)
+        reverse_status = reverse_from_rows.get("status")
+        reverse_valid = (
+            reverse_status != "measurement-invalid"
+            if reverse_status in {
+                "accepted", "grid-sensitive", "rejected-physics",
+                "measurement-invalid",
+            }
+            else None
+        )
+        add_status(
+            "s2-single-waveguide", "reverse R22", "measurement validity",
+            reverse_status, "valid measurement evidence", "status",
+            "verified reverse rows", reverse_valid,
+        )
+        reverse_coverage = modal_coverage(taper_reverse)
+        add_status(
+            "s2-single-waveguide", "reverse R22", "R22 modal coverage",
+            reverse_coverage, "== true for every frozen physical-port ledger", "boolean",
+            "verified reverse R22 normalized row port_modal_ledgers", reverse_coverage,
+        )
+        reverse_purity_usable = taper_reverse.get("mode_purity_usable")
+        add_status(
+            "s2-single-waveguide", "reverse R22", "corrected mode-purity usability",
+            reverse_purity_usable, "== true", "boolean",
+            "verified reverse R22 normalized row mode_purity_usable",
+            reverse_purity_usable if isinstance(reverse_purity_usable, bool) else None,
+        )
+        reverse_nonnegative_flux = all_true([
+            taper_reverse.get("nonnegative_reflection_accepted"),
+            taper_reverse.get("nonnegative_output_fluxes_accepted"),
+        ])
+        add_status(
+            "s2-single-waveguide", "reverse R22", "nonnegative flux",
+            reverse_nonnegative_flux, "reflection and output-flux audits true", "boolean",
+            "verified reverse R22 normalized row flux-sign audits", reverse_nonnegative_flux,
+        )
         for field, threshold in (("power_reciprocity_difference", "<= 0.02"), ("reciprocal_propagation_error", "<= 0.02")):
             if field in reverse_from_rows:
                 add("s2-single-waveguide", "reverse R22", field, reverse_from_rows[field], threshold, "dimensionless", "verified reverse rows")
